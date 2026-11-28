@@ -1079,7 +1079,7 @@ Update the log when implementation accepts or replaces them.
 | 2026-11-08 | Keep secrets in SecureStore and transcripts in memory for MVP. | Reduce persistent sensitive data and auth exposure. [E13] [R02] | Approved offline requirements need protected transcript storage. |
 | 2026-11-08 | Use durable push plus foreground reconciliation. | Background delivery cannot guarantee correctness. [A09] [E15] | Relay, privacy, or reliability constraints require direct APNs/FCM. |
 | 2026-11-08 | Keep merge queue read-only and exclude purchase flows from MVP. | Bound mobile action risk and unresolved store scope. | Separate product and policy approval expands the scope. |
-| 2026-11-28 | Store builds turn on the web purchase flows (`EXPO_PUBLIC_PURCHASE_MODE=external`): Polar checkout and portal in the browser, plus plan changes and auto top-up on the saved Polar card. No store in-app purchase. No storefront gate. | People could not add credits on mobile. | A store rejects the build under Apple 3.1.1 or Google Payments policy. Then gate by storefront or use store in-app purchase. |
+| 2026-11-28 | Store builds turn on the web purchase flows (`EXPO_PUBLIC_PURCHASE_MODE=external`): Polar checkout and portal in the browser, plus plan changes and auto top-up on the saved Polar card. No store in-app purchase. No storefront gate. | People could not add credits on mobile. | A store rejects the build under Apple 3.1.1 or Google Payments policy. Then gate by storefront or use store in-app purchase. The mode is part of the Expo fingerprint: change it in GitHub and EAS together, just before the new binary is built. While a `none` binary is live (in review, or after a rejection), set it back to `none` before an update or rollback. |
 
 ## 13. Primary sources
 
