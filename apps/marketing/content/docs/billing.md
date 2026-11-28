@@ -51,7 +51,7 @@ Some screens in the app still call the paid plan "Unlimited". It is the same pla
 
 The gauge at the bottom of the sidebar shows your plan, the share of box-hours you have left this month, when they reset, and your credit balance. Select it to open the full page.
 
-To see the details, open **Settings > Plan and usage** in the desktop app, **Settings > Billing** in the web app, or **Settings > Plan and billing** in the mobile app. In the mobile app, the checkout and the billing portal open in a secure browser sheet, then return to the app. The page shows:
+To see the details, open **Settings > Plan and usage** in the desktop app, **Settings > Billing** in the web app, or **Settings > Plan and billing** in the mobile app. When the mobile app offers the checkout or the billing portal, it opens them in a secure browser sheet that returns to the app. The page shows:
 
 - How many box-hours you have used this period, and how many boxes are running now.
 - Your credit balance and auto top-up.
