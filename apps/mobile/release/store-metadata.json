@@ -16,7 +16,7 @@
     "copyright": "2026 Thomas Owers",
     "reviewAccess": {
       "account": "Email tom@todiex.com (the talynreviewer GitHub account, with a Talyn password for the review sign-in; the store owner enters the password)",
-      "notes": "To sign in: on the sign-in screen, press and hold the Talyn owl for 2 seconds. A \"Review sign-in\" form opens. Enter the email and password from the sign-in fields of this review.\nWhy: Talyn normally signs in with GitHub only, because it is a client for GitHub repositories and pull requests (App Review Guideline 4.8, exception for a client of a specific third-party service). GitHub asks a new device for a code sent by email, which a reviewer cannot read. The form exists for review only; only the review account has a password.\nRunning a new agent needs a Claude or ChatGPT subscription that the person connects. The reviewer can read sessions, threads, transcripts and pull requests without one.\nThe app sells nothing. Plans and usage are shown only; there is no purchase, upgrade or external payment link in the app.\nAccount deletion: Settings > Delete account."
+      "notes": "To sign in: on the sign-in screen, press and hold the Talyn owl for 2 seconds. A \"Review sign-in\" form opens. Enter the email and password from the sign-in fields of this review.\nWhy: Talyn normally signs in with GitHub only, because it is a client for GitHub repositories and pull requests (App Review Guideline 4.8, exception for a client of a specific third-party service). GitHub asks a new device for a code sent by email, which a reviewer cannot read. The form exists for review only; only the review account has a password.\nRunning a new agent needs a Claude or ChatGPT subscription that the person connects. The reviewer can read sessions, threads, transcripts and pull requests without one.\nPayments: Talyn is a multiplatform service. Talyn sells its plans and credits on the web through its payment processor, Polar (polar.sh). The app does not use in-app purchase. In Settings > Plan and billing, these buttons open a Polar page in a secure in-app browser sheet (ASWebAuthenticationSession). iOS first asks to allow Talyn to use polar.sh to sign in; this is the system prompt for that sheet, not a Polar account sign-in. The buttons are an upgrade from the Free plan, a credit pack, a usage reset, and Manage subscription (the Polar customer portal). A subscriber can also change the plan (for example Pro to Max, or monthly to annual) and set up automatic credit top-up in the app. These charge the card that the person saved with Polar. Credit packs and auto top-up show only on paid plans (Pro, Max and the older Legacy Pro), not on Free.\nAccount deletion: Settings > Delete account."
     },
     "releaseNotes": "The first release of Talyn for iPhone.",
     "countries": "all available",
@@ -25,7 +25,7 @@
     "assets": null,
     "release": "automatic after approval (Tom, 2026-11-16)",
     "devices": "iPhone only (supportsTablet false, Tom, 2026-11-16)",
-    "purchases": "none (EXPO_PUBLIC_PURCHASE_MODE=none, Tom, 2026-11-16)"
+    "purchases": "external: Polar checkout and portal in the browser, plus plan changes and auto top-up on the saved Polar card (EXPO_PUBLIC_PURCHASE_MODE=external, Tom, 2026-11-28; was none since 2026-11-16)"
   },
   "google": {
     "name": "Talyn",
@@ -38,7 +38,7 @@
     "copyright": "2026 Thomas Owers",
     "reviewAccess": {
       "account": "Email tom@todiex.com (the talynreviewer GitHub account, with a Talyn password for the review sign-in; the store owner enters the password)",
-      "notes": "To sign in: on the sign-in screen, press and hold the Talyn owl for 2 seconds. A \"Review sign-in\" form opens. Enter the email and password from the sign-in fields of this review.\nWhy: Talyn normally signs in with GitHub only, because it is a client for GitHub repositories and pull requests (App Review Guideline 4.8, exception for a client of a specific third-party service). GitHub asks a new device for a code sent by email, which a reviewer cannot read. The form exists for review only; only the review account has a password.\nRunning a new agent needs a Claude or ChatGPT subscription that the person connects. The reviewer can read sessions, threads, transcripts and pull requests without one.\nThe app sells nothing. Plans and usage are shown only; there is no purchase, upgrade or external payment link in the app.\nAccount deletion: Settings > Delete account."
+      "notes": "To sign in: on the sign-in screen, press and hold the Talyn owl for 2 seconds. A \"Review sign-in\" form opens. Enter the email and password from the sign-in fields of this review.\nWhy: Talyn normally signs in with GitHub only, because it is a client for GitHub repositories and pull requests (App Review Guideline 4.8, exception for a client of a specific third-party service). GitHub asks a new device for a code sent by email, which a reviewer cannot read. The form exists for review only; only the review account has a password.\nRunning a new agent needs a Claude or ChatGPT subscription that the person connects. The reviewer can read sessions, threads, transcripts and pull requests without one.\nPayments: Talyn is a multiplatform service. Talyn sells its plans and credits on the web through its payment processor, Polar (polar.sh). The app does not use in-app purchase. In Settings > Plan and billing, these buttons open a Polar page in a secure in-app browser tab (Chrome Custom Tab). The buttons are an upgrade from the Free plan, a credit pack, a usage reset, and Manage subscription (the Polar customer portal). A subscriber can also change the plan (for example Pro to Max, or monthly to annual) and set up automatic credit top-up in the app. These charge the card that the person saved with Polar. Credit packs and auto top-up show only on paid plans (Pro, Max and the older Legacy Pro), not on Free.\nAccount deletion: Settings > Delete account."
     },
     "releaseNotes": "The first release of Talyn for Android.",
     "countries": "all available",
@@ -46,6 +46,6 @@
     "privacyAnswers": "Data safety published 2026-11-13, see privacy-inventory.json",
     "assets": null,
     "release": "automatic after approval (Tom, 2026-11-16)",
-    "purchases": "none (EXPO_PUBLIC_PURCHASE_MODE=none, Tom, 2026-11-16)"
+    "purchases": "external: Polar checkout and portal in the browser, plus plan changes and auto top-up on the saved Polar card (EXPO_PUBLIC_PURCHASE_MODE=external, Tom, 2026-11-28; was none since 2026-11-16)"
   }
 }

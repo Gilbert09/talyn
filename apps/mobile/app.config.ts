@@ -47,7 +47,7 @@ export function readMobileConfig(env: PublicEnvironment, environment: AppEnviron
   };
 }
 
-/** `EXPO_PUBLIC_PURCHASE_MODE`: `external` (the default) or `none` for a store build with no purchase links. */
+/** `EXPO_PUBLIC_PURCHASE_MODE`: `external` (the default, also for store builds) opens the web checkout; `none` hides every purchase link. */
 export function readPurchaseMode(env: PublicEnvironment): PurchaseMode {
   const value = env.EXPO_PUBLIC_PURCHASE_MODE?.trim();
   if (!value) return 'external';
