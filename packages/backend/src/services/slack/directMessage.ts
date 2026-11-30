@@ -1,12 +1,14 @@
 import { slackScopeGrants } from '@talyn/shared';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { getPoolDbClient } from '../../db/client.js';
 import { slackInstallations, slackUserLinks } from '../../db/schema.js';
 import { sessionLaunchUrl } from '../webApp.js';
 import { isSlackRateLimited, SlackApiError } from './api.js';
 import { SlackSessionReplyError } from './sessionReply.js';
-import { callSlackAsBot } from './tokens.js';
+import { firstWorkspaceOf } from './store.js';
+import { callSlackAsBot, isDeadSlackTokenError } from './tokens.js';
 
+/** Slack truncates `text` after 40,000 characters. The limit covers the escaped text and the session link. */
 export const SLACK_DM_MAX_CHARS = 40_000;
 
 export interface SlackDmTarget {
@@ -17,18 +19,68 @@ export interface SlackDmTarget {
   workspaceId: string;
 }
 
+interface Candidate {
+  teamId: string;
+  slackUserId: string;
+}
+
+type InstallRow = { teamId: string; scope: string | null; tokenError: string | null; hasToken: boolean };
+
 /**
- * The Slack identity to DM. A user can link more than one Slack team: the
- * link that routes to the session's workspace wins, else the newest link.
+ * Slack's control characters. Escaped so the agent's text shows as plain
+ * text: it cannot add a disguised `<url|label>` link (for example a fake
+ * "Open session in Talyn"), a mention or a broadcast. Bold, italics and code
+ * still work, and Slack still links a bare URL.
  */
-async function linkFor(target: SlackDmTarget): Promise<{ teamId: string; slackUserId: string } | null> {
+export function escapeSlackText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * The caller's Slack identities, best first. The links that route to the
+ * session's workspace come first (a null workspace means the user's first
+ * workspace), then the others. Newest first in each group.
+ */
+async function candidatesFor(target: SlackDmTarget): Promise<Candidate[]> {
   const links = await getPoolDbClient()
     .select({ teamId: slackUserLinks.teamId, slackUserId: slackUserLinks.slackUserId, workspaceId: slackUserLinks.workspaceId })
     .from(slackUserLinks)
     .where(eq(slackUserLinks.userId, target.userId))
     .orderBy(desc(slackUserLinks.updatedAt), desc(slackUserLinks.id));
-  const link = links.find((l) => l.workspaceId === target.workspaceId) ?? links[0];
-  return link ? { teamId: link.teamId, slackUserId: link.slackUserId } : null;
+  const firstWorkspace = links.some((l) => l.workspaceId === null) ? await firstWorkspaceOf(target.userId) : null;
+  const routesHere = (workspaceId: string | null) => (workspaceId ?? firstWorkspace) === target.workspaceId;
+  return [...links.filter((l) => routesHere(l.workspaceId)), ...links.filter((l) => !routesHere(l.workspaceId))].map(
+    ({ teamId, slackUserId }) => ({ teamId, slackUserId })
+  );
+}
+
+async function installsOf(teamIds: string[]): Promise<Map<string, InstallRow>> {
+  const rows = await getPoolDbClient()
+    .select({
+      teamId: slackInstallations.teamId,
+      scope: slackInstallations.scope,
+      tokenError: slackInstallations.tokenError,
+      accessTokenEnc: slackInstallations.accessTokenEnc,
+    })
+    .from(slackInstallations)
+    .where(inArray(slackInstallations.teamId, teamIds));
+  return new Map(
+    rows.map((r) => [r.teamId, { teamId: r.teamId, scope: r.scope, tokenError: r.tokenError, hasToken: r.accessTokenEnc !== null }])
+  );
+}
+
+/** Why Talyn cannot DM in this team, or null when it can. */
+function refusalFor(install: InstallRow | undefined): SlackSessionReplyError | null {
+  if (!install) {
+    return new SlackSessionReplyError('slack_not_installed', 409, 'Talyn is no longer installed in your Slack team. Install the Slack app again.');
+  }
+  if (install.tokenError || !install.hasToken) {
+    return new SlackSessionReplyError('slack_not_installed', 409, 'Talyn has no usable Slack token for your team. Install the Slack app again.');
+  }
+  if (!slackScopeGrants(install.scope, 'chat:write')) {
+    return new SlackSessionReplyError('slack_scope_missing', 409, 'The Slack app is missing chat:write. Install the Slack app again to grant it.');
+  }
+  return null;
 }
 
 /**
@@ -44,32 +96,28 @@ export async function sendSessionSlackDm(
   if (typeof text !== 'string' || !text.trim()) {
     throw new SlackSessionReplyError('invalid_text', 400, 'text must contain a message.');
   }
-  if (text.length > SLACK_DM_MAX_CHARS) {
-    throw new SlackSessionReplyError('invalid_text', 400, 'text must be 40,000 characters or fewer.');
+  const body = `${escapeSlackText(text)}\n<${sessionLaunchUrl(target.workbenchId)}|Open session in Talyn>`;
+  if (body.length > SLACK_DM_MAX_CHARS) {
+    throw new SlackSessionReplyError(
+      'invalid_text',
+      400,
+      `The DM must be ${SLACK_DM_MAX_CHARS.toLocaleString('en-US')} characters or fewer, with the session link Talyn adds. This one is ${body.length.toLocaleString('en-US')}.`
+    );
   }
 
-  const link = await linkFor(target);
-  if (!link) {
+  const candidates = await candidatesFor(target);
+  if (candidates.length === 0) {
     throw new SlackSessionReplyError(
       'slack_not_linked',
       409,
       'Your Talyn account has no linked Slack account. Link Slack in Talyn settings first.'
     );
   }
+  // The best link whose team Talyn can still post in. When none works, report the best link's problem.
+  const installs = await installsOf([...new Set(candidates.map((c) => c.teamId))]);
+  const link = candidates.find((c) => refusalFor(installs.get(c.teamId)) === null);
+  if (!link) throw refusalFor(installs.get(candidates[0].teamId))!;
 
-  const [install] = await getPoolDbClient()
-    .select({ scope: slackInstallations.scope })
-    .from(slackInstallations)
-    .where(eq(slackInstallations.teamId, link.teamId))
-    .limit(1);
-  if (!install) {
-    throw new SlackSessionReplyError('slack_not_installed', 409, 'Talyn is no longer installed in your Slack team. Install the Slack app again.');
-  }
-  if (!slackScopeGrants(install.scope, 'chat:write')) {
-    throw new SlackSessionReplyError('slack_scope_missing', 409, 'The Slack app is missing chat:write. Install the Slack app again to grant it.');
-  }
-
-  const body = `${text}\n<${sessionLaunchUrl(target.workbenchId)}|Open session in Talyn>`;
   try {
     // A user id as the channel posts in the bot's DM with that person (the app's Messages tab).
     const response = await callSlackAsBot<{ ts?: string; channel?: string }>(link.teamId, 'chat.postMessage', {
@@ -86,7 +134,7 @@ export async function sendSessionSlackDm(
     if (err instanceof SlackApiError && err.code === 'missing_scope') {
       throw new SlackSessionReplyError('slack_scope_missing', 409, `The Slack app is missing ${err.needed ?? 'chat:write'}. Install the Slack app again to grant it.`);
     }
-    if (err instanceof SlackApiError && err.code === 'no_bot_token') {
+    if (isDeadSlackTokenError(err) || (err instanceof SlackApiError && err.code === 'no_bot_token')) {
       throw new SlackSessionReplyError('slack_not_installed', 409, 'Talyn has no usable Slack token for your team. Install the Slack app again.');
     }
     if (err instanceof SlackApiError && err.code === 'messages_tab_disabled') {

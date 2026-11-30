@@ -8178,3 +8178,17 @@ If the request fails, Talyn returns to the composer, keeps the draft and attachm
 Validation covered delayed requests, successful navigation, and draft recovery after creation failed.
 The targeted suites passed on web (313 tests), desktop (225), and mobile (144).
 Type checks and lint passed for the changed code.
+
+### 2026-11-30 — Slack DMs from a session
+
+A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.
+A daily loop can use it, for example "DM me a summary in Slack".
+The route is `POST /workbenches/:id/slack-dm`, and the service is `services/slack/directMessage.ts`.
+The recipient is always the caller's own linked Slack account, so a prompt cannot make the bot message another person.
+Talyn escapes `<`, `>` and `&` in the agent's text, so the text cannot add a labelled link or a mention.
+The link for the session's workspace wins. A link with no workspace counts for the user's first workspace.
+Talyn skips a linked team where it cannot post, and reports the best link's problem when no team works.
+The 40,000-character limit includes the session link that Talyn adds.
+This is a backend and MCP change only. No client screen changes.
+
+The targeted backend tests passed (`slackSessionDm`, `slackSessionReply`, `mcpSessionScope`, `mcpTools`).

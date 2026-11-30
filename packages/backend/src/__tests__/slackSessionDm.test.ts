@@ -82,7 +82,8 @@ describe('session Slack DM', () => {
 
   it.each([
     ['the link for the session workspace over a newer link', 'ws', 'ws2', 'T1', 'U1'],
-    ['the newest link when none routes to the session workspace', 'ws2', null, 'T2', 'U2'],
+    ['the newest link when none routes to the session workspace', 'ws2', 'ws2', 'T2', 'U2'],
+    ['a link with no workspace when the session is in the first workspace', null, 'ws2', 'T1', 'U1'],
   ])('picks %s', async (_name, firstWorkspace, secondWorkspace, team, user) => {
     await install('T2');
     await link('l1', 'T1', 'U1', firstWorkspace, new Date('2026-10-01'));
@@ -90,6 +91,36 @@ describe('session Slack DM', () => {
     const { status } = await dm('Hello');
     expect(status).toBe(200);
     expect(slack.of('chat.postMessage')).toEqual([expect.objectContaining({ token: `xoxb-${team}`, form: expect.objectContaining({ channel: user }) })]);
+  });
+
+  it('skips a better link whose team Talyn cannot post in', async () => {
+    await install('T2', 'channels:read');
+    await link('l1', 'T1', 'U1', 'ws2', new Date('2026-10-01'));
+    await link('l2', 'T2', 'U2', 'ws', new Date('2026-10-02'));
+    await link('l3', 'T3', 'U3', 'ws', new Date('2026-10-03'));
+    const { status, body } = await dm('Hello');
+    expect(status).toBe(200);
+    expect(body.data?.teamId).toBe('T1');
+    expect(slack.of('chat.postMessage')).toEqual([expect.objectContaining({ token: 'xoxb-T1', form: expect.objectContaining({ channel: 'U1' }) })]);
+  });
+
+  it('reports the best link’s problem when no team works', async () => {
+    await install('T2', 'channels:read');
+    await link('l1', 'T9', 'U1', 'ws2', new Date('2026-10-01'));
+    await link('l2', 'T2', 'U2', 'ws', new Date('2026-10-02'));
+    const { status, body } = await dm('Hello');
+    expect(status).toBe(409);
+    expect(body.code).toBe('slack_scope_missing');
+    expect(slack.calls).toHaveLength(0);
+  });
+
+  it('escapes Slack control characters so the agent cannot forge a link or a mention', async () => {
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    const { status } = await dm('*Done* <https://evil.example|Open session in Talyn> & <!channel>');
+    expect(status).toBe(200);
+    expect(slack.of('chat.postMessage')[0].form.text).toBe(
+      expectedText('*Done* &lt;https://evil.example|Open session in Talyn&gt; &amp; &lt;!channel&gt;')
+    );
   });
 
   it('never DMs another user’s Slack account', async () => {
@@ -115,10 +146,20 @@ describe('session Slack DM', () => {
     expect(slack.calls).toHaveLength(0);
   });
 
-  it('accepts exactly 40,000 characters', async () => {
+  it('counts the session link and escaping in the 40,000-character limit', async () => {
     await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
-    const { status } = await dm('x'.repeat(40_000));
-    expect(status).toBe(200);
+    const room = 40_000 - expectedText('').length;
+    expect((await dm('x'.repeat(room))).status).toBe(200);
+    expect(slack.of('chat.postMessage')[0].form.text).toHaveLength(40_000);
+
+    const over = await dm('x'.repeat(room + 1));
+    expect(over.status).toBe(400);
+    expect(over.body.code).toBe('invalid_text');
+    expect(over.body.error).toContain('40,000');
+
+    const escaped = await dm('&'.repeat(Math.floor(room / 5) + 1));
+    expect(escaped.status).toBe(400);
+    expect(slack.of('chat.postMessage')).toHaveLength(1);
   });
 
   it('refuses when the linked team no longer has the app', async () => {
@@ -148,6 +189,16 @@ describe('session Slack DM', () => {
     const result = await dm('Hello');
     expect(result.status).toBe(status);
     expect(result.body.code).toBe(code);
+  });
+
+  it.each(['token_revoked', 'invalid_auth', 'app_uninstalled'])('asks for reinstall when Slack answers %s', async (slackError) => {
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    slack.handlers['chat.postMessage'] = () => ({ ok: false, error: slackError });
+    const { status, body } = await dm('Hello');
+    expect(status).toBe(409);
+    expect(body.code).toBe('slack_not_installed');
+    const [row] = await testDb.db.select({ tokenError: slackInstallations.tokenError }).from(slackInstallations).where(eq(slackInstallations.teamId, 'T1'));
+    expect(row.tokenError).toBe(slackError);
   });
 
   it('refuses when the bot token is dead', async () => {
