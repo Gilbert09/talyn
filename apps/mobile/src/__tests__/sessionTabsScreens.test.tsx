@@ -316,7 +316,7 @@ describe('mobile session header', () => {
     expect(buttons.map((button) => button.props.accessibilityLabel)).toEqual(['PR #42. 2 of 8 checks failing.', 'Fix checks']);
     expect(buttons[0]).toHaveStyle({ minWidth: 48, minHeight: 48 });
     // The chip stays compact. Its slop makes the touch target 48 dp high.
-    expect(buttons[1]).toHaveStyle({ minHeight: 36 });
+    expect(buttons[1]).toHaveStyle({ minHeight: 36, marginVertical: 6 });
     expect(buttons[1].props.hitSlop).toEqual({ top: 6, bottom: 6, left: 4, right: 4 });
     expect(screen.queryByRole('button', { name: 'Code review' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Find in transcript' })).toBeNull();

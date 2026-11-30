@@ -301,8 +301,9 @@ const styles = StyleSheet.create({
   nextAction: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end',
     columnGap: 12, rowGap: 4, paddingHorizontal: 16, paddingVertical: 2, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   actionContext: { flexBasis: 120, flexGrow: 1, minWidth: 48, minHeight: 48, justifyContent: 'center' },
-  // A compact chip. The slop keeps the touch target at 48 dp.
-  nextActionButton: { minWidth: 48, minHeight: 36, paddingHorizontal: 14, justifyContent: 'center' },
+  // A compact chip. The slop keeps the touch target at 48 dp. The margin keeps
+  // the slop inside the row when the chip wraps, because Android clips touches to the parent.
+  nextActionButton: { minWidth: 48, minHeight: 36, marginVertical: 6, paddingHorizontal: 14, justifyContent: 'center' },
   actionReason: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionReasonText: { flexShrink: 1 },
   details: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 24, gap: 12 },
