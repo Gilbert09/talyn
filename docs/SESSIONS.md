@@ -2,6 +2,27 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Slack DMs from a session (2026-11-30)
+
+A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.
+A daily loop can use it, for example "DM me a summary in Slack".
+The route is `POST /workbenches/:id/slack-dm`, and the service is `services/slack/directMessage.ts`.
+The recipient is always the caller's own linked Slack account, so a prompt cannot make the bot message another person.
+The DM starts with a line that names the session and says that an agent wrote it. The agent's text follows as a quote.
+Talyn escapes `<`, `>` and `&` in the agent's text, so the text cannot add a labelled link or a mention.
+Only links for the session's workspace are used. A link with no workspace counts for the user's first workspace. A user with no link for that workspace gets their other links.
+Talyn skips a linked team where it cannot post. When Slack refuses one team (dead token, Messages tab off, unknown user, missing scope), Talyn tries the next of those links. A rate limit or an unknown error stops at once.
+When no team works, Talyn reports the problem with the best link.
+A timeout, a network failure or a Slack 5xx answers `slack_unavailable` and says that the DM may have been sent.
+The DM sets `unfurl_links` and `unfurl_media` to false. Otherwise Slack would fetch a URL from the agent's text, which is a route out of a session with no internet access.
+A session can send 10 DMs an hour (`slack_dm_limit`). The count uses the shared rate limit store (`checkSharedRateLimit`), so every replica sees it.
+The DM header uses the session title that the person sees.
+The Slack-thread prompt and the built-in skills now allow `talyn_slack_dm` when the person asks for a DM. Slack channels stay off limits.
+The 40,000-character limit includes the session link that Talyn adds.
+This is a backend and MCP change only. No client screen changes.
+
+The targeted backend tests passed (`slackSessionDm`, `slackSessionReply`, `mcpSessionScope`, `mcpTools`).
+
 ## Next action in mobile session headers (2026-11-27)
 
 The mobile session header pairs one next action with its status above the conversation.
@@ -8178,20 +8199,3 @@ If the request fails, Talyn returns to the composer, keeps the draft and attachm
 Validation covered delayed requests, successful navigation, and draft recovery after creation failed.
 The targeted suites passed on web (313 tests), desktop (225), and mobile (144).
 Type checks and lint passed for the changed code.
-
-### 2026-11-30 — Slack DMs from a session
-
-A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.
-A daily loop can use it, for example "DM me a summary in Slack".
-The route is `POST /workbenches/:id/slack-dm`, and the service is `services/slack/directMessage.ts`.
-The recipient is always the caller's own linked Slack account, so a prompt cannot make the bot message another person.
-The DM starts with a line that names the session and says that an agent wrote it. The agent's text follows as a quote.
-Talyn escapes `<`, `>` and `&` in the agent's text, so the text cannot add a labelled link or a mention.
-The link for the session's workspace wins. A link with no workspace counts for the user's first workspace.
-Talyn skips a linked team where it cannot post. When Slack refuses one team (dead token, Messages tab off, unknown user, missing scope), Talyn tries the next team. A rate limit or an unknown error stops at once.
-When no team works, Talyn reports the problem with the best link.
-The Slack-thread prompt and the built-in skills now allow `talyn_slack_dm` when the person asks for a DM. Slack channels stay off limits.
-The 40,000-character limit includes the session link that Talyn adds.
-This is a backend and MCP change only. No client screen changes.
-
-The targeted backend tests passed (`slackSessionDm`, `slackSessionReply`, `mcpSessionScope`, `mcpTools`).

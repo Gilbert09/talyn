@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from 'express';
-import type {
-  ApiResponse,
-  ScheduleWorkbenchWakeupInput,
-  StartWorkbenchBackgroundJobInput,
-  WorkbenchWakeupCreatedBy,
+import {
+  workbenchDisplayName,
+  type ApiResponse,
+  type ScheduleWorkbenchWakeupInput,
+  type StartWorkbenchBackgroundJobInput,
+  type WorkbenchWakeupCreatedBy,
 } from '@talyn/shared';
 import { assertUser, handleAccessError, requireWorkspaceAccess } from '../middleware/auth.js';
 import { sendSessionSlackDm } from '../services/slack/directMessage.js';
@@ -128,7 +129,7 @@ export function workbenchBackgroundRoutes(): Router {
       return;
     }
     try {
-      ok(res, await sendSessionSlackDm({ userId: assertUser(req).id, workbenchId: row.id, workspaceId: row.workspaceId, sessionName: row.name }, text));
+      ok(res, await sendSessionSlackDm({ userId: assertUser(req).id, workbenchId: row.id, workspaceId: row.workspaceId, sessionName: workbenchDisplayName(row) }, text));
     } catch (err) {
       slackFail(res, err);
     }

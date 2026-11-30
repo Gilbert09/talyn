@@ -1,6 +1,7 @@
 import { slackScopeGrants } from '@talyn/shared';
 import { desc, eq, inArray } from 'drizzle-orm';
 import { getPoolDbClient } from '../../db/client.js';
+import { checkSharedRateLimit, type RateLimitStore } from '../../middleware/publicRateLimit.js';
 import { slackInstallations, slackUserLinks } from '../../db/schema.js';
 import { sessionLaunchUrl } from '../webApp.js';
 import { isSlackRateLimited, SlackApiError } from './api.js';
@@ -11,13 +12,24 @@ import { callSlackAsBot, isDeadSlackTokenCode } from './tokens.js';
 /** Slack truncates `text` after 40,000 characters. The limit covers the escaped text and the session link. */
 export const SLACK_DM_MAX_CHARS = 40_000;
 
+/** DMs one session may send in {@link SLACK_DM_WINDOW_MS}. A daily loop sends one. */
+export const SLACK_DM_LIMIT = 10;
+export const SLACK_DM_WINDOW_MS = 60 * 60_000;
+
+let limitStoreForTests: RateLimitStore | undefined;
+
+/** Tests: count DMs in this store instead of the shared one. */
+export function setSlackDmLimitStoreForTests(store: RateLimitStore | undefined): void {
+  limitStoreForTests = store;
+}
+
 export interface SlackDmTarget {
   /** The Talyn user who gets the DM: always the caller, never someone else. */
   userId: string;
   /** The session that sends it. The DM links to it, and its workspace picks the Slack team. */
   workbenchId: string;
   workspaceId: string;
-  /** The session's name, shown in the DM's header line. */
+  /** The session's title as the person sees it, shown in the DM's header line. */
   sessionName: string;
 }
 
@@ -39,9 +51,11 @@ export function escapeSlackText(text: string): string {
 }
 
 /**
- * The caller's Slack identities, best first. The links that route to the
- * session's workspace come first (a null workspace means the user's first
- * workspace), then the others. Newest first in each group.
+ * The caller's Slack identities to try, best first, newest first. When some
+ * links route to the session's workspace (a null workspace means the user's
+ * first workspace), only those: the DM must not move to a Slack team that
+ * belongs to another workspace because one team failed. A user with no link
+ * for this workspace gets their other links.
  */
 async function candidatesFor(target: SlackDmTarget): Promise<Candidate[]> {
   const links = await getPoolDbClient()
@@ -51,9 +65,8 @@ async function candidatesFor(target: SlackDmTarget): Promise<Candidate[]> {
     .orderBy(desc(slackUserLinks.updatedAt), desc(slackUserLinks.id));
   const firstWorkspace = links.some((l) => l.workspaceId === null) ? await firstWorkspaceOf(target.userId) : null;
   const routesHere = (workspaceId: string | null) => (workspaceId ?? firstWorkspace) === target.workspaceId;
-  return [...links.filter((l) => routesHere(l.workspaceId)), ...links.filter((l) => !routesHere(l.workspaceId))].map(
-    ({ teamId, slackUserId }) => ({ teamId, slackUserId })
-  );
+  const here = links.filter((l) => routesHere(l.workspaceId));
+  return (here.length > 0 ? here : links).map(({ teamId, slackUserId }) => ({ teamId, slackUserId }));
 }
 
 async function installsOf(teamIds: string[]): Promise<Map<string, InstallRow>> {
@@ -102,6 +115,10 @@ export function slackDmBody(target: SlackDmTarget, text: string): string {
 /** Slack errors that concern one team or one link. Talyn then tries the next linked team. */
 const TEAM_ERRORS = new Set(['missing_scope', 'no_bot_token', 'messages_tab_disabled', 'channel_not_found', 'user_not_found']);
 
+/** Slack errors that are temporary. Slack may have posted the message all the same. */
+const TRANSIENT_ERRORS = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout']);
+const MAYBE_SENT = 'The DM may have been sent. Look in Slack before you retry, so it does not arrive twice.';
+
 function dmFailure(err: unknown): { error: unknown; tryNextTeam: boolean } {
   if (isSlackRateLimited(err)) {
     const retryAfterSeconds = Math.ceil((err.retryAfterMs ?? 60_000) / 1000);
@@ -110,7 +127,20 @@ function dmFailure(err: unknown): { error: unknown; tryNextTeam: boolean } {
       tryNextTeam: false,
     };
   }
-  if (!(err instanceof SlackApiError)) return { error: err, tryNextTeam: false };
+  if (!(err instanceof SlackApiError)) {
+    // callSlack throws a plain Error on its timeout and a TypeError when the request could not be sent.
+    if (err instanceof Error && /timed out/.test(err.message)) {
+      return { error: new SlackSessionReplyError('slack_unavailable', 504, `Slack did not answer in time. ${MAYBE_SENT}`, 60), tryNextTeam: false };
+    }
+    if (err instanceof TypeError) {
+      return { error: new SlackSessionReplyError('slack_unavailable', 503, 'Talyn could not reach Slack. Retry in a minute.', 60), tryNextTeam: false };
+    }
+    return { error: err, tryNextTeam: false };
+  }
+  if ((err.status ?? 0) >= 500 || TRANSIENT_ERRORS.has(err.code)) {
+    const retryAfterSeconds = Math.ceil((err.retryAfterMs ?? 60_000) / 1000);
+    return { error: new SlackSessionReplyError('slack_unavailable', 503, `Slack had a temporary problem (${err.code}). ${MAYBE_SENT}`, retryAfterSeconds), tryNextTeam: false };
+  }
   const tryNextTeam = TEAM_ERRORS.has(err.code) || isDeadSlackTokenCode(err.code);
   if (err.code === 'missing_scope') {
     return { error: new SlackSessionReplyError('slack_scope_missing', 409, `The Slack app is missing ${err.needed ?? 'chat:write'}. Install the Slack app again to grant it.`), tryNextTeam };
@@ -149,6 +179,16 @@ export async function sendSessionSlackDm(
     );
   }
 
+  const decision = await checkSharedRateLimit(`slack_dm:${target.workbenchId}`, SLACK_DM_LIMIT, SLACK_DM_WINDOW_MS, limitStoreForTests);
+  if (!decision.allowed) {
+    throw new SlackSessionReplyError(
+      'slack_dm_limit',
+      429,
+      `This session has sent ${SLACK_DM_LIMIT} Slack DMs in the last hour. Retry in ${decision.resetSeconds} seconds.`,
+      decision.resetSeconds
+    );
+  }
+
   const candidates = await candidatesFor(target);
   if (candidates.length === 0) {
     throw new SlackSessionReplyError(
@@ -172,6 +212,10 @@ export async function sendSessionSlackDm(
       const response = await callSlackAsBot<{ ts?: string; channel?: string }>(link.teamId, 'chat.postMessage', {
         channel: link.slackUserId,
         text: body,
+        // No previews: Slack would fetch a URL from the agent's text from its own
+        // servers, which sends data out of a session that has no internet access.
+        unfurl_links: 'false',
+        unfurl_media: 'false',
       });
       if (!response.ts) throw new SlackSessionReplyError('slack_error', 502, 'Slack did not return a message timestamp.');
       return { teamId: link.teamId, channelId: response.channel ?? link.slackUserId, ts: response.ts };

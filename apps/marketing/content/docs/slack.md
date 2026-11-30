@@ -70,7 +70,9 @@ The agent uses the `talyn_slack_dm` tool. The DM starts with a line that names t
 
 An agent can read text from other people, for example pull request comments. Be careful with a link in a DM that asks you to sign in or to enter a secret.
 
-The DM goes only to the person who owns the session, never to someone else. Link your Slack account first in **Integrations > Slack > Connection**. If you linked more than one Slack workspace, Talyn uses the one that routes to the session's Talyn workspace. If Talyn cannot post there, it uses another linked workspace.
+The DM goes only to the person who owns the session, never to someone else. Link your Slack account first in **Integrations > Slack > Connection**. If you linked more than one Slack workspace, Talyn uses the ones that route to the session's Talyn workspace. A DM never moves to a Slack workspace that routes to another Talyn workspace. If no linked Slack workspace routes to the session's Talyn workspace, Talyn uses your other links.
+
+A session can send 10 DMs an hour. Slack shows no link previews in these DMs.
 
 The bot needs the `chat:write` permission, and the Talyn app's **Messages** tab must be on in Slack.
 
