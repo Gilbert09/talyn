@@ -3,11 +3,11 @@ import { callApi } from '../api.js';
 import { defineTool, linesOrNone, requireId, str, textSchema } from './helpers.js';
 import type { McpCallContext } from './index.js';
 
-function targetSession(args: Record<string, unknown>, ctx: McpCallContext | undefined): string {
+function targetSession(args: Record<string, unknown>, ctx: McpCallContext | undefined, refusal: string): string {
   const self = ctx?.session?.workbenchId;
   const sessionId = str(args.session_id) ?? self;
   if (!sessionId) throw new Error('session_id is required');
-  if (self && sessionId !== self) throw new Error('A session can reply in its own Slack thread only.');
+  if (self && sessionId !== self) throw new Error(refusal);
   return sessionId;
 }
 
@@ -22,7 +22,7 @@ export const SLACK = [
     ['text'],
     { openWorldHint: true },
     async (ownerId, args, ctx) => {
-      const sessionId = targetSession(args, ctx);
+      const sessionId = targetSession(args, ctx, 'A session can reply in its own Slack thread only.');
       if (typeof args.text !== 'string') throw new Error('text is required');
       const result = await callApi<{ ts: string }>(
         ownerId,
@@ -31,6 +31,27 @@ export const SLACK = [
         { text: args.text }
       );
       return `Posted Slack reply at ${result.ts}.`;
+    }
+  ),
+  defineTool(
+    'slack_dm',
+    'Send a Slack direct message, as the Talyn bot, to the person who owns this session. Use it when they asked to be told in Slack, for example a daily loop that ends with "DM me the summary". The DM links back to this session. It goes only to the owner\'s own linked Slack account, never to anyone else. Fails when the owner has not linked Slack in Talyn.',
+    {
+      text: { type: 'string', description: 'The message text, in Slack mrkdwn. Up to 40,000 characters.' },
+      session_id: { type: 'string', description: 'The session the DM links to. Default: the calling session.' },
+    },
+    ['text'],
+    { openWorldHint: true },
+    async (ownerId, args, ctx) => {
+      const sessionId = targetSession(args, ctx, 'A session can send a Slack DM for itself only.');
+      if (typeof args.text !== 'string') throw new Error('text is required');
+      const result = await callApi<{ ts: string }>(
+        ownerId,
+        'POST',
+        `/workbenches/${encodeURIComponent(sessionId)}/slack-dm`,
+        { text: args.text }
+      );
+      return `Sent Slack DM at ${result.ts}.`;
     }
   ),
   defineTool(

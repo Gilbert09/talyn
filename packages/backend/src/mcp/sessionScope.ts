@@ -131,6 +131,9 @@ export const SESSION_TOKEN_TOOLS: ReadonlySet<string> = new Set([
   'talyn_list_slack_channels',
   // A session may reply as the bot in its own Slack thread.
   'talyn_slack_reply',
+  // A session may DM its own owner as the bot. The backend picks the
+  // recipient from the caller's own Slack link, so no prompt can redirect it.
+  'talyn_slack_dm',
   // Its own question to the person, in its own transcript.
   'talyn_ask_user',
 ]);

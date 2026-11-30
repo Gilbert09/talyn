@@ -195,6 +195,7 @@ MCP calls cannot create tasks. To work on a PR, use `talyn_create_session` with 
 | `talyn_run_posthog_inbox_reports` | Start work on reports from the backlog. Pass `workflow_id` and `report_ids` (20 at most). Each report starts a session. The daily cap applies. A manual run needs an enabled rule. Session tokens cannot use it. |
 | `talyn_list_slack_channels` | Pass `{teamId}` to list channels the bot joined. Invite it with `/invite @Talyn` first. |
 | `talyn_slack_reply` | Reply as the Talyn bot in the Slack thread that started a session. Pass `text`. A user token must also pass `session_id`. |
+| `talyn_slack_dm` | Send a Slack DM as the Talyn bot to the caller's own linked Slack account, with a link to the session. Pass `text`. A user token must also pass `session_id`. The link for the session's workspace wins, else the newest link. Session tokens can use it. |
 
 ### Schedule integration
 
@@ -310,7 +311,7 @@ API-key servers must be added in the Talyn app, so the key never passes through 
 
 Tool listing checks `/features` once per request.
 The flags `workflows`, `loops`, `mcpServers`, `workbenches`, `spaces`, and `slackChannelRules` control their tool groups.
-The `slackChannelRules` flag controls `talyn_list_slack_channels`. `talyn_slack_reply` has no flag.
+The `slackChannelRules` flag controls `talyn_list_slack_channels`. `talyn_slack_reply` and `talyn_slack_dm` have no flag.
 The `workbenches` flag controls the session, workspace memory and Setup list tools.
 The background job and wake-up tools have no flag. The code review tools are always listed.
 A false flag hides the group. If the feature request fails, all tools remain listed.

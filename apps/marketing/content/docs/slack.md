@@ -63,6 +63,15 @@ The reply shows as Talyn, not as you. The agent uses the `talyn_slack_reply` too
 
 The bot needs the `chat:write` permission. If the app was installed before Talyn asked for it, reinstall the Slack app from **Integrations > Slack > Connection**. A session started in a Slack thread then replies as Talyn.
 
+## Get a DM from Talyn
+
+Any session can send you a Slack DM as the Talyn bot. Ask for it in the prompt, for example in a daily loop: "Check my open pull requests and DM me a summary in Slack."
+The agent uses the `talyn_slack_dm` tool. The DM includes a link to the session.
+
+The DM goes only to the person who owns the session, never to someone else. Link your Slack account first in **Integrations > Slack > Connection**. If you linked more than one Slack workspace, Talyn uses the one that routes to the session's Talyn workspace.
+
+The bot needs the `chat:write` permission, and the Talyn app's **Messages** tab must be on in Slack.
+
 ## Slack text is untrusted
 
 Anyone in a channel can write a message. Talyn keeps your instruction apart from the quoted Slack text, and tells the agent that the quoted text is untrusted.
