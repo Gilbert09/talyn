@@ -150,6 +150,7 @@ Use `talyn_list_posthog_inbox_backlog` with `workflow_id` to list older reports 
 Use `talyn_run_posthog_inbox_reports` with `workflow_id` and `report_ids` to start work on up to 20 reports from that backlog. The rule must be enabled. The daily cap applies.
 Use `talyn_list_slack_channels` with `{teamId}` to list channels the bot joined.
 Use `talyn_slack_reply` with `text` to reply as the Talyn bot in the Slack thread that started a session. A user token must also pass `session_id`.
+Use `talyn_slack_dm` with `text` to send yourself a Slack DM as the Talyn bot. The DM links to the session. It goes only to your own linked Slack account.
 The `talyn_*loop*` tools manage scheduled automations. Their tool names stay the same.
 
 ## What it cannot do

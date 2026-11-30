@@ -174,6 +174,27 @@ function defaultStore(): RateLimitStore {
   return redisStore;
 }
 
+/**
+ * Count one event against a limit that every replica shares, outside a
+ * middleware. A Redis fault counts in this process instead, as the middleware does.
+ */
+export async function checkSharedRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number,
+  store: RateLimitStore = defaultStore(),
+): Promise<RateLimitDecision> {
+  try {
+    return await checkRateLimit(store, key, limit, windowMs);
+  } catch (err) {
+    if (!warnedRedisFault) {
+      warnedRedisFault = true;
+      console.warn('[rate-limit] rate limit store failed; counting in memory:', err instanceof Error ? err.message : err);
+    }
+    return checkRateLimit(memoryFallback, key, limit, windowMs);
+  }
+}
+
 function setHeaders(res: Response, decision: RateLimitDecision): void {
   const shown = res.locals.publicRateLimit as RateLimitDecision | undefined;
   if (shown && shown.remaining <= decision.remaining && decision.allowed) return;

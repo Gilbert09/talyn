@@ -421,6 +421,6 @@ export function buildSlackPrompt(input: SlackPromptInput): string {
     }
   }
   if (input.permalink) parts.push(`Slack thread: ${input.permalink}`);
-  parts.push('To post in this Slack thread, use the talyn_slack_reply tool. It posts as the Talyn bot. Do not post in Slack with any other tool.');
+  parts.push('To post in this Slack thread, use the talyn_slack_reply tool. It posts as the Talyn bot. When the person who owns this session asks for a DM, use the talyn_slack_dm tool. Do not post in Slack with any other tool.');
   return parts.join('\n\n');
 }

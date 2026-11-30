@@ -140,7 +140,7 @@ describe('session token tool scope', () => {
     'talyn_list_tasks', 'talyn_list_loops', 'talyn_get_workflow', 'talyn_get_skill', 'talyn_list_repositories',
     'talyn_memory_write', 'talyn_memory_search', 'talyn_memory_read', 'talyn_memory_forget', 'talyn_memory_list',
     'talyn_list_setup_steps', 'talyn_close_pull_request', 'talyn_track_pull_request', 'talyn_list_slack_channels',
-    'talyn_slack_reply', 'talyn_list_posthog_inbox_backlog', 'talyn_ask_user',
+    'talyn_slack_reply', 'talyn_slack_dm', 'talyn_list_posthog_inbox_backlog', 'talyn_ask_user',
   ])('allows %s', (name) => {
     expect(SESSION_TOKEN_TOOLS.has(name)).toBe(true);
   });
@@ -198,6 +198,27 @@ describe('session token tool scope', () => {
     const refused = await callTool(SELF, 'talyn_slack_reply', { text: 'Hello', session_id: 's2' });
     expect(refused.isError).toBe(true);
     expect(calls).toHaveLength(1);
+  });
+
+  it('sends a Slack DM for the calling session only', async () => {
+    const { calls } = mockApi({ 'POST /api/v1/workbenches/s1/slack-dm': () => ({ ts: '321.654' }) });
+    const result = await callTool(SELF, 'talyn_slack_dm', { text: 'Daily summary' });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toBe('Sent Slack DM at 321.654.');
+    expect(calls).toEqual([expect.objectContaining({ method: 'POST', body: { text: 'Daily summary' } })]);
+
+    const refused = await callTool(SELF, 'talyn_slack_dm', { text: 'Hello', session_id: 's2' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain('for itself only');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('needs session_id for a Slack DM from a user token', async () => {
+    const { calls } = mockApi({});
+    const result = await callTool({}, 'talyn_slack_dm', { text: 'Hello' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('session_id is required');
+    expect(calls).toHaveLength(0);
   });
 
   it('leaves a user token able to call an excluded tool', async () => {

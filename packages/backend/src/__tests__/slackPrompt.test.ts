@@ -23,7 +23,7 @@ import { isChannelRuleMessage, slackFactsFromEvent } from '../services/workflows
 const msg = (author: string, text: string, at = '2026-10-28 10:15 UTC'): QuotedMessage => ({ author, at, text });
 
 describe('buildSlackPrompt', () => {
-  const replyInstruction = 'To post in this Slack thread, use the talyn_slack_reply tool. It posts as the Talyn bot. Do not post in Slack with any other tool.';
+  const replyInstruction = 'To post in this Slack thread, use the talyn_slack_reply tool. It posts as the Talyn bot. When the person who owns this session asks for a DM, use the talyn_slack_dm tool. Do not post in Slack with any other tool.';
   const base = {
     instruction: 'Fix the login redirect',
     requestedBy: 'Tom',

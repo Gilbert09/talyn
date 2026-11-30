@@ -42,7 +42,7 @@ Write a short summary in your reply. Use these headings:
 - Next: the one next action, and who must do it.
 
 Keep it factual. Do not claim a push, a merge or a green check that you did not see.
-Talyn does not post in Slack. The person reads the summary in Talyn.
+Talyn does not post in Slack channels. The person reads the summary in Talyn. When the person asked for a Slack DM, also send the summary with `talyn_slack_dm`.
 
 ## 3. Decide: archive or leave open
 

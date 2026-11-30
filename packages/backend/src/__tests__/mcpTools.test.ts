@@ -222,6 +222,7 @@ describe('mcp tool registry', () => {
       'talyn_list_loop_runs',
       'talyn_list_slack_channels',
       'talyn_slack_reply',
+      'talyn_slack_dm',
       'talyn_run_loop_now',
       'talyn_list_mcp_servers',
       'talyn_get_mcp_server',

@@ -1,11 +1,13 @@
 import { Router, type Request, type Response } from 'express';
-import type {
-  ApiResponse,
-  ScheduleWorkbenchWakeupInput,
-  StartWorkbenchBackgroundJobInput,
-  WorkbenchWakeupCreatedBy,
+import {
+  workbenchDisplayName,
+  type ApiResponse,
+  type ScheduleWorkbenchWakeupInput,
+  type StartWorkbenchBackgroundJobInput,
+  type WorkbenchWakeupCreatedBy,
 } from '@talyn/shared';
 import { assertUser, handleAccessError, requireWorkspaceAccess } from '../middleware/auth.js';
+import { sendSessionSlackDm } from '../services/slack/directMessage.js';
 import { replyInSessionThread, SlackSessionReplyError } from '../services/slack/sessionReply.js';
 import { userMayUseWorkbenches, workbenchesRefusalReason } from '../services/workbenches/access.js';
 import {
@@ -46,6 +48,19 @@ function fail(res: Response, err: unknown): void {
   const refusal = fleetErrorAsRefusal(err);
   if (refusal) {
     bad(res, refusal.status, refusal.message, refusal.code);
+    return;
+  }
+  throw err;
+}
+
+function slackFail(res: Response, err: unknown): void {
+  if (err instanceof SlackSessionReplyError) {
+    res.status(err.status).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+      ...(err.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: err.retryAfterSeconds }),
+    });
     return;
   }
   throw err;
@@ -100,16 +115,23 @@ export function workbenchBackgroundRoutes(): Router {
     try {
       ok(res, await replyInSessionThread(row.id, text));
     } catch (err) {
-      if (err instanceof SlackSessionReplyError) {
-        res.status(err.status).json({
-          success: false,
-          error: err.message,
-          code: err.code,
-          ...(err.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: err.retryAfterSeconds }),
-        });
-        return;
-      }
-      throw err;
+      slackFail(res, err);
+    }
+  });
+
+  /** DM the caller (never anyone else) in Slack as the Talyn bot, with a link to this session. */
+  router.post('/:id/slack-dm', async (req, res) => {
+    const row = await gated(req, res);
+    if (!row) return;
+    const text = (req.body as { text?: unknown } | undefined)?.text;
+    if (typeof text !== 'string') {
+      bad(res, 400, 'text must contain a message.', 'invalid_text');
+      return;
+    }
+    try {
+      ok(res, await sendSessionSlackDm({ userId: assertUser(req).id, workbenchId: row.id, workspaceId: row.workspaceId, sessionName: workbenchDisplayName(row) }, text));
+    } catch (err) {
+      slackFail(res, err);
     }
   });
 

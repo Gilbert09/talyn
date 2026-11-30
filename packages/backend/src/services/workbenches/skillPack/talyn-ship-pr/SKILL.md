@@ -56,7 +56,7 @@ If there is none, write: what changed, why, how you tested it, and what a review
 - The source session or pull request, when another session or pull request asked for this work.
 - Related pull requests in other repositories. See the talyn-multi-repo skill.
 
-Do not post in Slack. Talyn does not post there. The link in the pull request is enough.
+Do not post in Slack channels. Talyn does not post there. The link in the pull request is enough. When the person asked for a Slack DM, send it with `talyn_slack_dm`.
 
 Title: a conventional commit summary under 72 characters, for example `fix(api): handle empty pages`.
 

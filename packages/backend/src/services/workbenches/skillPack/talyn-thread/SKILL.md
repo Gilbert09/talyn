@@ -8,7 +8,7 @@ description: Use when you run in a Talyn thread, a conversation with no reposito
 A thread is a Talyn conversation that is not tied to one repository. Its
 sandbox has no clone. You can read every repository of the workspace, but you
 do not change code here. Sessions do that.
-Talyn does not post in Slack. Do not try to post there. Report in your reply.
+Talyn does not post in Slack channels. Report in your reply. When the person asked for a Slack DM, also send it with `talyn_slack_dm`.
 
 A session is a separate agent with its own sandbox, repository and branch.
 It cannot see this thread. It sees only the brief you give it.
