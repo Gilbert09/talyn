@@ -3,7 +3,7 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { ActionSheetIOS, ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
-  type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+  type PressableProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { mono, radius, sans, type, useTheme, withAlpha, type Theme, type TypeVariant } from '../theme/tokens';
@@ -492,15 +492,15 @@ export function Toggle(props: ComponentProps<typeof Switch>) {
  * A compact action chip for a quick-action row: icon, short label, and a
  * spinner while it runs. `hint` explains it, or why it is disabled.
  */
-export function ChipButton({ label, onPress, icon, variant = 'secondary', loading = false, disabled = false, hint, accessibilityLabel, style }: {
+export function ChipButton({ label, onPress, icon, variant = 'secondary', loading = false, disabled = false, hint, accessibilityLabel, style, hitSlop = 4 }: {
   label: string; onPress(): void; icon?: Symbol; variant?: 'primary' | 'secondary'; loading?: boolean; disabled?: boolean;
-  hint?: string; accessibilityLabel?: string; style?: StyleProp<ViewStyle>;
+  hint?: string; accessibilityLabel?: string; style?: StyleProp<ViewStyle>; hitSlop?: PressableProps['hitSlop'];
 }) {
   const c = useTheme();
   const primary = variant === 'primary';
   const foreground = primary ? c.primaryText : c.text;
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={hint}
-    accessibilityState={{ disabled: disabled || loading, busy: loading }} disabled={disabled || loading} onPress={onPress} hitSlop={4}
+    accessibilityState={{ disabled: disabled || loading, busy: loading }} disabled={disabled || loading} onPress={onPress} hitSlop={hitSlop}
     style={({ pressed }) => [chipStyles.chip, style, { backgroundColor: primary ? c.primaryAction : c.surface,
       opacity: disabled ? 0.45 : pressed ? 0.75 : 1 }]}>
     {loading ? <ActivityIndicator size={12} color={foreground} /> : icon ? <SymbolView name={icon} size={14} tintColor={foreground} /> : null}

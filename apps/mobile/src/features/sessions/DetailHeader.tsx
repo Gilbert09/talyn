@@ -141,6 +141,8 @@ export function quickMenuActions(item: Workbench, row: PRRow | null, options: { 
   return out;
 }
 
+const NEXT_ACTION_SLOP = { top: 6, bottom: 6, left: 4, right: 4 };
+
 type ActionProps = { action: QuickAction; busy: RunnableKind | null; run(kind: QuickActionKind): void };
 
 export function ThreadQuickAction({ action, busy, run }: ActionProps) {
@@ -195,7 +197,7 @@ export function SessionNextAction({ item, row, action, busy, run, onDetails, onC
         <AppText variant="caption" tone={tone} numberOfLines={2} style={styles.actionReasonText}>{reason}</AppText>
       </View>
     </Pressable>
-    <ChipButton label={action.label} variant="primary" style={styles.nextActionButton} loading={busy === action.kind}
+    <ChipButton label={action.label} variant="primary" style={styles.nextActionButton} hitSlop={NEXT_ACTION_SLOP} loading={busy === action.kind}
       disabled={Boolean(action.disabledReason) || (busy !== null && busy !== action.kind)}
       hint={action.disabledReason ?? action.hint} onPress={() => run(action.kind)} />
   </View>;
@@ -299,7 +301,9 @@ const styles = StyleSheet.create({
   nextAction: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end',
     columnGap: 12, rowGap: 4, paddingHorizontal: 16, paddingVertical: 2, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   actionContext: { flexBasis: 120, flexGrow: 1, minWidth: 48, minHeight: 48, justifyContent: 'center' },
-  nextActionButton: { minWidth: 48, minHeight: 48, justifyContent: 'center' },
+  // A compact chip. The slop keeps the touch target at 48 dp. The margin keeps
+  // the slop inside the row when the chip wraps, because Android clips touches to the parent.
+  nextActionButton: { minWidth: 48, minHeight: 36, marginVertical: 6, paddingHorizontal: 14, justifyContent: 'center' },
   actionReason: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionReasonText: { flexShrink: 1 },
   details: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 24, gap: 12 },
