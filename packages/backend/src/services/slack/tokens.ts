@@ -228,9 +228,9 @@ export async function markSlackNeedsReinstall(teamId: string, code: string, what
  */
 const REVOKED_CALL_ERRORS = new Set(['token_revoked', 'invalid_auth', 'account_inactive', 'token_expired', 'app_uninstalled']);
 
-/** Whether a Web API error means the team's bot token is dead and the app must be installed again. */
-export function isDeadSlackTokenError(err: unknown): err is SlackApiError {
-  return err instanceof SlackApiError && REVOKED_CALL_ERRORS.has(err.code);
+/** Whether a Web API error code means the team's bot token is dead and the app must be installed again. */
+export function isDeadSlackTokenCode(code: string): boolean {
+  return REVOKED_CALL_ERRORS.has(code);
 }
 
 /**
@@ -249,7 +249,7 @@ export async function callSlackAsBot<T extends Record<string, unknown>>(
   try {
     return await callSlack<T>(method, { token, form });
   } catch (err) {
-    if (isDeadSlackTokenError(err)) {
+    if (err instanceof SlackApiError && isDeadSlackTokenCode(err.code)) {
       await markSlackNeedsReinstall(teamId, err.code, method).catch(() => undefined);
     }
     throw err;

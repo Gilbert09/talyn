@@ -12,7 +12,7 @@ The `talyn` MCP server gives you the tools. They act as the person who owns this
 Rules:
 - Start a session only when the task needs a change in that repository.
 - One repository per session. Never ask one session to change two repositories.
-- Talyn does not post in Slack. Do not try to post there. Report in your reply.
+- Talyn does not post in Slack channels. Report in your reply. When the person asked for a Slack DM, also send it with `talyn_slack_dm`.
 - Never send a message to your own session (`$TALYN_SESSION_ID`).
 - When the work needs changes in more than one repository, turn this session into a thread by default. Do not ask the person first.
   Do not follow the steps below.

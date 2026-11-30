@@ -66,7 +66,9 @@ The bot needs the `chat:write` permission. If the app was installed before Talyn
 ## Get a DM from Talyn
 
 Any session can send you a Slack DM as the Talyn bot. Ask for it in the prompt, for example in a daily loop: "Check my open pull requests and DM me a summary in Slack."
-The agent uses the `talyn_slack_dm` tool. The DM includes a link to the session. Links in the agent's text show as full URLs, so a link cannot hide where it goes.
+The agent uses the `talyn_slack_dm` tool. The DM starts with a line that names the session and says that an agent wrote the message. The agent's text follows as a quote, then a link to the session. Links in the agent's text show as full URLs, so a link cannot hide where it goes.
+
+An agent can read text from other people, for example pull request comments. Be careful with a link in a DM that asks you to sign in or to enter a secret.
 
 The DM goes only to the person who owns the session, never to someone else. Link your Slack account first in **Integrations > Slack > Connection**. If you linked more than one Slack workspace, Talyn uses the one that routes to the session's Talyn workspace. If Talyn cannot post there, it uses another linked workspace.
 

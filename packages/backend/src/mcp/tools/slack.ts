@@ -35,9 +35,9 @@ export const SLACK = [
   ),
   defineTool(
     'slack_dm',
-    'Send a Slack direct message, as the Talyn bot, to the person who owns this session. Use it when they asked to be told in Slack, for example a daily loop that ends with "DM me the summary". The DM links back to this session. It goes only to the owner\'s own linked Slack account, never to anyone else. Fails when the owner has not linked Slack in Talyn.',
+    'Send a Slack direct message, as the Talyn bot, to the person who owns this session. Use it when they asked to be told in Slack, for example a daily loop that ends with "DM me the summary". The DM shows your text as a quote under a line that says an agent in this session wrote it, and links back to this session. It goes only to the owner\'s own linked Slack account, never to anyone else. Fails when the owner has not linked Slack in Talyn.',
     {
-      text: { type: 'string', description: 'The message text. *bold*, _italic_ and `code` work. Talyn escapes <, > and &, so write a link as a bare URL. Up to about 39,900 characters: the limit of 40,000 includes the session link.' },
+      text: { type: 'string', description: 'The message text. *bold*, _italic_ and `code` work. Talyn escapes <, > and &, so write a link as a bare URL. Up to about 39,800 characters: the limit of 40,000 includes the header and the session link that Talyn adds.' },
       session_id: { type: 'string', description: 'The session the DM links to. Default: the calling session.' },
     },
     ['text'],

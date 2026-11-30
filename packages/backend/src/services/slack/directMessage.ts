@@ -6,7 +6,7 @@ import { sessionLaunchUrl } from '../webApp.js';
 import { isSlackRateLimited, SlackApiError } from './api.js';
 import { SlackSessionReplyError } from './sessionReply.js';
 import { firstWorkspaceOf } from './store.js';
-import { callSlackAsBot, isDeadSlackTokenError } from './tokens.js';
+import { callSlackAsBot, isDeadSlackTokenCode } from './tokens.js';
 
 /** Slack truncates `text` after 40,000 characters. The limit covers the escaped text and the session link. */
 export const SLACK_DM_MAX_CHARS = 40_000;
@@ -17,6 +17,8 @@ export interface SlackDmTarget {
   /** The session that sends it. The DM links to it, and its workspace picks the Slack team. */
   workbenchId: string;
   workspaceId: string;
+  /** The session's name, shown in the DM's header line. */
+  sessionName: string;
 }
 
 interface Candidate {
@@ -84,6 +86,48 @@ function refusalFor(install: InstallRow | undefined): SlackSessionReplyError | n
 }
 
 /**
+ * The DM body. The header says that an agent wrote the text, and the text is
+ * a quote, so the owner can tell it from a message by Talyn itself: injected
+ * text in a session can make the agent write a phishing line.
+ */
+export function slackDmBody(target: SlackDmTarget, text: string): string {
+  const name = escapeSlackText(target.sessionName.trim() || 'session');
+  const quoted = escapeSlackText(text)
+    .split('\n')
+    .map((line) => (line ? `> ${line}` : '>'))
+    .join('\n');
+  return `An agent in your Talyn session *${name}* wrote this message:\n${quoted}\n<${sessionLaunchUrl(target.workbenchId)}|Open session in Talyn>`;
+}
+
+/** Slack errors that concern one team or one link. Talyn then tries the next linked team. */
+const TEAM_ERRORS = new Set(['missing_scope', 'no_bot_token', 'messages_tab_disabled', 'channel_not_found', 'user_not_found']);
+
+function dmFailure(err: unknown): { error: unknown; tryNextTeam: boolean } {
+  if (isSlackRateLimited(err)) {
+    const retryAfterSeconds = Math.ceil((err.retryAfterMs ?? 60_000) / 1000);
+    return {
+      error: new SlackSessionReplyError('slack_rate_limited', 429, `Slack is rate limiting Talyn. Retry in ${retryAfterSeconds} seconds.`, retryAfterSeconds),
+      tryNextTeam: false,
+    };
+  }
+  if (!(err instanceof SlackApiError)) return { error: err, tryNextTeam: false };
+  const tryNextTeam = TEAM_ERRORS.has(err.code) || isDeadSlackTokenCode(err.code);
+  if (err.code === 'missing_scope') {
+    return { error: new SlackSessionReplyError('slack_scope_missing', 409, `The Slack app is missing ${err.needed ?? 'chat:write'}. Install the Slack app again to grant it.`), tryNextTeam };
+  }
+  if (err.code === 'no_bot_token' || isDeadSlackTokenCode(err.code)) {
+    return { error: new SlackSessionReplyError('slack_not_installed', 409, 'Talyn has no usable Slack token for your team. Install the Slack app again.'), tryNextTeam };
+  }
+  if (err.code === 'messages_tab_disabled') {
+    return { error: new SlackSessionReplyError('slack_dm_disabled', 409, 'The Talyn Slack app cannot send DMs: its App Home Messages tab is off.'), tryNextTeam };
+  }
+  if (err.code === 'channel_not_found' || err.code === 'user_not_found') {
+    return { error: new SlackSessionReplyError('slack_user_not_found', 409, 'Slack cannot find your linked Slack account in that team. Link Slack again in Talyn settings.'), tryNextTeam };
+  }
+  return { error: new SlackSessionReplyError('slack_error', 502, `Slack refused the DM: ${err.code}.`), tryNextTeam };
+}
+
+/**
  * DM the caller in Slack as the Talyn bot, with a link back to the session.
  * For scheduled loops and other sessions that must tell their owner something
  * outside Talyn. The recipient is the caller's own linked Slack account, so a
@@ -96,12 +140,12 @@ export async function sendSessionSlackDm(
   if (typeof text !== 'string' || !text.trim()) {
     throw new SlackSessionReplyError('invalid_text', 400, 'text must contain a message.');
   }
-  const body = `${escapeSlackText(text)}\n<${sessionLaunchUrl(target.workbenchId)}|Open session in Talyn>`;
+  const body = slackDmBody(target, text);
   if (body.length > SLACK_DM_MAX_CHARS) {
     throw new SlackSessionReplyError(
       'invalid_text',
       400,
-      `The DM must be ${SLACK_DM_MAX_CHARS.toLocaleString('en-US')} characters or fewer, with the session link Talyn adds. This one is ${body.length.toLocaleString('en-US')}.`
+      `The DM must be ${SLACK_DM_MAX_CHARS.toLocaleString('en-US')} characters or fewer, with the header and session link that Talyn adds. This one is ${body.length.toLocaleString('en-US')}.`
     );
   }
 
@@ -113,36 +157,29 @@ export async function sendSessionSlackDm(
       'Your Talyn account has no linked Slack account. Link Slack in Talyn settings first.'
     );
   }
-  // The best link whose team Talyn can still post in. When none works, report the best link's problem.
+  // Try the links in order. A problem with one team moves on to the next;
+  // when no team works, report the problem with the best link.
   const installs = await installsOf([...new Set(candidates.map((c) => c.teamId))]);
-  const link = candidates.find((c) => refusalFor(installs.get(c.teamId)) === null);
-  if (!link) throw refusalFor(installs.get(candidates[0].teamId))!;
-
-  try {
-    // A user id as the channel posts in the bot's DM with that person (the app's Messages tab).
-    const response = await callSlackAsBot<{ ts?: string; channel?: string }>(link.teamId, 'chat.postMessage', {
-      channel: link.slackUserId,
-      text: body,
-    });
-    if (!response.ts) throw new SlackSessionReplyError('slack_error', 502, 'Slack did not return a message timestamp.');
-    return { teamId: link.teamId, channelId: response.channel ?? link.slackUserId, ts: response.ts };
-  } catch (err) {
-    if (isSlackRateLimited(err)) {
-      const retryAfterSeconds = Math.ceil((err.retryAfterMs ?? 60_000) / 1000);
-      throw new SlackSessionReplyError('slack_rate_limited', 429, `Slack is rate limiting Talyn. Retry in ${retryAfterSeconds} seconds.`, retryAfterSeconds);
+  let firstError: unknown = null;
+  for (const link of candidates) {
+    const refusal = refusalFor(installs.get(link.teamId));
+    if (refusal) {
+      firstError ??= refusal;
+      continue;
     }
-    if (err instanceof SlackApiError && err.code === 'missing_scope') {
-      throw new SlackSessionReplyError('slack_scope_missing', 409, `The Slack app is missing ${err.needed ?? 'chat:write'}. Install the Slack app again to grant it.`);
+    try {
+      // A user id as the channel posts in the bot's DM with that person (the app's Messages tab).
+      const response = await callSlackAsBot<{ ts?: string; channel?: string }>(link.teamId, 'chat.postMessage', {
+        channel: link.slackUserId,
+        text: body,
+      });
+      if (!response.ts) throw new SlackSessionReplyError('slack_error', 502, 'Slack did not return a message timestamp.');
+      return { teamId: link.teamId, channelId: response.channel ?? link.slackUserId, ts: response.ts };
+    } catch (err) {
+      const failure = dmFailure(err);
+      if (!failure.tryNextTeam) throw failure.error;
+      firstError ??= failure.error;
     }
-    if (isDeadSlackTokenError(err) || (err instanceof SlackApiError && err.code === 'no_bot_token')) {
-      throw new SlackSessionReplyError('slack_not_installed', 409, 'Talyn has no usable Slack token for your team. Install the Slack app again.');
-    }
-    if (err instanceof SlackApiError && err.code === 'messages_tab_disabled') {
-      throw new SlackSessionReplyError('slack_dm_disabled', 409, 'The Talyn Slack app cannot send DMs: its App Home Messages tab is off.');
-    }
-    if (err instanceof SlackApiError) {
-      throw new SlackSessionReplyError('slack_error', 502, `Slack refused the DM: ${err.code}.`);
-    }
-    throw err;
   }
+  throw firstError;
 }

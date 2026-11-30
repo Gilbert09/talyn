@@ -128,7 +128,7 @@ export function workbenchBackgroundRoutes(): Router {
       return;
     }
     try {
-      ok(res, await sendSessionSlackDm({ userId: assertUser(req).id, workbenchId: row.id, workspaceId: row.workspaceId }, text));
+      ok(res, await sendSessionSlackDm({ userId: assertUser(req).id, workbenchId: row.id, workspaceId: row.workspaceId, sessionName: row.name }, text));
     } catch (err) {
       slackFail(res, err);
     }

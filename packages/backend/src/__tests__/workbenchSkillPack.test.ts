@@ -145,9 +145,11 @@ describe('session skill pack', () => {
 
     it('says the same things about the product in every skill that touches them', () => {
       const all = TALYN_SKILL_PACK.map(skillText);
-      // Never invent a Slack path: Talyn does not post there.
-      for (const name of ['talyn-multi-repo', 'talyn-ship-pr', 'talyn-wrap-up']) {
-        expect(skillText(name)).toMatch(/Talyn does not post (in|there)/);
+      // Never invent a Slack channel path. The one Slack path is a DM to the owner, on request.
+      for (const name of ['talyn-multi-repo', 'talyn-ship-pr', 'talyn-wrap-up', 'talyn-thread']) {
+        expect(skillText(name)).toMatch(/Talyn does not post (in Slack channels|there)/);
+        expect(skillText(name)).toContain('When the person asked for a Slack DM');
+        expect(skillText(name)).toContain('`talyn_slack_dm`');
       }
       // The box has no gh login; every skill that calls GitHub uses the proxy.
       for (const content of all) {

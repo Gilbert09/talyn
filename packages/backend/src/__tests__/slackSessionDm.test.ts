@@ -40,7 +40,8 @@ describe('session Slack DM', () => {
     return invokeRoute<DmBody>(workbenchBackgroundRoutes(), 'POST', '/:id/slack-dm', req);
   }
 
-  const expectedText = (text: string) => `${text}\n<${sessionLaunchUrl('wb')}|Open session in Talyn>`;
+  const expectedText = (quoted: string) =>
+    `An agent in your Talyn session *Session* wrote this message:\n${quoted}\n<${sessionLaunchUrl('wb')}|Open session in Talyn>`;
 
   beforeEach(async () => {
     vi.stubEnv('TALYN_TOKEN_KEY', randomBytes(32).toString('base64'));
@@ -76,7 +77,7 @@ describe('session Slack DM', () => {
     expect(body).toEqual({ success: true, data: { teamId: 'T1', channelId: 'D1', ts: '200.123' } });
     expect(slack.of('chat.postMessage')).toEqual([{
       method: 'chat.postMessage', token: 'xoxb-T1',
-      form: { channel: 'U1', text: expectedText('Daily summary') },
+      form: { channel: 'U1', text: expectedText('> Daily summary') },
     }]);
   });
 
@@ -119,8 +120,52 @@ describe('session Slack DM', () => {
     const { status } = await dm('*Done* <https://evil.example|Open session in Talyn> & <!channel>');
     expect(status).toBe(200);
     expect(slack.of('chat.postMessage')[0].form.text).toBe(
-      expectedText('*Done* &lt;https://evil.example|Open session in Talyn&gt; &amp; &lt;!channel&gt;')
+      expectedText('> *Done* &lt;https://evil.example|Open session in Talyn&gt; &amp; &lt;!channel&gt;')
     );
+  });
+
+  it('quotes every line of the agent text under a header that names the session', async () => {
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    await testDb.db.update(workbenches).set({ name: '<Daily> report' }).where(eq(workbenches.id, 'wb'));
+    expect((await dm('Line one\n\n> Line three')).status).toBe(200);
+    expect(slack.of('chat.postMessage')[0].form.text).toBe(
+      `An agent in your Talyn session *&lt;Daily&gt; report* wrote this message:\n> Line one\n>\n> &gt; Line three\n<${sessionLaunchUrl('wb')}|Open session in Talyn>`
+    );
+  });
+
+  it.each([
+    ['token_revoked', 'slack_not_installed'],
+    ['messages_tab_disabled', 'slack_dm_disabled'],
+    ['channel_not_found', 'slack_user_not_found'],
+    ['user_not_found', 'slack_user_not_found'],
+    ['missing_scope', 'slack_scope_missing'],
+  ])('tries the next linked team when Slack answers %s', async (slackError, code) => {
+    await install('T2');
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    await link('l2', 'T2', 'U2', 'ws2', new Date('2026-10-02'));
+    slack.handlers['chat.postMessage'] = (form) =>
+      form.channel === 'U1' ? { ok: false, error: slackError } : { ok: true, ts: '300.1', channel: 'D2' };
+    const { status, body } = await dm('Hello');
+    expect(status).toBe(200);
+    expect(body.data).toEqual({ teamId: 'T2', channelId: 'D2', ts: '300.1' });
+    expect(slack.of('chat.postMessage').map((c) => c.token)).toEqual(['xoxb-T1', 'xoxb-T2']);
+
+    slack.handlers['chat.postMessage'] = () => ({ ok: false, error: slackError });
+    const failed = await dm('Hello');
+    expect(failed.status).toBe(409);
+    expect(failed.body.code).toBe(code);
+  });
+
+  it.each([
+    ['a rate limit', () => Response.json({ ok: false }, { status: 429, headers: { 'retry-after': '7' } }), 429],
+    ['an unknown Slack error', () => ({ ok: false, error: 'fatal_error' }), 502],
+  ])('stops at %s without trying another team', async (_name, handler, status) => {
+    await install('T2');
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    await link('l2', 'T2', 'U2', 'ws2', new Date('2026-10-02'));
+    slack.handlers['chat.postMessage'] = handler;
+    expect((await dm('Hello')).status).toBe(status);
+    expect(slack.of('chat.postMessage')).toHaveLength(1);
   });
 
   it('never DMs another user’s Slack account', async () => {
@@ -148,7 +193,7 @@ describe('session Slack DM', () => {
 
   it('counts the session link and escaping in the 40,000-character limit', async () => {
     await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
-    const room = 40_000 - expectedText('').length;
+    const room = 40_000 - expectedText('> ').length;
     expect((await dm('x'.repeat(room))).status).toBe(200);
     expect(slack.of('chat.postMessage')[0].form.text).toHaveLength(40_000);
 
@@ -182,7 +227,8 @@ describe('session Slack DM', () => {
   it.each([
     ['missing_scope', 409, 'slack_scope_missing'],
     ['messages_tab_disabled', 409, 'slack_dm_disabled'],
-    ['channel_not_found', 502, 'slack_error'],
+    ['channel_not_found', 409, 'slack_user_not_found'],
+    ['fatal_error', 502, 'slack_error'],
   ])('maps Slack %s', async (slackError, status, code) => {
     await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
     slack.handlers['chat.postMessage'] = () => ({ ok: false, error: slackError });
