@@ -1,13 +1,13 @@
 import type { AntigravityLoginStatus } from '@talyn/shared';
 import { cloudProviders, ApiError } from '@talyn/client/native';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { AppText, Button, Field, Input } from '../../../components/UI';
 import { ANTIGRAVITY_STAGE_TEXT } from './model';
 
-export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
-  workspaceId: string; accountId?: string; onConnected(id: string): void;
+export function AntigravitySignIn({ workspaceId, accountId, autoStart = false, onConnected }: {
+  workspaceId: string; accountId?: string; autoStart?: boolean; onConnected(id: string): void;
 }) {
   const [login, setLogin] = useState<(AntigravityLoginStatus & { loginId: string }) | null>(null);
   const pending = useRef<string | null>(null);
@@ -17,6 +17,7 @@ export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
   const [elapsed, setElapsed] = useState(0);
   const mounted = useRef(true);
   const opened = useRef(false);
+  const autoStarted = useRef(false);
   const onDone = useRef(onConnected);
   onDone.current = onConnected;
   useEffect(() => {
@@ -68,22 +69,32 @@ export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
     return () => { stopped = true; clearTimeout(timer); };
   }, [workspaceId, login?.loginId, login?.stage]);
   const working = busy || Boolean(login && login.stage !== 'ready');
-  const run = async (action: () => Promise<void>) => {
+  const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true); setError(null);
     try { await action(); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Sign-in failed.'); }
     finally { setBusy(false); }
-  };
-  return <View style={{ gap: 12 }}>
-    <AppText variant="meta" tone="muted">The official CLI runs your sign-in in your own sandbox. Your saved sign-in is encrypted.</AppText>
-    {!login && <Button title={working ? 'Starting…' : accountId ? 'Reconnect Antigravity' : 'Sign in to Google Antigravity'} loading={busy} disabled={working} onPress={() => void run(async () => {
-      opened.current = false; setElapsed(0);
+  }, []);
+  const start = useCallback(() => {
+    opened.current = false; setElapsed(0);
+    void run(async () => {
       const next = await cloudProviders.startAntigravitySignIn(workspaceId, accountId);
       if (!mounted.current) {
         await cloudProviders.cancelAntigravitySignIn(workspaceId, next.loginId);
         return;
       }
       pending.current = next.loginId; setLogin({ ...next, startedAt: Date.now() });
-    })} />}
+    });
+  }, [workspaceId, accountId, run]);
+  useEffect(() => {
+    if (autoStart && !autoStarted.current) {
+      autoStarted.current = true;
+      start();
+    }
+  }, [autoStart, start]);
+  return <View style={{ gap: 12 }}>
+    <AppText variant="meta" tone="muted">The official CLI runs your sign-in in your own sandbox. Your saved sign-in is encrypted.</AppText>
+    {!login && (accountId || error) && <Button title={working ? 'Starting…' : accountId && !error ? 'Reconnect Antigravity' : 'Try again'}
+      loading={busy} disabled={working} onPress={start} />}
     {working && <View accessibilityRole="progressbar" style={{ flexDirection: 'row', gap: 8 }}>
       <ActivityIndicator />
       <AppText variant="meta">{ANTIGRAVITY_STAGE_TEXT[login?.stage ?? 'starting_box']} {elapsed}s</AppText>

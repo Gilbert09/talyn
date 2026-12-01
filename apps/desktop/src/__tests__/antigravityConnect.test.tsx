@@ -48,7 +48,7 @@ describe('Google Antigravity accounts', () => {
     mockApi.status.mockResolvedValue({ stage, startedAt: Date.now() - 5000 });
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain(label));
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/[5-9]s/));
     expect(screen.getByRole('button', { name: stage === 'saving' ? 'Saving…' : 'Starting…' }).hasAttribute('disabled')).toBe(true);
@@ -60,7 +60,7 @@ describe('Google Antigravity accounts', () => {
     mockApi.status.mockResolvedValueOnce({ stage: 'starting_box', startedAt: Date.now() });
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Starting a secure sandbox…'));
     expect(await screen.findByLabelText('Code from Google', {}, { timeout: 3000 })).toBeTruthy();
     expect(mockApi.status).toHaveBeenCalledWith('workspace', 'login');
@@ -70,9 +70,9 @@ describe('Google Antigravity accounts', () => {
     mockApi.status.mockResolvedValue({ stage: 'failed', error: 'The sandbox could not start.', startedAt: Date.now() });
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     expect((await screen.findByRole('alert')).textContent).toContain('The sandbox could not start.');
-    expect(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false);
   });
 
   it('shows the section and both account kinds with account actions', async () => {
@@ -102,7 +102,7 @@ describe('Google Antigravity accounts', () => {
   it('shows the URL and submits the pasted code', async () => {
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByRole('link', { name: 'https://accounts.google.com/test' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Code from Google'), { target: { value: 'code' } });
     expect(mockApi.open).toHaveBeenCalledWith('https://accounts.google.com/test');
@@ -120,18 +120,21 @@ describe('Google Antigravity accounts', () => {
   });
 
   it('shows a start error inside the add flow', async () => {
-    mockApi.start.mockRejectedValue(new Error('Could not start sign-in'));
+    mockApi.start.mockRejectedValueOnce(new Error('Could not start sign-in'));
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     expect((await screen.findByRole('alert')).textContent).toContain('Could not start sign-in');
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('link', { name: 'https://accounts.google.com/test' });
+    expect(mockApi.start).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole('button', { name: 'Cancel' }).length).toBeGreaterThan(0);
   });
 
   it('cancels a pending sign-in when the flow closes', async () => {
     openFlow();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect(mockApi.start).toHaveBeenCalledWith('workspace', undefined);
     await screen.findByLabelText('Code from Google');
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' }).at(-1)!);
     await waitFor(() => expect(mockApi.cancel).toHaveBeenCalledWith('workspace', 'login'));

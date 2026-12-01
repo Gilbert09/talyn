@@ -87,26 +87,27 @@ export function AntigravityConnect({ workspaceId, accountId, onConnected, onChan
     try { await action(); } catch (err) { setError(err instanceof Error ? err.message : 'Connection failed.'); }
     finally { setBusy(false); }
   };
+  const startSignIn = () => {
+    browser.current = prepareSignInWindow(); opened.current = false; setElapsed(0);
+    void run(async () => {
+      try {
+        const next = await api.cloudProviders.startAntigravitySignIn(workspaceId, accountId);
+        if (!mounted.current) {
+          await api.cloudProviders.cancelAntigravitySignIn(workspaceId, next.loginId);
+          return;
+        }
+        pending.current = next.loginId; setLogin({ ...next, startedAt: Date.now() });
+      } catch (err) { browser.current?.close(); throw err; }
+    });
+  };
   return <div className="space-y-2">
     {!method && <div className="flex gap-2">
-      <Button size="sm" disabled={busy} onClick={() => setMethod('sign_in')}>Sign in with Google (subscription)</Button>
+      <Button size="sm" disabled={busy} onClick={() => { setMethod('sign_in'); startSignIn(); }}>Sign in with Google (subscription)</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => setMethod('key')}>Use a Gemini API key</Button>
     </div>}
     {method === 'sign_in' && <div className="space-y-2">
       <p className="text-xs text-muted-foreground">Sign in with the official CLI in your own sandbox. Your saved sign-in is encrypted.</p>
-      {!login && <Button size="sm" disabled={working} onClick={() => {
-        browser.current = prepareSignInWindow(); opened.current = false; setElapsed(0);
-        void run(async () => {
-          try {
-            const next = await api.cloudProviders.startAntigravitySignIn(workspaceId, accountId);
-            if (!mounted.current) {
-              await api.cloudProviders.cancelAntigravitySignIn(workspaceId, next.loginId);
-              return;
-            }
-            pending.current = next.loginId; setLogin({ ...next, startedAt: Date.now() });
-          } catch (err) { browser.current?.close(); throw err; }
-        });
-      }}>{working ? 'Starting…' : accountId ? 'Reconnect Antigravity' : 'Sign in to Google Antigravity'}</Button>}
+      {!login && (accountId || error) && <Button size="sm" disabled={working} onClick={startSignIn}>{working ? 'Starting…' : accountId ? 'Reconnect Antigravity' : 'Try again'}</Button>}
       {working && <div role="status" className="flex items-center gap-2 text-xs">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         <span>{stageText} {elapsed}s</span>

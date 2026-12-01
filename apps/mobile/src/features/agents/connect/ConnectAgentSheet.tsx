@@ -114,6 +114,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
       </View> : null}
       {antigravityMethod === 'sign_in' ? <AntigravitySignIn workspaceId={ws}
         accountId={target && 'accountId' in target ? target.accountId : undefined}
+        autoStart={!(target && 'accountId' in target)}
         onConnected={(id) => { void connected(target && 'accountId' in target ? undefined : { id }); }} /> : null}
       {antigravityMethod === 'key' ? <ApiKeyForm agent="antigravity" workspaceId={ws}
         onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} /> : null}

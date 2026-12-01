@@ -71,7 +71,7 @@ describe('Google Antigravity on mobile', () => {
     mockStatus.mockResolvedValue({ stage, startedAt: Date.now() - 5000 });
     await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
     await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
-    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByText(new RegExp(label))).toBeTruthy();
     expect(screen.getByText(/[5-9]s/)).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByText('Cancel')); });
@@ -82,7 +82,7 @@ describe('Google Antigravity on mobile', () => {
     mockStatus.mockResolvedValueOnce({ stage: 'starting_box', startedAt: Date.now() });
     await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
     await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
-    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByText(/Starting a secure sandbox/)).toBeTruthy();
     expect(await screen.findByLabelText('Code from Google', {}, { timeout: 3000 })).toBeTruthy();
   });
@@ -91,7 +91,7 @@ describe('Google Antigravity on mobile', () => {
     mockStatus.mockResolvedValue({ stage: 'failed', error: 'The sandbox could not start.', startedAt: Date.now() });
     await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
     await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
-    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByText('The sandbox could not start.')).toBeTruthy();
   });
 
@@ -126,7 +126,7 @@ describe('Google Antigravity on mobile', () => {
     const connected = jest.fn();
     await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} onAdded={connected} />);
     await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
-    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByText('https://accounts.google.com/test')).toBeTruthy();
     await act(async () => { fireEvent.changeText(screen.getByLabelText('Code from Google'), 'manual-code'); });
     await act(async () => { fireEvent.press(screen.getByText('Finish sign-in')); });
@@ -144,12 +144,36 @@ describe('Google Antigravity on mobile', () => {
   });
 
   it('shows a sign-in error inside the flow', async () => {
-    mockStart.mockRejectedValue(new Error('Could not start sign-in'));
+    mockStart.mockRejectedValueOnce(new Error('Could not start sign-in'));
     await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
     await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
-    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', undefined);
     expect(await screen.findByText('Could not start sign-in')).toBeTruthy();
+    expect(screen.getByText('Try again')).toBeTruthy();
+    await act(async () => { fireEvent.press(screen.getByText('Try again')); });
+    expect(mockStart).toHaveBeenCalledTimes(2);
+    expect(await screen.findByLabelText('Code from Google')).toBeTruthy();
     expect(screen.getByText('Back')).toBeTruthy();
+  });
+
+  it('starts once when the add flow rerenders', async () => {
+    const connected = jest.fn();
+    const view = await render(<ConnectAgentPanel agent="antigravity" add onConnected={connected} />);
+    await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
+    await screen.findByLabelText('Code from Google');
+    view.rerender(<ConnectAgentPanel agent="antigravity" add onConnected={connected} />);
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Sign in to Google Antigravity')).toBeNull();
+  });
+
+  it('keeps the reconnect button for an existing account', async () => {
+    mockAccounts.accounts = [account('Subscription', 'antigravity_login', true)];
+    await render(<ConnectAgentPanel agent="antigravity" accountId="Subscription" onConnected={jest.fn()} />);
+    expect(screen.getByText('Reconnect Antigravity')).toBeTruthy();
+    expect(mockStart).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(screen.getByText('Reconnect Antigravity')); });
+    expect(mockStart).toHaveBeenCalledWith('workspace', 'Subscription');
+    expect(await screen.findByLabelText('Code from Google')).toBeTruthy();
   });
 
   it('hides the section and flow when the flag is off', async () => {
