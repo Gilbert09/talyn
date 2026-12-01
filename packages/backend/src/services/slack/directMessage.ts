@@ -9,7 +9,7 @@ import { SlackSessionReplyError } from './sessionReply.js';
 import { firstWorkspaceOf } from './store.js';
 import { callSlackAsBot, isDeadSlackTokenCode } from './tokens.js';
 
-/** Slack truncates `text` after 40,000 characters. The limit covers the escaped text and the session link. */
+/** Slack truncates `text` after 40,000 characters. The limit covers the converted text, the header and the session link. */
 export const SLACK_DM_MAX_CHARS = 40_000;
 
 /** DMs one session may send in {@link SLACK_DM_WINDOW_MS}. A daily loop sends one. */
@@ -41,13 +41,76 @@ interface Candidate {
 type InstallRow = { teamId: string; scope: string | null; tokenError: string | null; hasToken: boolean };
 
 /**
- * Slack's control characters. Escaped so the agent's text shows as plain
- * text: it cannot add a disguised `<url|label>` link (for example a fake
- * "Open session in Talyn"), a mention or a broadcast. Bold, italics and code
- * still work, and Slack still links a bare URL.
+ * Slack's control characters. Escaped so the text shows as plain text: it
+ * cannot add a disguised `<url|label>` link (for example a fake "Open session
+ * in Talyn"), a mention or a broadcast. Bold, italics and code still work, and
+ * Slack still links a bare URL. {@link slackAgentText} adds the only links
+ * that the agent's text can have.
  */
 export function escapeSlackText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Inline code (`...`) and fenced code blocks (```...```). Links in them stay as text. */
+const SLACK_CODE = /```[\s\S]*?```|`[^`\n]+`/g;
+
+/** A markdown link `[label](url)`. The URL can hold one level of balanced parentheses. */
+const MARKDOWN_LINK = /\[([^[\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g;
+
+/**
+ * A markdown link as a Slack link `<url|label (host)>`, or null when the URL
+ * is not an absolute http or https URL. The host comes from the parsed URL
+ * and always shows, so a label cannot hide where the link goes. The URL is
+ * the parsed `href` with `&` escaped and `|`, `<` and `>` percent-encoded, so
+ * it cannot end the link early.
+ */
+function slackLink(label: string, rawUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return null;
+  const host = url.hostname.replace(/^www\./i, '');
+  const href = url.href
+    .replace(/\|/g, '%7C')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E')
+    .replace(/&/g, '&amp;');
+  const text = escapeSlackText(label.replace(/\|/g, '')).trim();
+  return `<${href}|${text ? `${text} (${host})` : host}>`;
+}
+
+/** Plain text (no code) with each valid markdown link as a Slack link and the rest escaped. */
+function convertMarkdownLinks(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(MARKDOWN_LINK)) {
+    const link = slackLink(match[1], match[2]);
+    if (link === null) continue;
+    out += escapeSlackText(text.slice(last, match.index)) + link;
+    last = match.index + match[0].length;
+  }
+  return out + escapeSlackText(text.slice(last));
+}
+
+/**
+ * The agent's text in Slack's format. All text is escaped as in
+ * {@link escapeSlackText}, so the agent cannot add a raw `<...>` link, a
+ * mention or a broadcast. The one exception: a markdown link
+ * `[label](https://url)` outside code becomes a Slack link that shows the host
+ * after the label. A link that is not http or https, or that does not parse,
+ * stays as escaped text.
+ */
+export function slackAgentText(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(SLACK_CODE)) {
+    out += convertMarkdownLinks(text.slice(last, match.index)) + escapeSlackText(match[0]);
+    last = match.index + match[0].length;
+  }
+  return out + convertMarkdownLinks(text.slice(last));
 }
 
 /**
@@ -101,11 +164,14 @@ function refusalFor(install: InstallRow | undefined): SlackSessionReplyError | n
 /**
  * The DM body. The header says that an agent wrote the text, and the text is
  * a quote, so the owner can tell it from a message by Talyn itself: injected
- * text in a session can make the agent write a phishing line.
+ * text in a session can make the agent write a phishing line. The text goes
+ * through {@link slackAgentText}: the only links it can have show their host.
+ * The caller checks the length of this full body, after the conversion, so
+ * Talyn refuses a long DM and never cuts one (a cut could break a link).
  */
 export function slackDmBody(target: SlackDmTarget, text: string): string {
   const name = escapeSlackText(target.sessionName.trim() || 'session');
-  const quoted = escapeSlackText(text)
+  const quoted = slackAgentText(text)
     .split('\n')
     .map((line) => (line ? `> ${line}` : '>'))
     .join('\n');

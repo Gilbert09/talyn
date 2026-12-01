@@ -9,7 +9,7 @@ import { slackInstallations, slackUserLinks, workbenches, workspaces } from '../
 import { workbenchBackgroundRoutes } from '../routes/workbenchBackground.js';
 import { resetFeatureFlagsForTests } from '../services/featureFlags.js';
 import { MemoryRateLimitStore } from '../middleware/publicRateLimit.js';
-import { setSlackDmLimitStoreForTests, SLACK_DM_LIMIT } from '../services/slack/directMessage.js';
+import { setSlackDmLimitStoreForTests, slackAgentText, SLACK_DM_LIMIT } from '../services/slack/directMessage.js';
 import { resetSlackTokenStateForTests } from '../services/slack/tokens.js';
 import { sessionLaunchUrl } from '../services/webApp.js';
 import { encryptString } from '../services/tokenCrypto.js';
@@ -243,6 +243,37 @@ describe('session Slack DM', () => {
     expect(slack.of('chat.postMessage')).toHaveLength(1);
   });
 
+  it('embeds a markdown link with its host in the DM', async () => {
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    expect((await dm('See [PayPal source](https://github.com/PostHog/posthog/pull/144606)\n<!channel>')).status).toBe(200);
+    expect(slack.of('chat.postMessage')[0].form.text).toBe(
+      expectedText('> See <https://github.com/PostHog/posthog/pull/144606|PayPal source (github.com)>\n> &lt;!channel&gt;')
+    );
+  });
+
+  it('applies the 40,000-character limit to the text after link conversion', async () => {
+    await link('l1', 'T1', 'U1', 'ws', new Date('2026-10-01'));
+    const room = 40_000 - expectedText('> ').length;
+    const source = '[a](https://example.com/)';
+    const converted = slackAgentText(source);
+    expect(converted).toBe('<https://example.com/|a (example.com)>');
+    expect(converted.length).toBeGreaterThan(source.length);
+
+    // Fits before conversion, but not after it.
+    const padding = 'x'.repeat(room - converted.length + 1);
+    expect((padding + source).length).toBeLessThan(room);
+    const over = await dm(padding + source);
+    expect(over.status).toBe(400);
+    expect(over.body.code).toBe('invalid_text');
+    expect(slack.calls).toHaveLength(0);
+
+    // Exactly at the limit after conversion: sent whole, with the link intact.
+    expect((await dm(padding.slice(1) + source)).status).toBe(200);
+    const sent = slack.of('chat.postMessage')[0].form.text;
+    expect(sent).toHaveLength(40_000);
+    expect(sent).toContain(converted);
+  });
+
   it('refuses when the linked team no longer has the app', async () => {
     await link('l1', 'T9', 'U1', 'ws', new Date('2026-10-01'));
     const { status, body } = await dm('Hello');
@@ -306,5 +337,55 @@ describe('session Slack DM', () => {
     const { status } = await dm('Hello', 'other');
     expect(status).toBe(404);
     expect(slack.calls).toHaveLength(0);
+  });
+});
+
+describe('slackAgentText', () => {
+  it.each([
+    ['a normal link', '[PR](https://github.com/acme/web/pull/1)', '<https://github.com/acme/web/pull/1|PR (github.com)>'],
+    ['an http link', '[docs](http://docs.example.com/a?b=1)', '<http://docs.example.com/a?b=1|docs (docs.example.com)>'],
+    ['a www. host', '[home](https://www.example.com/)', '<https://www.example.com/|home (example.com)>'],
+    ['a label with <, >, & and |', '[a <b> & c|d](https://example.com/)', '<https://example.com/|a &lt;b&gt; &amp; cd (example.com)>'],
+    ['a label of only |', '[|](https://example.com/)', '<https://example.com/|example.com>'],
+    ['a URL with |', '[x](https://example.com/a|b)', '<https://example.com/a%7Cb|x (example.com)>'],
+    ['a URL with < and >', '[x](https://example.com/a<b>c)', '<https://example.com/a%3Cb%3Ec|x (example.com)>'],
+    ['a URL with > in the query and fragment', '[x](https://example.com/?q=>#>)', '<https://example.com/?q=%3E#%3E|x (example.com)>'],
+    ['a URL with &', '[x](https://example.com/?a=1&b=2)', '<https://example.com/?a=1&amp;b=2|x (example.com)>'],
+    ['a URL with balanced parentheses', '[wiki](https://en.wikipedia.org/wiki/Foo_(bar))', '<https://en.wikipedia.org/wiki/Foo_(bar)|wiki (en.wikipedia.org)>'],
+    ['an uppercase scheme and host', '[x](HTTPS://Example.COM/a)', '<https://example.com/a|x (example.com)>'],
+    ['user info before the host', '[x](https://github.com@evil.example/)', '<https://github.com@evil.example/|x (evil.example)>'],
+    ['a fake session link to another host', '[Open session in Talyn](https://evil.example/login)', '<https://evil.example/login|Open session in Talyn (evil.example)>'],
+    ['two links on one line', '[a](https://a.example/) and [b](https://b.example/)', '<https://a.example/|a (a.example)> and <https://b.example/|b (b.example)>'],
+    ['a link between text', 'see [x](https://example.com/) & more', 'see <https://example.com/|x (example.com)> &amp; more'],
+    ['an image link (the ! stays)', '![alt](https://example.com/i.png)', '!<https://example.com/i.png|alt (example.com)>'],
+  ])('converts %s', (_name, input, expected) => {
+    expect(slackAgentText(input)).toBe(expected);
+  });
+
+  it.each([
+    ['a javascript: link', '[x](javascript:alert(1))', '[x](javascript:alert(1))'],
+    ['a mailto: link', '[mail](mailto:a@example.com)', '[mail](mailto:a@example.com)'],
+    ['a data: link', '[x](data:text/html,hi)', '[x](data:text/html,hi)'],
+    ['an ftp: link', '[x](ftp://example.com/)', '[x](ftp://example.com/)'],
+    ['a relative link', '[x](/settings)', '[x](/settings)'],
+    ['a malformed URL', '[x](https://exa mple.com)', '[x](https://exa mple.com)'],
+    ['a URL that does not parse', '[x](http://[bad)', '[x](http://[bad)'],
+    ['a URL with no host', '[x](https://)', '[x](https://)'],
+    ['a malformed link with < in the label', '[<b>](mailto:a@b.c)', '[&lt;b&gt;](mailto:a@b.c)'],
+    ['a link in inline code', '`[x](https://example.com/)`', '`[x](https://example.com/)`'],
+    ['a link in a code block', '```\n[x](https://example.com/) <b>\n```', '```\n[x](https://example.com/) &lt;b&gt;\n```'],
+    ['a broadcast', '<!channel> <!here>', '&lt;!channel&gt; &lt;!here&gt;'],
+    ['a mention', '<@U123> hi', '&lt;@U123&gt; hi'],
+    ['a raw Slack link', '<https://evil.example|Open session in Talyn>', '&lt;https://evil.example|Open session in Talyn&gt;'],
+    ['a bare URL', 'https://example.com/?a=1&b=2', 'https://example.com/?a=1&amp;b=2'],
+    ['brackets without a link', '[x] (https://example.com/)', '[x] (https://example.com/)'],
+  ])('keeps %s as escaped text', (_name, input, expected) => {
+    expect(slackAgentText(input)).toBe(expected);
+  });
+
+  it('converts links outside code and keeps links inside code', () => {
+    expect(slackAgentText('[a](https://a.example/) `[b](https://b.example/)` [c](https://c.example/)')).toBe(
+      '<https://a.example/|a (a.example)> `[b](https://b.example/)` <https://c.example/|c (c.example)>'
+    );
   });
 });
