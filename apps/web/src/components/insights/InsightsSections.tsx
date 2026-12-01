@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   PLAN_TIER_LABELS,
+  INSIGHTS_FUNCTION_LABELS,
   formatBoxHoursLabel,
   formatBoxHoursUsage,
   formatInsightsDuration,
@@ -158,7 +159,8 @@ export const agentsSection: SectionSpec<'agents'> = {
   description:
     'Tokens and turns the agents reported in this workspace. Your workspace\'s own Claude or Codex subscription pays for these tokens, not Talyn.',
   emptyText: 'No agent turns in this range.',
-  isEmpty: (d) => d.totals.turns === 0 && totalTokens(d.totals) === 0,
+  isEmpty: (d) => d.totals.turns === 0 && totalTokens(d.totals) === 0 && d.totals.costMicros === null
+    && !(d.byFunction?.some((row) => row.runs > 0)),
   render: (d) => (
     <div className="space-y-4">
       <StatGrid>
@@ -172,7 +174,8 @@ export const agentsSection: SectionSpec<'agents'> = {
         <Stat
           label="Estimated cost at API prices"
           value={costText(d.totals.costMicros)}
-          hint={costHint(d.totals)}
+          hint={d.byFunction?.some((row) => row.kind === 'review_unit' || row.kind === 'task')
+            ? "Reported costs only. The agent's own estimate, not a bill." : costHint(d.totals)}
           dataAttr="insights-agents-cost"
         />
       </StatGrid>
@@ -219,6 +222,27 @@ export const agentsSection: SectionSpec<'agents'> = {
           />
         </div>
       </div>
+      {!!d.byFunction?.length && (
+        <div className="space-y-2">
+          <SubHeading>By function</SubHeading>
+          <HBars
+            label="Tokens by function"
+            dataAttr="insights-agents-functions"
+            rows={d.byFunction.map((row) => ({
+              key: row.kind,
+              label: row.label ?? INSIGHTS_FUNCTION_LABELS[row.kind],
+              labelText: row.label ?? INSIGHTS_FUNCTION_LABELS[row.kind],
+              value: totalTokens(row),
+              valueText: row.tokenRuns === 0 ? NOT_REPORTED : `${formatTokenCount(totalTokens(row))} tokens`,
+              detail: `${count(row.runs)} runs · Tokens reported: ${count(row.tokenRuns)} · Estimated cost: ${costText(row.costMicros)} · Cost reported: ${count(row.costRuns)}`,
+            }))}
+          />
+          <p className="text-xs text-muted-foreground">
+            Runs count session turns, review units, and task records. Tokens and costs can be incomplete.
+            {' '}Cost is the agent's own estimate at API prices. Codex reports no cost.
+          </p>
+        </div>
+      )}
       {d.byModel.length > 0 && (
         <div className="space-y-2">
           <SubHeading>By model</SubHeading>
@@ -237,10 +261,10 @@ export const agentsSection: SectionSpec<'agents'> = {
               value: totalTokens(row),
               valueText: formatTokenCount(totalTokens(row)),
               tooltipValueText: `${count(totalTokens(row))} tokens`,
-              detail: `${row.turns === 0 ? 'Subagents only' : `${count(row.turns)} turn${row.turns === 1 ? '' : 's'}`} · Estimated cost: ${costText(row.costMicros)}`,
+              detail: `${(row.runs ?? row.turns) === 0 ? 'Subagents only' : `${count(row.runs ?? row.turns)} runs`} · Estimated cost: ${costText(row.costMicros)}`,
             }))}
           />
-          {d.byModel.some((row) => row.turns === 0) && (
+          {d.byModel.some((row) => (row.runs ?? row.turns) === 0) && (
             <p className="text-xs text-muted-foreground">
               Subagents only: the model ran inside the turns of other models. Its tokens and cost are not in their rows.
             </p>

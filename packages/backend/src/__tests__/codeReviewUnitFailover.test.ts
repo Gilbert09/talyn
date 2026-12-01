@@ -296,6 +296,36 @@ describe('recording why a fleet unit failed', () => {
     expect((await getRun(run.id))!.failureDetail).toHaveLength(500);
   });
 
+  it.each([
+    [CLAUDE_MODEL, 100],
+    [CODEX_MODEL, 70],
+  ])('records result tokens when %s settles without parseable output', async (model, inputTokens) => {
+    const run = await runningUnit({ model });
+    sandboxEnded('completed');
+    fleet.getSandbox.mockResolvedValue({ sandbox: { id: 'sb', status: 'stopped', costUsd: 2.5,
+      tasks: [{ taskId: 't', status: 'completed' }] } });
+    fleet.getEvents.mockResolvedValue({ events: [{ seq: 8, event: { type: 'result', usage: {
+      input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40,
+    } } }] });
+    await reconcile(run);
+    const [stored] = await db.select({ inputTokens: prCodeReviewRuns.inputTokens, outputTokens: prCodeReviewRuns.outputTokens,
+      cacheReadTokens: prCodeReviewRuns.cacheReadTokens, cacheWriteTokens: prCodeReviewRuns.cacheWriteTokens,
+      costUsd: prCodeReviewRuns.costUsd, status: prCodeReviewRuns.status }).from(prCodeReviewRuns).where(eq(prCodeReviewRuns.id, run.id));
+    expect(stored).toEqual({ inputTokens, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, costUsd: '2.5000', status: 'failed' });
+  });
+
+  it('captures a final result beyond the first log page', async () => {
+    const run = await runningUnit({ model: CLAUDE_MODEL });
+    sandboxEnded('completed');
+    fleet.getEvents.mockImplementation(async (_id: string, after: number) => ({ events: after === 0
+      ? Array.from({ length: 2000 }, (_, i) => ({ seq: i + 1, event: { type: 'system' } }))
+      : after === 2000 ? [{ seq: 2001, event: { type: 'result', usage: { input_tokens: 777 } } }] : [] }));
+    await reconcile(run);
+    expect(fleet.getEvents).toHaveBeenCalledWith(run.sandboxId, 2000, 2000);
+    const [stored] = await db.select({ inputTokens: prCodeReviewRuns.inputTokens }).from(prCodeReviewRuns).where(eq(prCodeReviewRuns.id, run.id));
+    expect(stored.inputTokens).toBe(777);
+  });
+
   it('still calls a run that SUCCEEDED with no final message unparseable', async () => {
     const run = await runningUnit();
     sandboxEnded('completed');

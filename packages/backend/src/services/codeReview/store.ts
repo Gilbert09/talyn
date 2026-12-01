@@ -635,6 +635,10 @@ export interface RunPatch {
   parseAttempts?: number;
   parseError?: string | null;
   costUsd?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
   dispatchedAt?: Date | null;
   capacityWaitSince?: Date | null;
   settledAt?: Date | null;
@@ -717,6 +721,10 @@ export async function requeueRun(
       endpoint: null,
       eventCursor: 0,
       costUsd: null,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
       dispatchedAt: null,
       updatedAt: new Date(),
     })

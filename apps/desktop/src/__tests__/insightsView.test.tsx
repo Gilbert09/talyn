@@ -16,6 +16,7 @@ import type {
   Workspace,
 } from '@talyn/shared';
 import { InsightsView } from '../renderer/pages/InsightsView';
+import { AgentsSection, agentsIsEmpty } from '../renderer/components/insights/InsightsSections';
 import { DayBars } from '../renderer/components/insights/InsightsCharts';
 import { AppSidebar } from '../renderer/components/layout/AppSidebar';
 import {
@@ -85,6 +86,7 @@ const AGENTS: InsightsAgentsResponse = {
     { agent: 'claude', inputTokens: 1000, outputTokens: 2000, cacheReadTokens: 1_200_000, cacheWriteTokens: 0, turns: 3, costMicros: 3_450_000 },
     { agent: 'codex', ...ZERO_TOKENS, turns: 2, costMicros: null },
   ],
+  byFunction: [],
   byModel: [
     { agent: 'claude', model: 'claude-opus-5-5', inputTokens: 1000, outputTokens: 2000, cacheReadTokens: 1_200_000, cacheWriteTokens: 0, turns: 3, costMicros: 3_450_000 },
     { agent: 'codex', model: 'unknown', ...ZERO_TOKENS, turns: 2, costMicros: null },
@@ -135,6 +137,7 @@ const EMPTY: InsightsResponseBySection = {
     range: RANGE,
     totals: { ...ZERO_TOKENS, turns: 0, failedTurns: 0, agentSteps: 0, costMicros: null, turnsWithCost: 0 },
     byAgent: [],
+    byFunction: [],
     byModel: [],
     days: [],
     turnDuration: P(0),
@@ -527,5 +530,39 @@ describe('helpers', () => {
     ['gpt-6-sol', 'gpt-6-sol'],
   ])('modelLabel(%s)', (model, expected) => {
     expect(modelLabel(model)).toBe(expected);
+  });
+});
+
+
+describe('agent usage by function', () => {
+  const rows: InsightsAgentsResponse['byFunction'] = [
+    { kind: 'workbench', runs: 2, tokenRuns: 2, costRuns: 1, inputTokens: 100, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, costMicros: 500_000 },
+    { kind: 'workbench_schedule', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'workbench_automation', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 20, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'workbench_parent', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 30, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'review_unit', runs: 3, tokenRuns: 0, costRuns: 3, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: 5_400_000_000 },
+    { kind: 'task', runs: 2, tokenRuns: 0, costRuns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+  ];
+
+  it('shows every function, unknown tokens, and the reported cost coverage', () => {
+    const data = { ...AGENTS, byFunction: rows };
+    render(<AgentsSection data={data} />);
+    const list = within(screen.getByRole('list', { name: 'Tokens by function' }));
+    for (const label of ['Sessions', 'Sessions from schedules', 'Sessions from automations', 'Sessions from parent sessions', 'Code review', 'Tasks']) {
+      expect(list.getByText(label)).toBeInTheDocument();
+    }
+    expect(list.getByText(/190 tokens/)).toBeInTheDocument();
+    expect(list.getByText(/5,400.00/)).toBeInTheDocument();
+    expect(list.getAllByText(/Not reported/).length).toBeGreaterThan(0);
+    expect(list.getByText(/3 runs.*Tokens reported: 0.*Cost reported: 3/)).toBeInTheDocument();
+    expect(screen.getByText(/Codex reports no cost/)).toBeInTheDocument();
+  });
+
+  it.each([rows[4], rows[5]])('keeps a function with no tokens visible: $kind', (row) => {
+    const data = { ...AGENTS, byFunction: [row], totals: { ...AGENTS.totals, turns: 0,
+      inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: row.costMicros } };
+    expect(agentsIsEmpty(data)).toBe(false);
+    render(<AgentsSection data={data} />);
+    expect(screen.getByRole('list', { name: 'Tokens by function' })).toBeInTheDocument();
   });
 });

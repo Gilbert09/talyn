@@ -1,6 +1,9 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
   INSIGHTS_TOP_LIMIT,
+  INSIGHTS_FUNCTION_LABELS,
+  FLEET_MODELS,
+  type InsightsFunctionKind,
   type InsightsAgentDay,
   type InsightsAgentsResponse,
   type InsightsComputeResponse,
@@ -143,24 +146,67 @@ export async function loadCompute(
 const usageScope = (s: InsightsScope) => sql`
   workspace_id = ${s.workspaceId} AND ended_at >= ${ts(s.from)} AND ended_at < ${ts(s.to)}`;
 
+const runAgent = (model: SQL) => sql`CASE
+  WHEN ${model} IN (${sql.join(FLEET_MODELS.filter((m) => m.provider === 'openai').map((m) => sql`${m.id}`), sql`, `)})
+    OR ${model} LIKE 'gpt-%' OR ${model} LIKE '%codex%' THEN 'codex'
+  WHEN ${model} IS NULL THEN 'unknown' ELSE 'claude' END`;
+
+/** A single row shape keeps the totals and each breakdown in step. */
+function agentUsageSql(s: InsightsScope): SQL {
+  const taskModel = sql`NULLIF(metadata #>> '{cloudTask,extra,model}', '')`;
+  return sql`
+    SELECT u.agent, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
+      u.cost_estimate_micros, u.ended_at, u.is_primary, u.is_error, u.agent_steps,
+      u.is_primary AS is_run, u.is_primary AS has_tokens, u.chat_id || ':' || u.turn::text AS run_key,
+      CASE
+        WHEN EXISTS (SELECT 1 FROM loop_runs l WHERE l.workspace_id = u.workspace_id
+          AND l.workbench_id = u.workbench_id AND l.trigger = 'schedule') THEN 'workbench_schedule'
+        WHEN EXISTS (SELECT 1 FROM workflow_runs f WHERE f.workspace_id = u.workspace_id
+          AND f.workbench_id = u.workbench_id) THEN 'workbench_automation'
+        WHEN w.parent_workbench_id IS NOT NULL THEN 'workbench_parent'
+        ELSE 'workbench' END AS kind
+    FROM workbench_turn_usage u LEFT JOIN workbenches w ON w.id = u.workbench_id AND w.workspace_id = u.workspace_id
+    WHERE u.workspace_id = ${s.workspaceId} AND u.ended_at >= ${ts(s.from)} AND u.ended_at < ${ts(s.to)}
+    UNION ALL
+    SELECT ${runAgent(sql`model`)}, COALESCE(model, 'unknown'), input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+      round(cost_usd * 1000000)::bigint, settled_at, false, false, NULL::integer,
+      true, input_tokens IS NOT NULL, id, 'review_unit'
+    FROM pr_code_review_runs
+    WHERE workspace_id = ${s.workspaceId} AND settled_at >= ${ts(s.from)} AND settled_at < ${ts(s.to)}
+    UNION ALL
+    SELECT ${runAgent(taskModel)}, COALESCE(${taskModel}, 'unknown'), NULL::integer, NULL::integer, NULL::integer, NULL::integer,
+      NULL::bigint, COALESCE(completed_at, updated_at), false, false, NULL::integer, true, false, id, 'task'
+    FROM tasks WHERE workspace_id = ${s.workspaceId} AND status IN ('completed', 'failed', 'cancelled', 'needs_human')
+      AND COALESCE(completed_at, updated_at) >= ${ts(s.from)} AND COALESCE(completed_at, updated_at) < ${ts(s.to)}`;
+}
+
 export function agentsByModelSql(s: InsightsScope): SQL {
   return sql`
     SELECT agent, model, ${TOKEN_SUMS},
       count(*) FILTER (WHERE is_primary) AS turns,
+      count(*) FILTER (WHERE is_run) AS runs,
       count(*) FILTER (WHERE is_primary AND is_error) AS failed_turns,
       count(*) FILTER (WHERE is_primary AND cost_estimate_micros IS NOT NULL) AS turns_with_cost,
       sum(cost_estimate_micros) AS cost_micros,
       COALESCE(sum(agent_steps), 0) AS agent_steps
-    FROM workbench_turn_usage WHERE ${usageScope(s)}
+    FROM (${agentUsageSql(s)}) usage
     GROUP BY agent, model`;
+}
+
+export function agentsByFunctionSql(s: InsightsScope): SQL {
+  return sql`
+    SELECT kind, ${TOKEN_SUMS}, count(*) FILTER (WHERE is_run) AS runs,
+      count(*) FILTER (WHERE has_tokens) AS token_runs,
+      count(DISTINCT run_key) FILTER (WHERE cost_estimate_micros IS NOT NULL) AS cost_runs,
+      sum(cost_estimate_micros) AS cost_micros
+    FROM (${agentUsageSql(s)}) usage GROUP BY kind`;
 }
 
 export function agentsDaysSql(s: InsightsScope): SQL {
   return sql`
     SELECT to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date, ${TOKEN_SUMS},
       count(*) FILTER (WHERE is_primary) AS turns
-    FROM workbench_turn_usage WHERE ${usageScope(s)}
-    GROUP BY 1`;
+    FROM (${agentUsageSql(s)}) usage GROUP BY 1`;
 }
 
 export function turnDurationSql(s: InsightsScope): SQL {
@@ -170,13 +216,14 @@ export function turnDurationSql(s: InsightsScope): SQL {
 }
 
 export async function loadAgents(s: InsightsScope): Promise<InsightsAgentsResponse> {
-  const [modelRows, dayRows, [duration]] = await Promise.all([
-    run<TokenRow & { agent: string; model: string; turns: unknown; failed_turns: unknown; turns_with_cost: unknown; cost_micros: unknown; agent_steps: unknown }>(agentsByModelSql(s)),
+  const [modelRows, dayRows, [duration], functionRows] = await Promise.all([
+    run<TokenRow & { agent: string; model: string; turns: unknown; runs: unknown; failed_turns: unknown; turns_with_cost: unknown; cost_micros: unknown; agent_steps: unknown }>(agentsByModelSql(s)),
     run<TokenRow & { date: string; turns: unknown }>(agentsDaysSql(s)),
     run<PercentileRow>(turnDurationSql(s)),
+    run<TokenRow & { kind: InsightsFunctionKind; runs: unknown; token_runs: unknown; cost_runs: unknown; cost_micros: unknown }>(agentsByFunctionSql(s)),
   ]);
   const byModel: InsightsModelUsage[] = modelRows
-    .map((r) => ({ agent: r.agent, model: r.model, turns: num(r.turns), costMicros: numOrNull(r.cost_micros), ...tokens(r) }))
+    .map((r) => ({ agent: r.agent, model: r.model, turns: num(r.turns), runs: num(r.runs), costMicros: numOrNull(r.cost_micros), ...tokens(r) }))
     .sort((a, b) => b.outputTokens + b.inputTokens - (a.outputTokens + a.inputTokens));
   const addCost = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
   const agents = new Map<string, InsightsAgentsResponse['byAgent'][number]>();
@@ -213,6 +260,10 @@ export async function loadAgents(s: InsightsScope): Promise<InsightsAgentsRespon
     },
     byAgent: [...agents.values()].sort((a, b) => b.turns - a.turns),
     byModel,
+    byFunction: functionRows.map((r) => ({
+      kind: r.kind, label: INSIGHTS_FUNCTION_LABELS[r.kind], runs: num(r.runs),
+      tokenRuns: num(r.token_runs), costRuns: num(r.cost_runs), costMicros: numOrNull(r.cost_micros), ...tokens(r),
+    })).sort((a, b) => (b.costMicros ?? 0) - (a.costMicros ?? 0) || a.kind.localeCompare(b.kind)),
     days,
     turnDuration: percentiles(duration),
   };

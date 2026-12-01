@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   PLAN_TIER_LABELS,
+  INSIGHTS_FUNCTION_LABELS,
   SANDBOX_SIZES,
   formatBoxHours,
   formatBoxHoursLabel,
@@ -129,7 +130,8 @@ function PlanPeriodCard({ period }: { period: NonNullable<InsightsComputeRespons
 // ---------- Agents ----------
 
 export function agentsIsEmpty(data: InsightsAgentsResponse): boolean {
-  return data.totals.turns === 0 && totalTokens(data.totals) === 0;
+  return data.totals.turns === 0 && totalTokens(data.totals) === 0 && data.totals.costMicros === null
+    && !(data.byFunction?.some((row) => row.runs > 0));
 }
 
 export function AgentsSection({ data }: { data: InsightsAgentsResponse }) {
@@ -138,6 +140,8 @@ export function AgentsSection({ data }: { data: InsightsAgentsResponse }) {
   const costDetail =
     totals.costMicros === null
       ? 'The agents reported no cost. Codex does not report one.'
+      : data.byFunction?.some((row) => row.kind === 'review_unit' || row.kind === 'task')
+        ? "Reported costs only. The agent's own estimate, not a bill."
       : totals.turnsWithCost < totals.turns
         ? `Cost estimate covers ${count(totals.turnsWithCost)} of ${count(totals.turns)} turns.`
         : 'The agent reports this estimate at API prices.';
@@ -196,6 +200,25 @@ export function AgentsSection({ data }: { data: InsightsAgentsResponse }) {
           }))}
         />
       </div>
+      {!!data.byFunction?.length && (
+        <div>
+          <SubTitle>By function</SubTitle>
+          <BreakdownBars
+            label="Tokens by function"
+            rows={data.byFunction.map((row) => ({
+              key: row.kind,
+              label: row.label ?? INSIGHTS_FUNCTION_LABELS[row.kind],
+              value: totalTokens(row),
+              valueText: row.tokenRuns === 0 ? 'Not reported' : `${formatTokenCount(totalTokens(row))} tokens`,
+              detail: `${count(row.runs)} runs · Tokens reported: ${count(row.tokenRuns)} · Estimated cost: ${costText(row.costMicros)} · Cost reported: ${count(row.costRuns)}`,
+            }))}
+          />
+          <p className="text-xs text-muted-foreground">
+            Runs count session turns, review units, and task records. Tokens and costs can be incomplete.
+            {' '}Cost is the agent's own estimate at API prices. Codex reports no cost.
+          </p>
+        </div>
+      )}
       {data.byModel.length > 0 && (
         <div>
           <SubTitle>By model</SubTitle>
@@ -204,7 +227,7 @@ export function AgentsSection({ data }: { data: InsightsAgentsResponse }) {
               <tr className="border-b text-left text-muted-foreground">
                 <th className="py-1 pr-2 font-medium">Model</th>
                 <th className="py-1 pr-2 font-medium">Agent</th>
-                <th className="py-1 pr-2 text-right font-medium">Turns</th>
+                <th className="py-1 pr-2 text-right font-medium">Runs</th>
                 <th className="py-1 pr-2 text-right font-medium">Tokens</th>
                 <th className="py-1 text-right font-medium">Est. cost</th>
               </tr>
@@ -214,14 +237,14 @@ export function AgentsSection({ data }: { data: InsightsAgentsResponse }) {
                 <tr key={`${m.agent}:${m.model}`} className="border-b last:border-0">
                   <td className="py-1 pr-2 font-mono">{modelLabel(m.model)}</td>
                   <td className="py-1 pr-2">{agentLabel(m.agent)}</td>
-                  <td className="py-1 pr-2 text-right tabular-nums">{m.turns === 0 ? 'Subagents only' : count(m.turns)}</td>
+                  <td className="py-1 pr-2 text-right tabular-nums">{(m.runs ?? m.turns) === 0 ? 'Subagents only' : count(m.runs ?? m.turns)}</td>
                   <td className="py-1 pr-2 text-right tabular-nums">{formatTokenCount(totalTokens(m))}</td>
                   <td className="py-1 text-right tabular-nums">{costText(m.costMicros)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {data.byModel.some((m) => m.turns === 0) && (
+          {data.byModel.some((m) => (m.runs ?? m.turns) === 0) && (
             <p className="mt-1 text-xs text-muted-foreground">
               Subagents only: the model ran inside the turns of other models. Its tokens and cost are not in their rows.
             </p>

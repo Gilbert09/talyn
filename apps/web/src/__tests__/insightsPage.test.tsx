@@ -25,6 +25,7 @@ vi.mock('../lib/api', async (importOriginal) => {
 
 import { trackEvent } from '../lib/analytics';
 import { InsightsView } from '../pages/InsightsView';
+import { agentsSection } from '../components/insights/InsightsSections';
 import { DayBars } from '../components/insights/InsightsCharts';
 import { AppSidebar } from '../components/layout/AppSidebar';
 import { useWorkspaceStore } from '../stores/workspace';
@@ -73,6 +74,7 @@ const agents: InsightsAgentsResponse = {
     { ...tokens, agent: 'claude', turns: 3, costMicros: 1_230_000 },
     { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, agent: 'codex', turns: 2, costMicros: null },
   ],
+  byFunction: [],
   byModel: [
     { ...tokens, agent: 'claude', model: 'claude-sonnet-4-5', turns: 3, costMicros: 1_230_000 },
     { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, agent: 'codex', model: 'unknown', turns: 2, costMicros: null },
@@ -125,6 +127,7 @@ const EMPTY: InsightsResponseBySection = {
     ...agents,
     totals: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turns: 0, failedTurns: 0, agentSteps: 0, costMicros: null, turnsWithCost: 0 },
     byAgent: [],
+    byFunction: [],
     byModel: [],
     days: [],
   },
@@ -515,5 +518,39 @@ describe('day chart', () => {
     fireEvent.focus(columns[4]);
     expect(screen.getByRole('tooltip')).toHaveTextContent('Thu 5 Nov');
     expect(screen.getByRole('tooltip')).toHaveTextContent('1.5 box-hours');
+  });
+});
+
+
+describe('agent usage by function', () => {
+  const rows: InsightsAgentsResponse['byFunction'] = [
+    { kind: 'workbench', runs: 2, tokenRuns: 2, costRuns: 1, inputTokens: 100, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, costMicros: 500_000 },
+    { kind: 'workbench_schedule', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'workbench_automation', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 20, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'workbench_parent', runs: 1, tokenRuns: 1, costRuns: 0, inputTokens: 30, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+    { kind: 'review_unit', runs: 3, tokenRuns: 0, costRuns: 3, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: 5_400_000_000 },
+    { kind: 'task', runs: 2, tokenRuns: 0, costRuns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: null },
+  ];
+
+  it('shows every function, unknown tokens, and the reported cost coverage', () => {
+    const data = { ...agents, byFunction: rows };
+    render(<>{agentsSection.render(data)}</>);
+    const list = within(screen.getByRole('list', { name: 'Tokens by function' }));
+    for (const label of ['Sessions', 'Sessions from schedules', 'Sessions from automations', 'Sessions from parent sessions', 'Code review', 'Tasks']) {
+      expect(list.getByText(label)).toBeInTheDocument();
+    }
+    expect(list.getByText(/190 tokens/)).toBeInTheDocument();
+    expect(list.getByText(/5,400.00/)).toBeInTheDocument();
+    expect(list.getAllByText(/Not reported/).length).toBeGreaterThan(0);
+    expect(list.getByText(/3 runs.*Tokens reported: 0.*Cost reported: 3/)).toBeInTheDocument();
+    expect(screen.getByText(/Codex reports no cost/)).toBeInTheDocument();
+  });
+
+  it.each([rows[4], rows[5]])('keeps a function with no tokens visible: $kind', (row) => {
+    const data = { ...agents, byFunction: [row], totals: { ...agents.totals, turns: 0,
+      inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicros: row.costMicros } };
+    expect(agentsSection.isEmpty(data)).toBe(false);
+    render(<>{agentsSection.render(data)}</>);
+    expect(screen.getByRole('list', { name: 'Tokens by function' })).toBeInTheDocument();
   });
 });

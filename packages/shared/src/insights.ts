@@ -4,7 +4,7 @@
  *
  * Every section answers for one workspace and one `[from, to)` window. Days are
  * UTC, like the billing usage page. Token counts and cost come from the agent's
- * own result events, stored once per turn in `workbench_turn_usage`; the cost
+ * own result events, stored for session turns and review units; the cost
  * is the agent's estimate at API prices. The workspace's own Claude or Codex
  * subscription pays for the tokens, not Talyn.
  */
@@ -114,13 +114,37 @@ export interface InsightsModelUsage extends InsightsTokenCounts {
   model: string;
   /** Turns where this model was the turn's main model. */
   turns: number;
-  /** Sum of the agent's own cost estimates. Null when no turn reported one. */
+  /** Session turns plus review units and task records. */
+  runs?: number;
+  /** Sum of the agent's own cost estimates. Null when none were reported. */
   costMicros: number | null;
 }
 
 export interface InsightsAgentDay extends InsightsTokenCounts {
   date: string;
   turns: number;
+}
+
+export const INSIGHTS_FUNCTION_LABELS = {
+  workbench: 'Sessions',
+  workbench_schedule: 'Sessions from schedules',
+  workbench_automation: 'Sessions from automations',
+  workbench_parent: 'Sessions from parent sessions',
+  review_unit: 'Code review',
+  task: 'Tasks',
+} as const;
+
+export type InsightsFunctionKind = keyof typeof INSIGHTS_FUNCTION_LABELS;
+
+export interface InsightsFunctionUsage extends InsightsTokenCounts {
+  kind: InsightsFunctionKind;
+  label?: string;
+  /** Session turns, review units, or terminal task records in the range. */
+  runs: number;
+  /** Runs with token counts. Old review units and tasks can have none. */
+  tokenRuns: number;
+  costMicros: number | null;
+  costRuns: number;
 }
 
 export interface InsightsAgentsResponse {
@@ -130,13 +154,14 @@ export interface InsightsAgentsResponse {
     failedTurns: number;
     /** Agent steps (model calls) the agents reported. Claude only. */
     agentSteps: number;
-    /** Sum of cost estimates. Null when no turn in the window reported one. */
+    /** Sum of cost estimates. Null when no run in the window reported one. */
     costMicros: number | null;
     /** Turns with a cost estimate. Codex does not report one. */
     turnsWithCost: number;
   };
   byAgent: (InsightsTokenCounts & { agent: string; turns: number; costMicros: number | null })[];
   byModel: InsightsModelUsage[];
+  byFunction: InsightsFunctionUsage[];
   days: InsightsAgentDay[];
   turnDuration: InsightsPercentiles;
 }

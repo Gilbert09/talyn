@@ -6,6 +6,10 @@ import { createTestDb, seedUser } from './helpers/testDb.js';
 import { invokeRoute } from './helpers/invokeRoute.js';
 import type { Database } from '../db/client.js';
 import {
+  loops,
+  loopRuns,
+  workflows,
+  workflowRuns,
   mergeQueueEntries,
   mergeQueueEvents,
   prCodeReviewFindings,
@@ -25,6 +29,7 @@ import {
 import { insertChat, insertWorkbench } from '../services/workbenches/store.js';
 import {
   agentsByModelSql,
+  agentsByFunctionSql,
   agentsDaysSql,
   bootSamplesSql,
   computeBreakdownSql,
@@ -139,7 +144,7 @@ async function seed(db: Database) {
   ]);
 
   const task = (id: string, workspaceId: string, type: string, extra: Record<string, unknown> = {}) => ({
-    id, workspaceId, type, title: id, description: '', createdAt: IN(2), ...extra,
+    id, workspaceId, type, title: id, description: '', createdAt: IN(2), updatedAt: BEFORE, ...extra,
   });
   await db.insert(tasks).values([
     task('t-code', 'ws', 'code_writing', { status: 'completed', repositoryId: 'repo-1', pullRequestId: 'pr-1' }),
@@ -357,6 +362,7 @@ describe('Insights egress: no blob column is read', () => {
     ['computeDays', computeDaysSql(s)],
     ['computeBreakdown', computeBreakdownSql(s)],
     ['agentsByModel', agentsByModelSql(s)],
+    ['agentsByFunction', agentsByFunctionSql(s)],
     ['agentsDays', agentsDaysSql(s)],
     ['turnDuration', turnDurationSql(s)],
     ['outputCounts', outputCountsSql(s)],
@@ -386,7 +392,7 @@ describe('Insights egress: no blob column is read', () => {
     expect(text).not.toMatch(/\.\*/);
     // tasks.metadata ships only its `source` string.
     for (const match of text.matchAll(/metadata/g)) {
-      expect(text.slice(match.index!, match.index! + 21)).toBe("metadata ->> 'source'");
+      expect(text.slice(match.index!)).toMatch(/^metadata (?:->> 'source'|#>> '\{cloudTask,extra,model\}')/);
     }
   });
 
@@ -423,5 +429,87 @@ describe('Insights queries: no unencoded Date reaches the driver', () => {
     await loadTop(scope());
     expect(params.length).toBeGreaterThan(0);
     expect(params.flat().filter((p) => p instanceof Date)).toEqual([]);
+  });
+});
+
+
+describe('Insights usage by function', () => {
+  let cleanup: () => Promise<void>;
+  beforeAll(async () => {
+    const t = await createTestDb();
+    cleanup = t.cleanup;
+    const db = t.db;
+    await seed(db);
+    await db.update(prCodeReviewRuns).set({ settledAt: IN(3), model: 'claude-opus-4-6', costUsd: '5400' }).where(eq(prCodeReviewRuns.id, 'run-1'));
+    await db.update(prCodeReviewRuns).set({ settledAt: IN(4), model: 'claude-opus-4-6', costUsd: '2',
+      inputTokens: 100, outputTokens: 200, cacheReadTokens: 300, cacheWriteTokens: 400 }).where(eq(prCodeReviewRuns.id, 'run-2'));
+    await db.update(prCodeReviewRuns).set({ settledAt: IN(20), model: 'gpt-5.1-codex',
+      inputTokens: 50, outputTokens: 10, cacheReadTokens: 20, cacheWriteTokens: 0 }).where(eq(prCodeReviewRuns.id, 'run-3'));
+    await db.insert(prCodeReviewRuns).values([
+      { id: 'outside-ws', reviewId: 'rv-1', workspaceId: 'ws-x', cycle: 4, kind: 'lens', lens: 'x', settledAt: IN(1), costUsd: '99999', inputTokens: 99999 },
+      { id: 'before', reviewId: 'rv-1', workspaceId: 'ws', cycle: 5, kind: 'lens', lens: 'x', settledAt: BEFORE, costUsd: '99999' },
+      { id: 'zero', reviewId: 'rv-1', workspaceId: 'ws', cycle: 7, kind: 'lens', lens: 'x', settledAt: new Date('2027-01-01'), costUsd: '0' },
+      { id: 'at-end', reviewId: 'rv-1', workspaceId: 'ws', cycle: 6, kind: 'lens', lens: 'x', settledAt: TO, costUsd: '99999' },
+    ]);
+    await db.update(tasks).set({ completedAt: IN(5), metadata: { cloudTask: { extra: { model: 'gpt-5.1-codex' } } } }).where(eq(tasks.id, 't-code'));
+    await db.update(tasks).set({ updatedAt: IN(6) }).where(eq(tasks.id, 't-fail'));
+    for (const id of ['child', 'manual', 'deleted']) {
+      if (id !== 'deleted') await insertWorkbench({ id, workspaceId: 'ws', repoFullName: 'o/one', baseBranch: 'main', branch: id,
+        name: id, runtime: 'sandbox', agent: 'claude', parentWorkbenchId: id === 'child' ? 'wb-1' : null });
+      await db.insert(workbenchTurnUsage).values({ chatId: id, workbenchId: id, workspaceId: 'ws', turn: 1,
+        agent: 'claude', model: 'opus', isPrimary: true, endedAt: FROM, inputTokens: 10, outputTokens: 20 });
+    }
+    await db.update(workbenches).set({ parentWorkbenchId: 'wb-old' }).where(eq(workbenches.id, 'wb-1'));
+    await db.update(workbenches).set({ parentWorkbenchId: 'wb-old' }).where(eq(workbenches.id, 'wb-2'));
+    await db.insert(workbenchTurnUsage).values([
+      { chatId: 'sub-cost', workbenchId: 'wb-other-ws', workspaceId: 'ws-2', turn: 1, agent: 'claude', model: 'opus',
+        isPrimary: true, endedAt: IN(1), inputTokens: 10 },
+      { chatId: 'sub-cost', workbenchId: 'wb-other-ws', workspaceId: 'ws-2', turn: 1, agent: 'claude', model: 'haiku',
+        isPrimary: false, endedAt: IN(1), inputTokens: 20, costEstimateMicros: 1000 },
+    ]);
+    await db.insert(loops).values({ id: 'loop', workspaceId: 'ws', name: 'Daily', prompt: 'p', cron: '0 9 * * *', timezone: 'UTC',
+      provider: 'selfhosted', model: 'opus', repoFullName: 'o/one' });
+    await db.insert(loopRuns).values(['wb-1', 'wb-1', 'manual'].map((id, i) => ({ id: `lr-${i}`, loopId: 'loop', workspaceId: 'ws',
+      scheduledFor: IN(i), trigger: id === 'manual' ? 'manual' : 'schedule', repoFullName: 'o/one', provider: 'selfhosted', model: 'opus',
+      workbenchId: id, status: 'succeeded' })));
+    await db.insert(workflows).values({ id: 'flow', workspaceId: 'ws', name: 'Auto', events: [], actions: [{ type: 'start_session' }] });
+    await db.insert(workflowRuns).values(['wb-1', 'wb-2', 'wb-2'].map((id, i) => ({ id: `fr-${i}`, workflowId: 'flow', workspaceId: 'ws',
+      workbenchId: id, deliveryId: `d-${i}`, event: 'opened', status: 'succeeded' })));
+  });
+  afterAll(async () => cleanup());
+
+  it('includes old review costs, new tokens, and tasks with unknown usage', async () => {
+    const out = await loadAgents(scope());
+    expect(out.byFunction.find((r) => r.kind === 'review_unit')).toEqual({ kind: 'review_unit', label: 'Code review', runs: 3,
+      inputTokens: 150, outputTokens: 210, cacheReadTokens: 320, cacheWriteTokens: 400, costMicros: 5_402_000_000, costRuns: 2, tokenRuns: 2 });
+    expect(out.byFunction.find((r) => r.kind === 'task')).toMatchObject({ runs: 2, tokenRuns: 0, costRuns: 0, costMicros: null, inputTokens: 0 });
+    expect(out.totals).toMatchObject({ inputTokens: 5340, outputTokens: 630, cacheReadTokens: 21320, cacheWriteTokens: 450,
+      costMicros: 5_402_601_000, turns: 6, turnsWithCost: 2 });
+    expect(out.days.reduce((sum, day) => sum + day.inputTokens, 0)).toBe(out.totals.inputTokens);
+    expect(out.byAgent.reduce((sum, row) => sum + (row.costMicros ?? 0), 0)).toBe(out.totals.costMicros);
+    expect(out.byModel.find((r) => r.model === 'claude-opus-4-6')).toMatchObject({ turns: 0, runs: 2, costMicros: 5_402_000_000 });
+    expect(out.byModel.find((r) => r.model === 'gpt-5.1-codex')).toMatchObject({ agent: 'codex', runs: 2, costMicros: null });
+  });
+
+  it('uses origin links once, with schedule, automation, then parent precedence', async () => {
+    const out = await loadAgents(scope());
+    const functions = Object.fromEntries(out.byFunction.map((r) => [r.kind, r]));
+    expect(functions.workbench_schedule).toMatchObject({ runs: 2, inputTokens: 160, costMicros: 601_000, costRuns: 2 });
+    expect(functions.workbench_automation).toMatchObject({ runs: 1, inputTokens: 5000, costMicros: null, costRuns: 0 });
+    expect(functions.workbench_parent).toMatchObject({ runs: 1, inputTokens: 10 });
+    expect(functions.workbench).toMatchObject({ runs: 2, inputTokens: 20 });
+    expect(out.byFunction.reduce((sum, r) => sum + r.inputTokens, 0)).toBe(out.totals.inputTokens);
+    expect(out.byFunction.reduce((sum, r) => sum + (r.costMicros ?? 0), 0)).toBe(out.totals.costMicros);
+  });
+
+  it('counts one cost run when only its subagent reported a cost', async () => {
+    const out = await loadAgents(scope({ workspaceId: 'ws-2' }));
+    expect(out.byFunction).toEqual([expect.objectContaining({ runs: 1, tokenRuns: 1, costRuns: 1, costMicros: 1000, inputTokens: 30 })]);
+  });
+
+  it('preserves a reported zero cost', async () => {
+    const out = await loadAgents(scope({ from: new Date('2027-01-01'), to: new Date('2027-01-02') }));
+    expect(out.byFunction).toEqual([expect.objectContaining({ runs: 1, tokenRuns: 0, costRuns: 1, costMicros: 0 })]);
+    expect(out.totals.costMicros).toBe(0);
   });
 });

@@ -40,6 +40,26 @@ describe('Drizzle migration', () => {
     expect(await testDb.db.select({ parentId: workbenches.parentWorkbenchId }).from(workbenches).where(eq(workbenches.id, 'child'))).toEqual([{ parentId: null }]);
   });
 
+  it('adds nullable review tokens without changing old costs and can run twice', async () => {
+    const testDb = await createTestDb();
+    cleanup = testDb.cleanup;
+    await seedUser(testDb.db, { id: 'usage-owner' });
+    await testDb.pglite.exec(`
+      INSERT INTO workspaces (id, owner_id, name) VALUES ('usage-ws', 'usage-owner', 'Usage');
+      INSERT INTO repositories (id, workspace_id, name, url) VALUES ('usage-repo', 'usage-ws', 'o/r', 'https://github.com/o/r');
+      INSERT INTO pull_requests (id, workspace_id, repository_id, owner, repo, number, state) VALUES ('usage-pr', 'usage-ws', 'usage-repo', 'o', 'r', 1, 'open');
+      INSERT INTO pr_code_reviews (id, workspace_id, repository_id, pull_request_id) VALUES ('usage-rv', 'usage-ws', 'usage-repo', 'usage-pr');
+      INSERT INTO pr_code_review_runs (id, workspace_id, review_id, cycle, kind, cost_usd) VALUES ('usage-run', 'usage-ws', 'usage-rv', 1, 'lens', 5400);
+      ALTER TABLE pr_code_review_runs DROP COLUMN input_tokens, DROP COLUMN output_tokens, DROP COLUMN cache_read_tokens, DROP COLUMN cache_write_tokens;
+    `);
+    const migration = readFileSync(path.resolve(__dirname, '../db/migrations/0153_review_unit_tokens.sql'), 'utf8');
+    for (let pass = 0; pass < 2; pass++) {
+      for (const statement of migration.split('--> statement-breakpoint')) await testDb.pglite.exec(statement);
+    }
+    const { rows } = await testDb.pglite.query('SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd FROM pr_code_review_runs');
+    expect(rows).toEqual([{ input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null, cost_usd: '5400.0000' }]);
+  });
+
   it('creates every expected table when applied to a fresh database', async () => {
     const testDb = await createTestDb();
     cleanup = testDb.cleanup;

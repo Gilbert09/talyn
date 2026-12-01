@@ -29,6 +29,7 @@ import {
   type RunRow,
 } from './store.js';
 import { scheduleReviewEvaluation } from './evaluator.js';
+import { reviewResultTokens } from './usage.js';
 
 /**
  * Watching review units, and ingesting what they produced.
@@ -192,7 +193,10 @@ class CodeReviewPoller {
     } catch (err) {
       console.warn(`[code-review] reading events for ${run.id} failed:`, err);
     }
-    if (cursor !== run.eventCursor) await patchRun(run.id, { eventCursor: cursor });
+    const usage = reviewResultTokens(events, run.model);
+    if (cursor !== run.eventCursor || usage) {
+      await patchRun(run.id, { eventCursor: cursor, ...usage });
+    }
     if (sandbox.costUsd !== undefined) {
       // Recorded rather than capped: this is the number that will justify a spend
       // limit later, and guessing one now would truncate good reviews.
@@ -209,8 +213,11 @@ class CodeReviewPoller {
 
     // Terminal. Re-read the tail from the durable log rather than trusting a
     // transcript we never kept, then ingest.
-    const tail = await this.fleetTail(run, cursor);
-    const finalText = finalTextFromEvents(tail.length ? tail : events);
+    const tail = await this.fleetTail(run);
+    const finalEvents = tail.length ? tail : events;
+    const finalUsage = reviewResultTokens([...tail, ...events], run.model);
+    if (finalUsage) await patchRun(run.id, finalUsage);
+    const finalText = finalTextFromEvents(finalEvents);
 
     // The OUTCOME is the initial task's, not the sandbox's own state: an
     // ephemeral sandbox reports `stopped` after success and failure alike.
@@ -244,7 +251,7 @@ class CodeReviewPoller {
   }
 
   /** The whole log, for the one moment we need the agent's last word. */
-  private async fleetTail(run: RunRow, cursor: number): Promise<AgentEvent[]> {
+  private async fleetTail(run: RunRow): Promise<AgentEvent[]> {
     if (!run.sandboxId) return [];
     const client = await getSelfHostedClient(run.workspaceId);
     if (!client) return [];
@@ -252,9 +259,15 @@ class CodeReviewPoller {
       // From zero, because the last assistant message may predate this tick's
       // cursor — a unit that finished between two polls has all its output behind
       // us.
-      const page = await client.getEvents(run.sandboxId, 0, 2000);
-      void cursor;
-      return page.events.map(toAgentEvent);
+      const events: AgentEvent[] = [];
+      let after = 0;
+      for (;;) {
+        const page = await client.getEvents(run.sandboxId, after, 2000);
+        events.push(...page.events.map(toAgentEvent));
+        const next = page.events.reduce((max, event) => Math.max(max, event.seq), after);
+        if (page.events.length < 2000 || next <= after) return events;
+        after = next;
+      }
     } catch {
       return [];
     }

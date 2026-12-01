@@ -10,6 +10,7 @@ import { radius, useTheme } from '../../theme/tokens';
 import { Bar, Intro, Page, WebRow } from '../more/Page';
 import { useRemote, type Remote } from '../more/useRemote';
 import { shortDate } from '../usage/model';
+import { AgentFunctions } from './AgentFunctions';
 import { DEFAULT_RANGE, RANGE_OPTIONS, dayShares, insightTiles, repositoryBars, type Tile } from './model';
 
 function useSection<S extends InsightsSection>(section: S, workspaceId: string | null, range: InsightsRangePreset): Remote<InsightsResponseBySection[S]> {
@@ -41,6 +42,7 @@ export function InsightsScreen() {
       {tiles.map((tile) => <StatTile key={tile.key} tile={tile} pending={tile.value === null && sections.some(loading)} />)}
     </View>
     {compute.data && compute.data.days.length ? <DayBars days={compute.data.days} /> : null}
+    <AgentFunctions rows={agents.data?.byFunction ?? []} />
     {top.data ? <Group title="Top repositories by box time">
       {top.data.repositoriesByHours.length === 0 ? <Row title="Nothing in this range" divider={false} />
         : repositoryBars(top.data.repositoriesByHours).map((row, index, rows) => <Row key={row.key} title={row.label} titleLines={1}

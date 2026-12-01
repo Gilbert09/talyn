@@ -17,6 +17,18 @@ Web and desktop already had a basic version. A comment vanished from the diff af
 
 Web, desktop and mobile tests passed, with typecheck and ESLint. A browser check with the real diff component confirmed the "+" hover, the drag range, the inline cards and the sent text. No device check on mobile.
 
+## Agent usage by function (2026-12-01)
+
+Insights now includes review tokens and costs in its totals, daily tokens, and model breakdown.
+Migration `0153_review_unit_tokens` adds four nullable token columns to review units and indexes for the usage queries.
+The review poller stores final result counts. Codex input excludes cache reads. Old rows keep unknown tokens and their stored costs.
+The SQL queries split session usage through schedule, automation, and parent links, in that order.
+Unlinked sessions remain in Sessions. Fix messages in existing sessions retain that session's origin.
+Web, desktop, and mobile show By function, including counts of runs with reported tokens and costs.
+Task usage remains unknown. Task rows are reused, so reliable accounting needs a separate run ledger.
+The API keeps session turn counts and adds function rows and model run counts.
+Tests cover SQL sums, origin precedence, missing costs, projections, token capture, migrations, and all three clients.
+
 ## Slack DMs from a session (2026-11-30)
 
 A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.

@@ -1728,6 +1728,7 @@ export const workflowRuns = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
+    workbenchIdx: index('idx_workflow_runs_workbench').on(t.workbenchId).where(sql`${t.workbenchId} IS NOT NULL`),
     deliveryIdx: uniqueIndex('idx_workflow_runs_delivery').on(t.workflowId, t.deliveryId),
     workflowAtIdx: index('idx_workflow_runs_workflow_at').on(t.workflowId, t.createdAt),
     prIdx: index('idx_workflow_runs_pr').on(
@@ -1960,6 +1961,7 @@ export const loopRuns = pgTable(
     settledAt: timestamp('settled_at', { withTimezone: true }),
   },
   (t) => ({
+    workbenchIdx: index('idx_loop_runs_workbench').on(t.workbenchId).where(sql`${t.workbenchId} IS NOT NULL`),
     slotIdx: uniqueIndex('idx_loop_runs_slot').on(t.loopId, t.scheduledFor),
     historyIdx: index('idx_loop_runs_history').on(t.loopId, t.createdAt),
     // idx_loop_runs_active and idx_loop_runs_task are partial; see 0054_loops.sql.
@@ -2256,6 +2258,10 @@ export const prCodeReviewRuns = pgTable(
     /** Big: an excerpt of what would not parse. Never in a list projection. */
     parseError: text('parse_error'),
     costUsd: numeric('cost_usd', { precision: 10, scale: 4 }),
+    inputTokens: bigint('input_tokens', { mode: 'number' }),
+    outputTokens: bigint('output_tokens', { mode: 'number' }),
+    cacheReadTokens: bigint('cache_read_tokens', { mode: 'number' }),
+    cacheWriteTokens: bigint('cache_write_tokens', { mode: 'number' }),
     /** NULL separates "never got a sandbox" from "had one and it is gone". */
     dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
     /**
@@ -2289,6 +2295,7 @@ export const prCodeReviewRuns = pgTable(
     sandboxIdx: index('idx_pr_code_review_runs_sandbox')
       .on(t.sandboxId)
       .where(sql`${t.sandboxId} IS NOT NULL`),
+    workspaceSettledIdx: index('idx_pr_code_review_runs_workspace_settled').on(t.workspaceId, t.settledAt),
     workspaceCreatedIdx: index('idx_pr_code_review_runs_workspace_created').on(t.workspaceId, t.createdAt),
   })
 );
