@@ -1,6 +1,6 @@
 import type { Workbench, WorkbenchBackground, WorkbenchChat } from '@talyn/shared';
 import type { PRRow } from '../renderer/lib/api';
-import { isActiveSessionState, sessionPr, sessionState, spaceSessionState, withServerAttention, type SessionState, type SessionStateKind } from '../renderer/lib/sessionState';
+import { isActiveSessionState, sessionPr, sessionState, sessionStateText, spaceSessionState, withServerAttention, type SessionState, type SessionStateKind } from '../renderer/lib/sessionState';
 
 type Wb = Pick<Workbench, 'status' | 'sandboxState' | 'diffStat' | 'committedStats' | 'archivedAt'>;
 const WB: Wb = { status: 'ready', sandboxState: 'running', diffStat: null, archivedAt: null } as Wb;
@@ -26,7 +26,7 @@ describe('sessionState', () => {
     ['an archived session with a queued message is not working', { archivedAt: '2026-11-15T00:00:00Z' }, [{ ...chat('idle'), queuedMessages: [{ id: 'q1', text: 'go', queuedAt: '2026-11-04T00:00:00Z' }] } as ReturnType<typeof chat>], {}, pr('merged'), 'merged'],
     ['an empty queue is not work', {}, [{ ...chat('idle'), queuedMessages: [] } as ReturnType<typeof chat>], {}, null, 'idle'],
     ['waiting for an answer', {}, [chat('awaiting_input')], {}, pr('open'), 'needs_reply'],
-    ['an unread reply', {}, [chat('idle')], { c1: true }, pr('open'), 'needs_reply'],
+    ['an unread reply keeps the PR state', {}, [chat('idle')], { c1: true }, pr('open'), 'ready_to_merge'],
     ['merged is done', {}, [chat('idle')], {}, pr('merged'), 'merged'],
     ['closed', {}, [], {}, pr('closed'), 'closed'],
     ['draft', {}, [], {}, pr('open', { draft: true }), 'draft'],
@@ -55,7 +55,7 @@ describe('sessionState', () => {
       ['a running job wins over a merged PR', {}, [], {}, pr('merged'), bg([job('running')]), 'background_job'],
       ['a running chat wins over a running job', {}, [chat('running')], {}, null, bg([job('running')]), 'working'],
       ['a question wins over a running job', {}, [chat('awaiting_input')], {}, null, bg([job('running')]), 'needs_reply'],
-      ['an unread reply wins over a running job', {}, [chat('idle')], { c1: true }, null, bg([job('running')]), 'needs_reply'],
+      ['an unread reply keeps the running job', {}, [chat('idle')], { c1: true }, null, bg([job('running')]), 'background_job'],
       ['a failure wins over a running job', {}, [chat('error')], {}, null, bg([job('running')]), 'failed'],
       ['a finished job is not work', {}, [], {}, null, bg([job('exited'), job('stopped'), job('lost')]), 'idle'],
       ['a scheduled wake-up replaces idle', {}, [], {}, null, bg([], [wakeup('scheduled')]), 'wakeup'],
@@ -83,6 +83,58 @@ describe('sessionState', () => {
       expect(sessionState(WB, [], {}, null, false, bg([], [wakeup('scheduled')])).label).toBe('Wake-up scheduled');
       expect(sessionState(WB, [], {}, pr('open'), false, bg([], [ciWakeup('scheduled')])).label)
         .toMatch(/^#\d+: waiting for CI, then the agent continues$/);
+    });
+  });
+
+  describe('an unread reply', () => {
+    const job = { jobs: [{ status: 'running' }], wakeups: [] } as unknown as WorkbenchBackground;
+
+    it.each<[string, Partial<Wb>, ReturnType<typeof pr> | null, WorkbenchBackground | undefined, SessionState]>([
+      ['on an idle session', {}, null, undefined, { kind: 'idle', label: 'Idle', unread: true }],
+      ['on unshipped changes', { committedStats: { files: 1, added: 5, removed: 1 } }, null, undefined, { kind: 'unshipped', label: 'Changes with no pull request yet', unread: true }],
+      ['on a running job', {}, null, job, { kind: 'background_job', label: 'Background job running', unread: true }],
+      ['on a green PR', {}, pr('open'), undefined, { kind: 'ready_to_merge', label: '#7 is ready to merge', unread: true }],
+      ['on a PR with conflicts', {}, pr('open', { mergeable: 'CONFLICTING' }), undefined, { kind: 'pr_attention', label: '#7 has conflicts', unread: true }],
+      ['on a draft PR', {}, pr('open', { draft: true }), undefined, { kind: 'draft', label: 'Draft PR #7', unread: true }],
+      ['on a merged PR', {}, pr('merged'), undefined, { kind: 'merged', label: 'Done: #7 merged', unread: true }],
+      ['on a closed PR', {}, pr('closed'), undefined, { kind: 'closed', label: '#7 closed', unread: true }],
+    ])('keeps the state and sets the flag %s', (_name, over, row, background, expected) => {
+      expect(sessionState({ ...WB, ...over }, [chat('idle')], { c1: true }, row, false, background)).toEqual(expected);
+    });
+
+    it.each<[string, ReturnType<typeof chat>[], SessionStateKind]>([
+      ['a failed chat', [chat('idle'), chat('error', 'c2')], 'failed'],
+      ['a running chat', [chat('idle'), chat('running', 'c2')], 'working'],
+      ['a question', [chat('idle'), chat('awaiting_input', 'c2')], 'needs_reply'],
+    ])('gives no flag when %s wins', (_name, chats, kind) => {
+      const state = sessionState(WB, chats, { c1: true }, pr('open'));
+      expect(state.kind).toBe(kind);
+      expect(state.unread).toBeUndefined();
+    });
+
+    it('shows the PR mark, not the flag, when a new PR is the only news', () => {
+      expect(sessionState(WB, [chat('idle')], { c1: true }, pr('open'), true)).toEqual({ kind: 'pr_opened', label: 'Pull request opened: #7' });
+    });
+
+    it.each(['idle', 'merged', 'closed'] as SessionStateKind[])('keeps an unread %s row in the active group', (kind) => {
+      expect(isActiveSessionState({ kind, label: kind, unread: true })).toBe(true);
+    });
+
+    it.each<[SessionState, string]>([
+      [{ kind: 'pr_waiting', label: '#7 open', unread: true }, '#7 open. New reply'],
+      [{ kind: 'code_review', label: '#7: code review running', unread: true }, '#7: code review running. New reply'],
+      [{ kind: 'pr_waiting', label: '#7 open' }, '#7 open'],
+      [{ kind: 'needs_reply', label: 'Waiting for your answer' }, 'Waiting for your answer'],
+    ])('says %o as text', (state, text) => {
+      expect(sessionStateText(state)).toBe(text);
+    });
+
+    it('keeps the flag when the server reports conflicts', () => {
+      expect(withServerAttention({ kind: 'pr_waiting', label: '#7 open', unread: true }, 'conflict', 7)).toEqual({
+        kind: 'pr_attention',
+        label: '#7 has conflicts',
+        unread: true,
+      });
     });
   });
 
@@ -148,7 +200,7 @@ describe('withServerAttention', () => {
   it.each<[string, SessionState, Parameters<typeof withServerAttention>[1], number | null, SessionState]>([
     ['no reason keeps the state', state('idle'), undefined, null, state('idle')],
     ['a question on an idle row', state('idle'), 'reply', null, { kind: 'needs_reply', label: 'Waiting for your answer' }],
-    ['a question on an unread row', state('needs_reply', 'New reply'), 'reply', null, { kind: 'needs_reply', label: 'Waiting for your answer' }],
+    ['a question on an unread row', { kind: 'pr_waiting', label: '#5 open', unread: true }, 'reply', null, { kind: 'needs_reply', label: 'Waiting for your answer' }],
     ['a question on an open PR row', state('pr_waiting'), 'reply', 5, { kind: 'needs_reply', label: 'Waiting for your answer' }],
     ['a failure on an idle row', state('idle'), 'failed', null, { kind: 'failed', label: 'Failed: open it to see why' }],
     ['a failure on a merged row', state('merged'), 'failed', 5, { kind: 'failed', label: 'Failed: open it to see why' }],
@@ -192,7 +244,7 @@ describe('code review of the pull request', () => {
     ['a finished review leaves the PR state', [], {}, reviewed('ready'), 'ready_to_merge'],
     ['a failed review leaves the PR state', [], {}, reviewed('failed'), 'ready_to_merge'],
     ['a stopped review leaves the PR state', [], {}, reviewed('cancelled'), 'ready_to_merge'],
-    ['a finished review leaves an unread reply', unreadChat, { c1: true }, reviewed('ready'), 'needs_reply'],
+    ['a finished review leaves the PR state with an unread reply', unreadChat, { c1: true }, reviewed('ready'), 'ready_to_merge'],
   ])('%s', (_name, chats, unread, row, kind) => {
     expect(sessionState(WB, chats, unread, row).kind).toBe(kind);
   });

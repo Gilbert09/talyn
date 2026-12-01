@@ -99,6 +99,18 @@ describe('Sidebar threads', () => {
     expect(section.compareDocumentPosition(sessions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('keeps the unread reply of a thread as a corner dot on the spinner while its sessions run', () => {
+    useWorkbenchStore.getState().setChats('fleet', [chat('t1', 'fleet', 'idle')]);
+    useWorkbenchStore.setState({ unread: { t1: true } });
+    render(<AppSidebar />);
+    const row = within(screen.getByRole('group', { name: 'Threads' }))
+      .getAllByRole('button')
+      .find((b) => b.getAttribute('data-attr') === 'sidebar-thread-row' && b.textContent?.startsWith('Talyn fleet hardening'))!;
+    expect(row.querySelector('[data-attr="session-state-unread-dot"]')).not.toBeNull();
+    expect(within(row).getByLabelText('2 sessions working. New reply')).toBeInTheDocument();
+    expect(within(row).getByText('Talyn fleet hardening')).toHaveClass('font-semibold');
+  });
+
   it('shows each thread session as repo · branch, with its PR mark', () => {
     render(<AppSidebar />);
     const fleet = screen.getByRole('group', { name: 'Sessions of Talyn fleet hardening' });

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
-import type { SessionState } from '../../lib/sessionState';
+import { sessionStateText, type SessionState } from '../../lib/sessionState';
 
 export type ChatTone = 'running' | 'error' | 'unread' | 'idle';
 
@@ -67,9 +67,22 @@ export function PrPill({ number, state, draft }: { number: number; state: string
  * a spinner is work, a green timer is a background job that runs, a grey
  * timer is a scheduled wake-up, a solid blue dot or an amber triangle needs
  * you, a green PR mark is open, a green tick is ready, a purple merge mark is done and a
- * red closed mark was not merged. The PR marks follow GitHub's colours.
+ * red closed mark was not merged. The PR marks follow GitHub's colours. An
+ * unread reply adds a small blue dot on the corner of any of these marks.
  */
 export function SessionStateIcon({ state }: { state: SessionState }) {
+  if (!state.unread) return <StateMark state={state} />;
+  return (
+    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" role="img" aria-label={sessionStateText(state)}>
+      <span className="inline-flex" aria-hidden>
+        <StateMark state={state} />
+      </span>
+      <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-info ring-1 ring-background" data-attr="session-state-unread-dot" />
+    </span>
+  );
+}
+
+function StateMark({ state }: { state: SessionState }) {
   const icon = 'h-3.5 w-3.5 shrink-0';
   const dot = 'h-2.5 w-2.5 shrink-0 rounded-full';
   const label = state.label;
@@ -85,14 +98,8 @@ export function SessionStateIcon({ state }: { state: SessionState }) {
     case 'background_job':
       return <Timer className={cn(icon, 'text-success')} aria-label={label} data-attr="session-state-background-job" />;
     case 'code_review':
-      // An unread reply under a running review keeps its dot, small, on the corner of the icon.
       return (
-        <span className="relative inline-flex" aria-label={state.unread ? `${label}. New reply` : label} data-attr="session-state-code-review">
-          <ScanSearch className={cn(icon, 'animate-pulse text-violet-500')} aria-hidden />
-          {state.unread && (
-            <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-info ring-1 ring-background" data-attr="session-state-unread-dot" />
-          )}
-        </span>
+        <ScanSearch className={cn(icon, 'animate-pulse text-violet-500')} aria-label={label} data-attr="session-state-code-review" />
       );
     case 'pr_opened':
       return <GitPullRequest className={cn(icon, 'text-success')} aria-label={label} data-attr="sidebar-workbench-pr-opened" />;
