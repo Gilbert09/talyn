@@ -272,7 +272,7 @@ function continueAsThreadText(sessionId: string, thread: Workbench, self: boolea
 function accountUsageText(account: FleetAccountView): string {
   const parts: string[] = [];
   if (account.needsReauth) parts.push('needs to be signed in again');
-  if (account.held) parts.push(account.held.until ? `limit reached, resets at ${account.held.until}` : 'limit reached');
+  if (account.held) parts.push(`rate limited or out of usage until ${account.held.until ?? 'unknown'}`);
   if (account.usage && 'windows' in account.usage) {
     for (const w of account.usage.windows) parts.push(`${w.label} ${Math.round(w.usedPercent)}%`);
   } else if (!account.needsReauth && !account.held) {
@@ -818,7 +818,7 @@ export const SESSIONS = [
           lines.push(`  ${a.id}  "${a.label}"  ${a.over ? '[not usable now]' : '[usable]'}  ${accountUsageText(a)}`);
         }
       }
-      if (lines.length === 0) return 'No fleet accounts are connected.';
+      if (lines.length === 0) return 'No Claude or Codex accounts are connected.';
       if (sessions.length > 0) {
         lines.push('', 'Sessions:');
         for (const wb of sessions) {

@@ -137,6 +137,7 @@ describe('cloud task tenant isolation', () => {
     expect(client.followEvents).toHaveBeenCalled();
     expect(client.setSandboxCredentials).toHaveBeenCalledWith('sandbox2', {
       githubToken: 'own-github-token', anthropicKey: 'own-claude-token', repo: 'acme/one',
+      policy: { credentials: { openai: 'none', google: 'none' } },
     });
     expect(getSelfHostedCredentials).toHaveBeenCalledWith('ws1');
     expect(githubService.getVerifiedAccessToken).toHaveBeenCalledWith('ws1');
@@ -153,6 +154,7 @@ describe('cloud task tenant isolation', () => {
     await selfHostedPoller.reconcileTask(row());
     expect(client.setSandboxCredentials).toHaveBeenCalledWith('sandbox2', {
       githubToken: 'own-github-token', anthropicKey: 'own-claude-token', repo: 'acme/one',
+      policy: { credentials: { openai: 'none', google: 'none' } },
     });
   });
 

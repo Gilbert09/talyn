@@ -1260,8 +1260,14 @@ export async function refreshSandboxCredentials(
   const sandboxId = requireSandbox(row);
   const agent = opts.agent ?? sandboxCredentialAgent(row);
   assertSandboxAgent(row, agent);
+  // Only an Antigravity box is exclusive: Claude and Codex share one box.
   const [other] = await getPoolDbClient().select({ id: workbenchChats.id }).from(workbenchChats)
-    .where(and(eq(workbenchChats.workbenchId, row.id), eq(workbenchChats.status, 'running'), ne(workbenchChats.agent, agent))).limit(1);
+    .where(and(
+      eq(workbenchChats.workbenchId, row.id),
+      eq(workbenchChats.status, 'running'),
+      ne(workbenchChats.agent, agent),
+      agent === 'antigravity' ? undefined : eq(workbenchChats.agent, 'antigravity'),
+    )).limit(1);
   if (other) throw new WorkbenchError('Another agent is running in this sandbox. Wait for that turn to finish.', 409, 'credentials_unavailable');
   const { creds, credentials, model, payer } = await sandboxCredentialSet(row, { ...opts, payer: opts.payer ?? null });
   const credential = credentials[agent];
@@ -1284,7 +1290,7 @@ export async function refreshSandboxCredentials(
       }
     }
   }
-  await recordSandboxCredential(row, sandboxId, agent, creds, credential.accountId);
+  if (agent === 'antigravity') await recordSandboxCredential(row, sandboxId, agent, creds, credential.accountId);
   return { accountId: credential.accountId ?? null, note };
 }
 
@@ -1307,9 +1313,11 @@ export async function workbenchAgentCredentials(
     avoidAccountIds: [...unavailable, ...(agent === selectedAgent ? opts.avoidAccountIds ?? [] : [])],
   });
   if (selectedAgent === 'antigravity') await requireAntigravity(workspaceId);
-  const claude = selectedAgent === 'claude' ? await resolve('claude') : null;
-  const codex = selectedAgent === 'codex' ? await resolve('codex') : null;
-  const antigravity = selectedAgent === 'antigravity' ? await resolve('antigravity') : null;
+  // Claude and Codex travel together, so a chat can switch between them. An
+  // Antigravity box carries its own credential only.
+  const google = selectedAgent === 'antigravity';
+  const [claude, codex] = google ? [null, null] : await Promise.all([resolve('claude'), resolve('codex')]);
+  const antigravity = google ? await resolve('antigravity') : null;
   if (!claude && !codex && !antigravity) {
     throw await missingSessionCredential(workspaceId, selectedAgent, {
       payer: Boolean(payer),
@@ -1353,8 +1361,7 @@ export async function sandboxCredentialSet(
   const creds: FleetSandboxCredentials = {
     githubToken,
     ...(credentials.antigravity ? { googleState: credentials.antigravity.googleState, googleKey: credentials.antigravity.googleKey } : {}),
-    policy: { credentials: credentials.antigravity ? { anthropic: 'none', openai: 'none' }
-      : credentials.codex ? { anthropic: 'none', google: 'none' } : { openai: 'none', google: 'none' } },
+    policy: { credentials: credentials.antigravity ? { anthropic: 'none', openai: 'none' } : { google: 'none' } },
     ...(credentials.claude?.token ? { anthropicKey: credentials.claude.token } : {}),
     ...(credentials.codex?.token ? { openaiKey: credentials.codex.token } : {}),
     ...(row.repoFullName ? { repo: row.repoFullName } : {}),
@@ -1366,8 +1373,9 @@ export async function sandboxCredentialSet(
 export async function pushSessionCredentials(row: WorkbenchRow, sandboxId: string, client: FleetClient): Promise<void> {
   const { creds, credentials, payer } = await sandboxCredentialSet(row);
   await client.setSandboxCredentials(sandboxId, creds);
-  const selected = credentials.antigravity ? 'antigravity' : credentials.codex ? 'codex' : 'claude';
-  await recordSandboxCredential(row, sandboxId, selected, creds, credentials[selected]?.accountId);
+  if (credentials.antigravity) {
+    await recordSandboxCredential(row, sandboxId, 'antigravity', creds, credentials.antigravity.accountId);
+  }
   for (const agent of ['claude', 'codex', 'antigravity'] as const) {
     const credential = credentials[agent];
     if (credential?.accountId && credential.accountId !== workbenchFleetAccountId(row, agent, payer?.userId)) {

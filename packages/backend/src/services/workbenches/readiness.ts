@@ -122,5 +122,9 @@ export function sandboxRefusal(readiness: WorkbenchReadiness, agent: WorkbenchAg
 /** A session can start with either vendor. A turn still needs its own agent's key. */
 export function sessionSandboxRefusal(readiness: WorkbenchReadiness, agent: WorkbenchAgent): WorkbenchError | null {
   const refusal = sandboxRefusal(readiness, agent);
-  return refusal;
+  if (!refusal) return null;
+  // Claude and Codex share a box: either vendor's key starts a session.
+  // Antigravity has its own credential and no alternative.
+  if (agent === 'antigravity') return refusal;
+  return sandboxRefusal(readiness, agent === 'claude' ? 'codex' : 'claude') ? refusal : null;
 }

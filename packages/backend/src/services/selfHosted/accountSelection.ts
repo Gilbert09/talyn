@@ -479,7 +479,9 @@ export async function resolveRunCredential(
   // Nothing chosen could give a token: any account at all, the old behaviour.
   return opts.avoidAccountIds?.length
     ? null
-    : agentCredentialFrom(agent, await getSelfHostedCredentials(workspaceId, { agent }));
+    : agentCredentialFrom(agent, agent === 'antigravity'
+      ? await getSelfHostedCredentials(workspaceId, { agent })
+      : await getSelfHostedCredentials(workspaceId));
 }
 
 /** "the 5-hour limit", "the weekly (Opus) limit" — a window label inside a sentence. */

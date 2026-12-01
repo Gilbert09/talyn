@@ -29,7 +29,7 @@ import { storedChanges, storedConfig, storedFile, storedFileList, storedPatch, s
 import { FleetRunNotFoundError } from '../selfHosted/client.js';
 import { emitWorkbenchChat, emitWorkbenchEvents, emitWorkbenchUpdated } from './emit.js';
 import { localRuntimeError, notReadyError, refuseThread, WorkbenchError } from './errors.js';
-import { sandboxAgents, validateAgentModel } from './credentialPolicy.js';
+import { assertSandboxAgent, sandboxAgents, validateAgentModel } from './credentialPolicy.js';
 import { moveWorkbenchToFreshSandbox, startStaleGoldenMove } from './move.js';
 import { chooseReadSource, type StoredReadReason } from './sandboxReadSource.js';
 import { publicWorkbench } from './prLink.js';
@@ -324,6 +324,11 @@ export async function switchChatAgent(
     throw new WorkbenchError('Agent switching is available for sandbox sessions.', 409, 'local_runtime');
   }
   if (agent === 'antigravity') await requireAntigravity(workbench.workspaceId);
+  // Claude and Codex share a box: a vendor it holds no key for is refused. A
+  // box that involves Antigravity moves to a fresh one instead (below).
+  if (workbench.runtime === 'sandbox' && agent !== 'antigravity' && !sandboxAgents(workbench).includes('antigravity')) {
+    assertSandboxAgent(workbench, agent);
+  }
 
   const deadline = Date.now() + AGENT_SWITCH_WAIT_MS;
   for (;;) {

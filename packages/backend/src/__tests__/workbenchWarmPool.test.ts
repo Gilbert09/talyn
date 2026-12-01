@@ -74,10 +74,7 @@ describe('the warm pool', () => {
     vi.spyOn(sandboxRun, 'resolveRepository').mockResolvedValue({ slug: 'o/r', defaultBranch: 'main' });
     vi.spyOn(sandboxRun, 'buildSandboxCreateBody').mockImplementation(async (input) => ({
       ok: true,
-      body: { id: input.id, workspaceId: input.workspaceId,
-        ...(input.provider === 'openai' ? { openaiKey: input.creds.openaiKey, policy: { credentials: { anthropic: 'none', google: 'none' } } }
-          : { anthropicKey: input.creds.claudeToken, policy: { credentials: { openai: 'none', google: 'none' } } }),
-        ...(input.extraMcpServers?.length ? { mcpServers: input.extraMcpServers } : {}) },
+      body: { id: input.id, workspaceId: input.workspaceId, ...(input.extraMcpServers?.length ? { mcpServers: input.extraMcpServers } : {}) },
     }));
     vi.spyOn(setupLayers, 'imageSetupForCreate').mockImplementation(async (input) => ({
       layers: { repo: { slug: input.slug, baseBranch: input.baseBranch }, user: userLayer as never },
@@ -191,25 +188,26 @@ describe('the warm pool', () => {
           kind: 'anthropic_key' as const, label: 'Revoked', priority: -1, reauthRequiredAt: now,
           credential: { keyEnc: encryptString('must-not-send') } }] : []),
       ]);
+      const agents = state === 'reauth' ? ['codex'] : ['claude', 'codex'];
       vi.mocked(accountSelection.resolveRunCredential).mockRestore();
       const row = await insertSession('wb-held');
-      const made = await createWorkbenchSandbox(row, row.sandboxId!);
-      if (state === 'reauth') {
-        expect(made).toMatchObject({ ok: false });
-        expect(fleet.created).toHaveLength(0);
-        return;
+      if (state !== 'usage') {
+        expect((await runtime.workbenchAgentCredentials(row)).claude).toBeNull();
       }
-      expect(made).toMatchObject({ ok: true, record: { credentialAgents: ['claude'] } });
-      expect((await getWorkbench(row.id))?.settings).toMatchObject({ sandboxAgents: { [row.sandboxId!]: ['claude'] } });
+      const made = await createWorkbenchSandbox(row, row.sandboxId!);
+      expect(made).toMatchObject({ ok: true, record: { credentialAgents: agents } });
+      expect((await getWorkbench(row.id))?.settings).toMatchObject({ sandboxAgents: { [row.sandboxId!]: agents } });
       await sweepWarmPool();
       const [warm] = await readyBoxes();
-      expect(warm.record).toMatchObject({ credentialAgents: ['claude'] });
+      expect(warm.record).toMatchObject({ credentialAgents: agents });
       for (const body of [fleet.created[0], poolCreates()[0]]) {
-        expect(body.anthropicKey).toBe('claude-held-key');
-        expect(body.openaiKey).toBeUndefined();
-        expect(body.policy?.credentials).toEqual({ openai: 'none', google: 'none' });
+        expect(body.anthropicKey).toBe(state === 'reauth' ? undefined : 'claude-held-key');
+        expect(body.openaiKey).toBe('codex-key');
+        expect(body.policy?.credentials?.anthropic).toBe(state === 'reauth' ? 'none' : undefined);
       }
-
+      const claimed = await insertSession('wb-claim-held', { agent: state === 'reauth' ? 'claude' : 'codex' });
+      expect(await claimWarmBox(claimed)).not.toBeNull();
+      expect((await getWorkbench(claimed.id))?.settings).toMatchObject({ sandboxAgents: { [warm.sandboxId]: agents } });
     });
 
     it.each(['missing', 'reauth'] as const)('creates no box when both agents are %s', async (state) => {
@@ -227,14 +225,14 @@ describe('the warm pool', () => {
     });
 
     it.each([
-      ['both', 'claude-key', undefined, { openai: 'none', google: 'none' }, ['claude']],
-      ['Claude', 'claude-key', undefined, { openai: 'none', google: 'none' }, ['claude']],
-      ['Codex', undefined, 'codex-key', { anthropic: 'none', google: 'none' }, ['codex']],
+      ['both', 'claude-key', 'codex-key', {}, ['claude', 'codex']],
+      ['Claude', 'claude-key', undefined, { openai: 'none' }, ['claude']],
+      ['Codex', undefined, 'codex-key', { anthropic: 'none' }, ['codex']],
     ] as const)('creates and replaces a session box with %s credentials', async (_name, anthropicKey, openaiKey, policy, agents) => {
       vi.mocked(sandboxRun.resolveSandboxCredentials).mockResolvedValue({
         ok: true, creds: { claudeToken: anthropicKey, openaiKey }, githubToken: 'gh-token',
       });
-      const row = await insertSession('wb-keys', { agent: agents[0] as 'claude' | 'codex' });
+      const row = await insertSession('wb-keys');
       for (const sandboxId of [row.sandboxId!, `${row.sandboxId}-r1`]) {
         const made = await createWorkbenchSandbox(row, sandboxId);
         expect(made).toMatchObject({ ok: true, record: { credentialAgents: agents } });
@@ -388,7 +386,7 @@ describe('the warm pool', () => {
       const claim = await claimWarmBox(row);
       expect(claim?.created.sandboxId).toBe(sandboxId);
       expect((await getWorkbench(row.id))?.settings).toMatchObject({ sandboxAgents: { [sandboxId]: ['claude', 'codex'] } });
-      expect(fleet.credentialPushes.at(-1)?.creds).toMatchObject({ openaiKey: 'claude-key', policy: { credentials: { anthropic: 'none', google: 'none' } } });
+      expect(fleet.credentialPushes.at(-1)?.creds).toMatchObject({ anthropicKey: 'claude-key', openaiKey: 'claude-key' });
     });
 
     it.each([

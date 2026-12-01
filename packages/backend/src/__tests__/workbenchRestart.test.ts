@@ -28,7 +28,7 @@ vi.mock('../services/websocket.js', async (importOriginal) => ({
 
 vi.mock('../services/selfHosted/credentials.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/selfHosted/credentials.js')>()),
-  getSelfHostedCredentials: async () => ({ claudeToken: 'sk-ant-oat-claude', openaiKey: 'oa-codex', googleKey: 'google-key' }),
+  getSelfHostedCredentials: async () => ({ claudeToken: 'sk-ant-oat-claude', openaiKey: 'oa-codex' }),
   fleetAgentStatus: async () => ({ connectedAgents: ['claude', 'codex'], reauthAgents: [] }),
 }));
 
@@ -223,30 +223,25 @@ describe('restarting a session', () => {
       expect(sandboxAgents(before)).toEqual(['claude']);
       expect(() => assertSandboxAgent(before, 'codex')).toThrow('Select "Restart sandbox"');
       await expect(switchChatAgent((await store.getChat('chat-a'))!, before, 'codex', null))
-        .resolves.toMatchObject({ agent: 'codex' });
+        .rejects.toMatchObject({ code: 'sandbox_wrong_agent' });
+      await store.updateChat('chat-a', { agent: 'codex' });
+      await expect(turns.sendMessage('chat-a', { text: 'continue' }))
+        .rejects.toMatchObject({ code: 'sandbox_wrong_agent' });
+      expect(fleet.created).toHaveLength(0);
+      await store.updateChat('chat-a', { agent: 'claude' });
+
+      await restart.requestSessionRestart(before, { reason: 'add connected agents' });
       await moved();
       const after = await row();
       expect(after.branch).toBe(before.branch);
-      expect(sandboxAgents(after)).toEqual(['codex']);
-      expect(fleet.created[0]).toMatchObject({ openaiKey: 'oa-codex', policy: { credentials: { anthropic: 'none', google: 'none' } } });
-      expect(fleet.created[0]).not.toHaveProperty('anthropicKey');
+      expect(sandboxAgents(after)).toEqual(['claude', 'codex']);
+      expect(fleet.created[0]).toMatchObject({ anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex' });
       expect(fleet.first('export', OLD_BOX)).toBeLessThan(fleet.first('create'));
       expect(fleet.scripts.some((script) => script.includes('staged.patch.gz') && script.includes('git apply'))).toBe(true);
       expect(fleet.scripts.some((script) => script.includes('unstaged.patch.gz') && script.includes('git apply'))).toBe(true);
       expect(fleet.deleted).toContain(OLD_BOX);
       await expect(switchChatAgent((await store.getChat('chat-a'))!, after, 'codex', null, { resumeVersion: 0 }))
         .resolves.toMatchObject({ agent: 'codex' });
-    });
-
-    it('moves to a Google box when the session switches to Antigravity', async () => {
-      vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
-      const before = await row();
-      await expect(switchChatAgent((await store.getChat('chat-a'))!, before, 'antigravity', null))
-        .resolves.toMatchObject({ agent: 'antigravity' });
-      expect(sandboxAgents(await row())).toEqual(['antigravity']);
-      expect(fleet.created[0]).toMatchObject({ provider: 'google', googleKey: 'google-key', policy: { credentials: { anthropic: 'none', openai: 'none' } } });
-      expect(fleet.created[0]).not.toHaveProperty('anthropicKey');
-      expect(fleet.created[0]).not.toHaveProperty('openaiKey');
     });
 
     it('waits while a turn runs, and records the time and the reason', async () => {
