@@ -3,10 +3,10 @@ import type { Workbench, WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
 import { trackEvent } from '../../lib/analytics';
 import type { PRRow } from '../../lib/api';
-import type { DiffComment } from '../../lib/workbenchFormat';
 import type { WorkbenchOps } from '../../lib/workbenchOps';
 import { clampPanelWidth, type GitPanelTab } from '../../lib/workbenchLayout';
 import { useWorkbenchStore } from '../../stores/workbenches';
+import { useDiffComments } from '../../stores/diffComments';
 import { ChangesTab } from './ChangesTab';
 import { FilesTab } from './FilesTab';
 import { PullRequestTab } from './PullRequestTab';
@@ -73,7 +73,7 @@ export function GitPanel({
   const width = useWorkbenchStore((s) => s.rightPanelWidth);
   const setWidth = useWorkbenchStore((s) => s.setRightPanelWidth);
   const chats = useWorkbenchStore((s) => s.chats[workbench.id]);
-  const [comments, setComments] = useState<DiffComment[]>([]);
+  const comments = useDiffComments(workbench.id);
   const [mounted, setMounted] = useState<Record<GitPanelTab, boolean>>({ files: false, changes: false, pr: false, sandbox: false, background: false });
   const viewed = useRef(new Set<string>());
   const turnsEnded = useTurnsEnded(chats);
@@ -82,7 +82,6 @@ export function GitPanel({
   const uncommittedFiles = workbench.uncommittedStats?.files ?? workbench.diffStat?.files ?? 0;
   const openPrHasUncommitted = (pr?.state ?? workbench.pr?.state) === 'open' && uncommittedFiles > 0;
 
-  useEffect(() => setComments([]), [workbench.id]);
   useEffect(() => setMounted((m) => (m[tab] ? m : { ...m, [tab]: true })), [tab]);
   useEffect(() => {
     const key = `${workbench.id}:${tab}`;
@@ -155,7 +154,7 @@ export function GitPanel({
               <span className="ml-1 tabular-nums text-muted-foreground">{uncommittedFiles}</span>
             ))}
             {t.id === 'changes' && comments.length > 0 && (
-              <span className="ml-1 rounded bg-info/15 px-1 text-[10px] text-info">{comments.length}</span>
+              <span className="ml-1 rounded bg-info/15 px-1 text-[10px] text-info" title="Draft comments, not sent yet">{comments.length}</span>
             )}
             {t.id === 'sandbox' && sandboxAttention && (
               <span
@@ -177,8 +176,6 @@ export function GitPanel({
               ops={ops}
               visible={tab === 'changes'}
               turnsEnded={turnsEnded}
-              comments={comments}
-              setComments={setComments}
             />
           </div>
         )}

@@ -93,6 +93,22 @@ The panel on the right has four tabs:
 
 The terminal dock below has a **Run** tab for your run scripts and a **Terminal** tab with a shell in the sandbox. Press ⌘J on a Mac to show or hide it.
 
+## Comment on the changes
+
+You can leave comments on lines of the diff, as in a pull request review. The agent then makes the changes.
+
+1. In **Changes**, open a file.
+2. Hover over a line and click **+**. To comment on more than one line, drag the **+** over the lines. You can also click a line number, then shift-click a second line number.
+3. Write the comment, then click **Add comment**. Press ⌘Enter to add it, or Escape to cancel.
+4. Add more comments on this file or other files.
+5. Click **Send to agent** in the bar at the bottom of the tab. **Add and send** adds the comment and sends all comments in one step.
+
+Talyn sends all the comments as one message. Each comment includes its file, its lines and a copy of the code on those lines. The agent can find the code even when the line numbers have changed. If a turn is running, the message waits in the queue until the turn ends.
+
+Each comment shows under its lines. Use the pencil to edit a comment and the bin to delete it. The file list and the **Changes** tab show how many comments are not sent yet. Comments that are not sent stay with the session when you open another session or reload the page. A range can go from removed lines into added lines. The comment then quotes both.
+
+In the mobile app, open **Changes** from **Session actions**, then open a file. Tap a line to select it. Tap a second line to select all the lines between the two. Tap the selected line again to clear it. Write the comment under the lines, then tap **Add comment**. The bar at the bottom shows the comments that are not sent yet. Tap **Send to agent** to send them. Comments that are not sent stay on the device until you send or delete them.
+
 ## Switch agents in a session
 
 In the web or desktop composer, use **Agent** to switch between Claude and Codex.

@@ -1,17 +1,21 @@
-import type { Workbench, WorkbenchChangedFile, WorkbenchDiffScope } from '@talyn/shared';
+import { diffCommentLineLabel, diffCommentShortLabel, type DiffComment, type Workbench, type WorkbenchChangedFile, type WorkbenchDiffScope } from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useNetwork } from '../../auth/AuthProvider';
-import { AppText, Banner, Button, EmptyState, Spinner } from '../../components/UI';
-import { errorMessage } from '../../lib/errors';
+import { useMobileRuntime, useNetwork } from '../../auth/AuthProvider';
+import { AppText, Banner, Button, EmptyState, IconButton, Spinner, useToast } from '../../components/UI';
+import { trackEvent } from '../../lib/analytics';
+import { boxRefusal, errorMessage, showBoxRefusal } from '../../lib/errors';
+import { useKeyboardInset } from '../../lib/keyboard';
 import { useNow } from '../../lib/time';
-import { mono, sans, type, useTheme } from '../../theme/tokens';
+import { mono, sans, type, useTheme, withAlpha } from '../../theme/tokens';
 import { changeGroups, FILE_STATUS_LETTER, fileLabel, groupTotals, splitPath, storedText } from './changes';
 import { useChanges } from './data';
+import { commentsForFile, diffComments, useDiffComments } from './diffComments';
 import { FileDiff } from './DiffView';
-import { changesUnavailable } from './model';
+import { changesUnavailable, sessionUnavailable } from './model';
+import { sendDiffComments } from './sessionPrActions';
 
 function Counts({ added, removed, binary = false }: { added: number; removed: number; binary?: boolean }) {
   const c = useTheme();
@@ -29,10 +33,13 @@ function StatusLetter({ status }: { status: WorkbenchChangedFile['status'] }) {
   return <Text style={[styles.letter, { color }]}>{FILE_STATUS_LETTER[status]}</Text>;
 }
 
-function FileRow({ file, onPress, divider }: { file: WorkbenchChangedFile; onPress(): void; divider: boolean }) {
+const commentCount = (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`;
+
+function FileRow({ file, onPress, divider, comments }: { file: WorkbenchChangedFile; onPress(): void; divider: boolean; comments: number }) {
   const c = useTheme();
   const { dir, name } = splitPath(file.path);
-  return <Pressable accessibilityRole="button" accessibilityLabel={fileLabel(file)} accessibilityHint="Shows the diff." onPress={onPress}
+  const label = comments ? `${fileLabel(file)} ${comments} draft ${comments === 1 ? 'comment' : 'comments'}.` : fileLabel(file);
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Shows the diff." onPress={onPress}
     style={({ pressed }) => [styles.file, { borderBottomColor: divider ? c.border : 'transparent', backgroundColor: pressed ? c.paper : 'transparent' }]}>
     <StatusLetter status={file.status} />
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -40,8 +47,49 @@ function FileRow({ file, onPress, divider }: { file: WorkbenchChangedFile; onPre
       {dir || file.oldPath ? <Text numberOfLines={1} ellipsizeMode="head" style={[styles.dir, { color: c.muted }]}>
         {file.oldPath ? `from ${file.oldPath}` : dir}</Text> : null}
     </View>
+    {comments ? <View testID="file-comment-count" style={[styles.badge, { backgroundColor: withAlpha(c.information, c.mode === 'dark' ? 0.2 : 0.12) }]}>
+      <SymbolView name={{ ios: 'text.bubble', android: 'chat_bubble_outline' }} size={11} tintColor={c.information} />
+      <Text style={[styles.badgeText, { color: c.information }]}>{comments}</Text>
+    </View> : null}
     <Counts added={file.added} removed={file.removed} binary={file.binary} />
   </Pressable>;
+}
+
+/**
+ * The session's draft comments, over every file. Mirrors web `CommentBar`:
+ * "Send to agent" sends them to the chat as one message, and a running turn
+ * queues it. Open, it lists the drafts; a tap on one opens its file.
+ */
+function CommentBar({ workbenchId, comments, sending, disabled, onSend, onOpen }: {
+  workbenchId: string; comments: DiffComment[]; sending: boolean;
+  /** Why the session cannot take a message now, or null. */
+  disabled: string | null;
+  onSend(): void; onOpen(comment: DiffComment): void;
+}) {
+  const c = useTheme();
+  const [open, setOpen] = useState(false);
+  if (comments.length === 0) return null;
+  return <View testID="comment-bar" style={[styles.bar, { borderTopColor: c.border, backgroundColor: withAlpha(c.information, c.mode === 'dark' ? 0.14 : 0.07) }]}>
+    {open ? <ScrollView style={styles.barList} accessibilityRole="list">
+      {comments.map((comment) => <View key={comment.id} style={styles.barItem}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${comment.path}: ${diffCommentLineLabel(comment)}. ${comment.text}`}
+          accessibilityHint="Opens the file." onPress={() => { setOpen(false); onOpen(comment); }} style={styles.barOpen}>
+          <Text style={[styles.barLabel, { color: c.muted }]}>{diffCommentShortLabel(comment)}</Text>
+          <AppText variant="meta" numberOfLines={1} style={{ flex: 1 }}>{comment.text}</AppText>
+        </Pressable>
+        <IconButton label="Remove the comment" symbol={{ ios: 'xmark', android: 'close' }} size={14} onPress={() => diffComments.remove(workbenchId, comment.id)} />
+      </View>)}
+    </ScrollView> : null}
+    <View style={styles.barRow}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((value) => !value)} style={styles.barToggle} hitSlop={6}>
+        <SymbolView name={open ? { ios: 'chevron.down', android: 'expand_more' } : { ios: 'chevron.up', android: 'expand_less' }} size={13} tintColor={c.muted} />
+        <AppText variant="meta" style={sans(600)} numberOfLines={1}>{`${commentCount(comments.length)} ready to send`}</AppText>
+      </Pressable>
+      {open ? <Button variant="quiet" size="sm" title="Discard all" onPress={() => { diffComments.set(workbenchId, []); setOpen(false); }} /> : null}
+      <Button size="sm" title="Send to agent" icon={{ ios: 'paperplane', android: 'send' }} loading={sending} disabled={sending || disabled !== null} onPress={onSend} />
+    </View>
+    {disabled ? <AppText variant="caption" tone="muted">{disabled}</AppText> : null}
+  </View>;
 }
 
 function GroupHeader({ label, files, expanded, onToggle }: { label: string; files: WorkbenchChangedFile[]; expanded: boolean; onToggle(): void }) {
@@ -58,15 +106,19 @@ function GroupHeader({ label, files, expanded, onToggle }: { label: string; file
 }
 
 /**
- * The Changes tab: the branch's changed files against its base, and a
- * unified diff of the chosen file. Read-only, like web `ChangesTab` without
- * line comments. A sleeping box answers with Talyn's stored copy; only pull
- * to refresh reads the box, which wakes it.
+ * The Changes tab: the branch's changed files against its base, a unified
+ * diff of the chosen file, and line comments, like web `ChangesTab`. Drafts
+ * collect in a bar and go to the agent as one message. A sleeping box answers
+ * with Talyn's stored copy; only pull to refresh reads the box, which wakes it.
  */
 export function ChangesTab({ item }: { item: Workbench }) {
   const c = useTheme();
   const now = useNow();
+  const { workflow } = useMobileRuntime();
   const offline = useNetwork() === 'offline';
+  const toast = useToast(3000);
+  const keyboard = useKeyboardInset();
+  const comments = useDiffComments(item.id);
   const merged = item.pr?.state === 'merged';
   const [showMerged, setShowMerged] = useState(false);
   const blocked = changesUnavailable(item);
@@ -80,6 +132,37 @@ export function ChangesTab({ item }: { item: Workbench }) {
   const groups = changes ? changeGroups(changes) : [];
   const selected = selection ? groups.find((group) => group.scope === selection.scope)?.files.find((file) => file.path === selection.path) ?? null : null;
   const stored = changes ? storedText(changes, now) : null;
+
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  // Sends every draft of this session as one message, like web `sendComments`. A running turn queues it.
+  const send = useCallback(async () => {
+    const drafts = diffComments.list(item.id);
+    if (drafts.length === 0 || sendingRef.current) return;
+    sendingRef.current = true; setSending(true);
+    try {
+      const { queued } = await sendDiffComments(workflow, item, drafts);
+      // Keep a draft added while the send ran.
+      const sent = new Set(drafts.map((comment) => comment.id));
+      diffComments.set(item.id, diffComments.list(item.id).filter((comment) => !sent.has(comment.id)));
+      trackEvent('session_diff_comments_sent', { workbench_id: item.id, count: drafts.length, files: new Set(drafts.map((comment) => comment.path)).size });
+      toast.show(queued ? 'Queued. It runs when the current turn ends.' : 'Sent to the agent.');
+    } catch (error) {
+      const refusal = boxRefusal(error);
+      if (refusal) showBoxRefusal(refusal, 'session_comments');
+      else Alert.alert('Could not send the comments', errorMessage(error, 'Please try again.'));
+    } finally {
+      sendingRef.current = false; setSending(false);
+    }
+  }, [workflow, item, toast.show]);
+  const onSend = useCallback(() => { void send(); }, [send]);
+  const openComment = (comment: DiffComment) => {
+    const scope = comment.scope ?? groups.find((group) => group.files.some((file) => file.path === comment.path))?.scope;
+    if (!scope) return;
+    setCollapsed((current) => ({ ...current, [scope]: false }));
+    setSelection({ path: comment.path, scope });
+  };
+
   const refreshControl = enabled ? <RefreshControl refreshing={state.refreshing && state.data !== undefined}
     onRefresh={() => { void state.reload(!offline && Boolean(changes?.snapshotAt || state.data?.asleep)); }}
     tintColor={c.muted} colors={[c.primaryAction]} progressBackgroundColor={c.elevated} /> : undefined;
@@ -108,7 +191,7 @@ export function ChangesTab({ item }: { item: Workbench }) {
         <Counts added={selected.added} removed={selected.removed} binary={selected.binary} />
       </View>
       <FileDiff key={`${selection.scope}:${selected.path}:${changes?.headSha ?? ''}`} workbenchId={item.id} file={selected} scope={selection.scope}
-        revision={changes?.headSha ?? ''} tooLarge={Boolean(changes?.snapshotAt && changes.patch?.tooLarge)} />
+        revision={changes?.headSha ?? ''} tooLarge={Boolean(changes?.snapshotAt && changes.patch?.tooLarge)} onSend={onSend} />
     </View>;
   } else {
     body = <View style={{ gap: 4 }}>
@@ -133,15 +216,23 @@ export function ChangesTab({ item }: { item: Workbench }) {
             {open ? group.files.length === 0
               ? <AppText variant="meta" tone="muted" style={styles.empty}>{group.empty}</AppText>
               : <View accessibilityRole="list">{group.files.map((file, index) => <FileRow key={file.path} file={file} divider={index < group.files.length - 1}
+                comments={commentsForFile(comments, file.path, group.scope).length}
                 onPress={() => setSelection({ path: file.path, scope: group.scope })} />)}</View> : null}
           </View>;
         })}
     </View>;
   }
 
-  return <ScrollView contentContainerStyle={styles.content} refreshControl={refreshControl} keyboardShouldPersistTaps="handled">
-    {body}
-  </ScrollView>;
+  const showBar = !(merged && !showMerged) && !blocked;
+  return <View style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? keyboard.inset : 0 }}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content} refreshControl={refreshControl} keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets>
+      {body}
+    </ScrollView>
+    {showBar ? <CommentBar workbenchId={item.id} comments={comments} sending={sending} onSend={onSend} onOpen={openComment}
+      disabled={sessionUnavailable(item) ?? (offline ? 'You are offline. Sending needs a connection.' : null)} /> : null}
+    {toast.element}
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -156,4 +247,13 @@ const styles = StyleSheet.create({
   fileHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   empty: { paddingHorizontal: 4, paddingBottom: 8 },
   loading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 24 },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  badgeText: { fontSize: 11, lineHeight: 14, ...sans(600) },
+  bar: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingVertical: 8, gap: 6 },
+  barList: { maxHeight: 200 },
+  barItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40 },
+  barOpen: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  barLabel: { fontSize: 11, lineHeight: 14, ...mono(400) },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  barToggle: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
 });

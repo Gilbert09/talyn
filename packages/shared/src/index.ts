@@ -139,6 +139,8 @@ export * from './publicApi.js';
 // parsers and repository config; pure, so both runtimes share them.
 export * from './workbench.js';
 export * from './workbenchCreation.js';
+// Line comments on a session's diff, sent to the agent as one message.
+export * from './diffComments.js';
 // Session background jobs and wake-ups.
 export * from './workbenchBackground.js';
 

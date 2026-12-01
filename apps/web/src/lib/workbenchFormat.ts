@@ -380,46 +380,9 @@ export function prRowAsLike(row: PRRow): WorkbenchPrLike {
 // Diff comments
 // ============================================================================
 
-export interface DiffComment {
-  id: string;
-  path: string;
-  side: 'additions' | 'deletions';
-  startLine: number;
-  endLine: number;
-  text: string;
-}
-
-function lineLabel(c: DiffComment): string {
-  const range = c.startLine === c.endLine ? `line ${c.startLine}` : `lines ${c.startLine}-${c.endLine}`;
-  return c.side === 'deletions' ? `${range} (removed side)` : range;
-}
-
-/**
- * The one message a tray of diff comments becomes. Grouped by file, in the
- * order the files were first commented on, each comment with its line range.
- */
-export function formatCommentsMessage(comments: DiffComment[]): string {
-  if (comments.length === 0) return '';
-  const byPath = new Map<string, DiffComment[]>();
-  for (const c of comments) {
-    const list = byPath.get(c.path);
-    if (list) list.push(c);
-    else byPath.set(c.path, [c]);
-  }
-  const lines = [
-    comments.length === 1
-      ? 'I left a comment on the diff. Address it:'
-      : `I left ${comments.length} comments on the diff. Address each one:`,
-  ];
-  for (const [path, list] of byPath) {
-    lines.push('', `\`${path}\``);
-    for (const c of [...list].sort((a, b) => a.startLine - b.startLine)) {
-      const text = c.text.trim().replace(/\n+/g, '\n  ');
-      lines.push(`- ${lineLabel(c)}: ${text}`);
-    }
-  }
-  return lines.join('\n');
-}
+export type { DiffComment } from '@talyn/shared';
+/** The one message a tray of diff comments becomes. Shared with mobile. */
+export { formatDiffCommentsMessage as formatCommentsMessage } from '@talyn/shared';
 
 // ============================================================================
 // Files

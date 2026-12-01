@@ -19,7 +19,7 @@ it('shows the recovery message in Changes and Files without polling the lost box
   const changes = jest.spyOn(ops, 'changes');
   const files = jest.spyOn(ops, 'files');
   render(<>
-    <ChangesTab workbench={workbench} chat={null} ops={ops} visible turnsEnded={0} comments={[]} setComments={() => undefined} />
+    <ChangesTab workbench={workbench} chat={null} ops={ops} visible turnsEnded={0} />
     <FilesTab workbench={workbench} ops={ops} visible />
   </>);
   expect(screen.getAllByText('The sandbox was lost. Talyn is starting a new one.')).toHaveLength(2);
