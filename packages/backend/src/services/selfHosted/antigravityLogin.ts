@@ -80,7 +80,8 @@ export async function startAntigravityLogin(workspaceId: string, accountId?: str
   if (!target) throw new Error('The fleet is not available.');
   const client = new FleetClient(target.endpoint, target.token);
   const loginId = randomUUID();
-  const box = `talyn-agy-login-${loginId}`;
+  // The fleet caps a box name at 40 characters; a full UUID after the prefix is 52.
+  const box = `talyn-agy-login-${loginId.replace(/-/g, '').slice(0, 24)}`;
   const login: Login = { workspaceId, accountId, client, box, completing: false, canceled: false,
     timer: setTimeout(() => { void destroy(loginId, login).catch(() => {
       login.timer = setTimeout(() => { void destroy(loginId, login).catch(() => undefined); }, 30_000);

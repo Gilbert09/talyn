@@ -67,6 +67,14 @@ describe('Antigravity login', () => {
     expect(JSON.parse(decryptString(stored.stateEnc))).toEqual({ files: ANTIGRAVITY_STATE_PATHS.map((path, i) => ({ path, contentB64: Buffer.from(i ? 'opaque-scope' : 'opaque-token').toString('base64') })) });
     expect(mocks.destroy).toHaveBeenCalledOnce();
   });
+  it('names the login box within the fleet name rules', async () => {
+    await start();
+    const id = mocks.create.mock.calls.at(-1)[0].id as string;
+    // internal/control/boxnames.go: at most 40 characters, no "--", no edge hyphen.
+    expect(id.length).toBeLessThanOrEqual(40);
+    expect(id).not.toContain('--');
+    expect(id).toMatch(/^[a-z0-9][a-z0-9-]*[a-z0-9]$/);
+  });
   it('completes through the saved PTY session after a backend restart', async () => {
     const login = await start();
     detachAntigravityLogins();
