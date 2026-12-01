@@ -9,6 +9,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { AppState } from 'react-native';
 
 import type { MobileConfig } from '../config';
+import { diffComments } from '../features/sessions/diffComments';
 import { createNativeSocket } from '../native/socket';
 import { createNativeLifecycle } from '../native/lifecycle';
 import { BackendHealth } from '../workflow/backendHealth';
@@ -100,7 +101,8 @@ export async function createMobileRuntime(config: MobileConfig, signal?: AbortSi
     if (priorUser) clearIntent();
     wsClient.reset();
     bindClient();
-    return Promise.all([workspace.clear(priorUser), context.clear(priorUser), notifications?.clearLocal(priorUser)]).then(() => {});
+    return Promise.all([workspace.clear(priorUser), context.clear(priorUser), notifications?.clearLocal(priorUser),
+      priorUser ? diffComments.clear() : undefined]).then(() => {});
   });
   rejectRefresh = () => { void auth.signOut(); };
   bindClient();

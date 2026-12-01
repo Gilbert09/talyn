@@ -13,6 +13,21 @@ Web, desktop and mobile map `CONFLICTING` to that label.
 
 The targeted tests passed: backend `contextAttention`; web and desktop `contextRail`, `sessionState`, `sessionHoverCard`; web `spaceSidebar`; mobile `navModel` and `p2Features`.
 
+## Line comments on a session's diff (2026-12-01)
+
+A person can comment on lines of a session's diff in web, desktop and mobile. The agent gets all comments as one message and acts on them.
+Web and desktop already had a basic version. A comment vanished from the diff after it was added. A session switch deleted the drafts. The agent got only line numbers.
+
+- `packages/shared/src/diffComments.ts` holds the `DiffComment` type, `formatDiffCommentsMessage`, `diffCommentCode` and `normalizeDiffCommentRange`. The three clients send the same text.
+- Each comment stores the lines it is on (`code`), taken from the patch when it is added. The message quotes them, so the agent finds the code after a later edit moves the line numbers.
+- In a unified diff, a range can start on a removed line and end on an added line. `endSide` records the second side. The quote is then a `diff` block with `-`/`+` prefixes.
+- Web and desktop use the `@pierre/diffs` gutter utility (`enableGutterUtility` + `onGutterUtilityClick`). It shows a "+" on hover, and a drag selects a range. Comments render inline with `lineAnnotations` + `renderAnnotation`, in light DOM slots, so a textarea there works. Line-number click and shift-click still work.
+- Drafts live per session in `stores/diffComments.ts` (web, desktop: localStorage) and `features/sessions/diffComments.ts` (mobile: AsyncStorage). The key is `talyn.diffComments.v1` and the cap is 50 sessions. A draft shows only in the diff scope it was made in.
+- A send removes only the drafts it sent. Analytics: `session_diff_comment_added`, `session_diff_comments_sent`.
+- Mobile: a tap selects a line and a second tap makes a range. The composer and cards go between runs of the diff.
+
+Web, desktop and mobile tests passed, with typecheck and ESLint. A browser check with the real diff component confirmed the "+" hover, the drag range, the inline cards and the sent text. No device check on mobile.
+
 ## Slack DMs from a session (2026-11-30)
 
 A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.

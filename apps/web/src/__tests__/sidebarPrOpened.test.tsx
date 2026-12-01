@@ -59,7 +59,7 @@ function show() {
 }
 
 function dot() {
-  return screen.queryByLabelText('New reply');
+  return document.querySelector('[data-attr="session-state-unread-dot"]');
 }
 
 function prIcon() {

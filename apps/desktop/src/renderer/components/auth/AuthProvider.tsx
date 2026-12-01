@@ -5,6 +5,7 @@ import { setLogoutReason } from '../../lib/logoutReason';
 import { getWorkbenchBridge } from '../../lib/workbenchBridge';
 import { toast } from '../../stores/toast';
 import { trackEvent } from '../../lib/analytics';
+import { useDiffCommentsStore } from '../../stores/diffComments';
 
 interface AuthContextValue {
   session: Session | null;
@@ -52,8 +53,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next ?? null);
+      // Draft diff comments quote private code: they do not outlive the account.
+      if (event === 'SIGNED_OUT') useDiffCommentsStore.getState().clearAll();
     });
 
     // Bridge: main process forwards `fastowl://auth-callback?...` here.

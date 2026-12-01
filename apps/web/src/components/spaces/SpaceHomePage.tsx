@@ -21,7 +21,7 @@ import { emptySpaceList, loadSpaceSessions, useSpacesStore, type SpaceRef } from
 import { useNavigationStore } from '../../stores/navigation';
 import { useWorkbenchStore } from '../../stores/workbenches';
 import { workbenchPlaceLabel } from '../../lib/threads';
-import { spaceSessionState } from '../../lib/sessionState';
+import { spaceSessionState, sessionStateText } from '../../lib/sessionState';
 import { useSpaceSidebarModel } from '../layout/spaceSidebarModel';
 import { SessionStateIcon } from '../workbench/WorkbenchBadges';
 import { TooltipProvider } from '../ui/tooltip';
@@ -553,7 +553,7 @@ function SpaceFeed({ spaceId }: { spaceId: string }) {
                       <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                         <SessionStateIcon state={state} />
                       </span>
-                      <span className="truncate">{state.label}</span>
+                      <span className="truncate">{sessionStateText(state)}</span>
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {timeAgo(row.lastActivityAt ?? row.updatedAt)}

@@ -2,7 +2,7 @@ import { cloneElement, useMemo, useState, type ReactElement } from 'react';
 import { Archive, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { splitViewOffered, workbenchDisplayName, type SpaceSessionRow, type Workbench, type WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
-import { sessionPr, sessionState, spaceSessionState, withServerAttention, type SessionState } from '../../lib/sessionState';
+import { sessionPr, sessionState, spaceSessionState, sessionStateText, withServerAttention, type SessionState } from '../../lib/sessionState';
 import { useAttentionReason } from '../../lib/contextRail';
 import { useBackground } from '../../stores/sessionBackground';
 import { liveThreads, runningSessionCount, threadChildren, threadSummary } from '../../lib/threads';
@@ -181,9 +181,14 @@ function ThreadRow({
         : { kind: 'idle' as const, label: 'Idle' },
     attention,
   );
-  // A resting thread whose sessions work is working too. Its own reply, question or failure still wins.
-  const state = sessionsRunning > 0 && (own.kind === 'idle' || own.kind === 'wakeup')
-    ? { kind: 'working' as const, label: sessionsRunning === 1 ? '1 session working' : `${sessionsRunning} sessions working` }
+  // A resting thread whose sessions work is working too. Its own question or failure still wins,
+  // and its unread reply keeps the corner dot.
+  const state: SessionState = sessionsRunning > 0 && (own.kind === 'idle' || own.kind === 'wakeup')
+    ? {
+        kind: 'working',
+        label: sessionsRunning === 1 ? '1 session working' : `${sessionsRunning} sessions working`,
+        ...(own.unread ? { unread: true } : {}),
+      }
     : own;
   const name = itemName(item);
   const [confirming, setConfirming] = useState(false);
@@ -219,7 +224,7 @@ function ThreadRow({
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                   <SessionStateIcon state={state} />
                 </span>
-                <span className={cn('min-w-0 flex-1 truncate', state.kind === 'needs_reply' && 'font-semibold')}>{name}</span>
+                <span className={cn('min-w-0 flex-1 truncate', (state.kind === 'needs_reply' || state.unread) && 'font-semibold')}>{name}</span>
                 {summary && (
                   <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground" data-attr="sidebar-thread-summary">
                     {summary}
@@ -383,7 +388,7 @@ function ThreadHoverCard({
   name: string;
   children: ReactElement<{ title?: string }>;
 }) {
-  if (!thread) return cloneElement(children, { title: `${state.label}\n${name}` });
+  if (!thread) return cloneElement(children, { title: `${sessionStateText(state)}\n${name}` });
   return (
     <WorkbenchHoverCard workbench={thread} state={state}>
       {children}

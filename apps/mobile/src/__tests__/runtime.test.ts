@@ -9,6 +9,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import type { MobileConfig } from '../config';
 import { createMobileRuntime } from '../auth/runtime';
+import { diffComments } from '../features/sessions/diffComments';
 
 const mockSecure = new Map<string, string>();
 const mockPreferences = new Map<string, string>();
@@ -139,14 +140,18 @@ describe('mobile runtime binding', () => {
       user: { id: 'alice', aud: 'authenticated', created_at: '', app_metadata: {}, user_metadata: {} } };
     jest.mocked(mockAuth.getSession).mockResolvedValueOnce({ data: { session: restored }, error: null } as unknown as Awaited<ReturnType<typeof mockAuth.getSession>>);
     jest.mocked(workspaces.list).mockResolvedValueOnce([{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }] as Awaited<ReturnType<typeof workspaces.list>>);
+    const comment = { id: 'c1', path: 'src/app.ts', side: 'additions' as const, startLine: 1, endLine: 1, text: 'Private', code: ['secret'] };
+    diffComments.set('session-one', [comment]);
     const runtime = await createMobileRuntime(config); await runtime.start(); await runtime.workspace.load('alice');
+    // Restoring a signed-in session keeps the drafts; signing out deletes them.
+    expect(diffComments.list('session-one')).toEqual([comment]);
     await runtime.workspace.select('one');
     expect(runtime.workflow.getScope()).toMatchObject({ user: 'alice', workspace: 'one' });
     runtime.workflow.updateLocal('chat-one', { draft: 'Private draft' });
     await runtime.workspace.select('two'); expect(runtime.workflow.local('chat-one').draft).toBe('');
     runtime.workflow.updateLocal('chat-two', { draft: 'Another draft' });
     await runtime.auth.signOut(); expect(runtime.workflow.getScope()).toBeNull();
-    expect(runtime.workflow.local('chat-two').draft).toBe(''); runtime.dispose();
+    expect(runtime.workflow.local('chat-two').draft).toBe(''); expect(diffComments.list('session-one')).toEqual([]); runtime.dispose();
   });
   it('does not bind a runtime after setup was cancelled', async () => {
     const abort = new AbortController(); abort.abort();

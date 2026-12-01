@@ -1,4 +1,4 @@
-import { CREATE_PR_MESSAGE, type Workbench } from '@talyn/shared';
+import { CREATE_PR_MESSAGE, formatDiffCommentsMessage, type DiffComment, type Workbench } from '@talyn/shared';
 
 import type { WorkflowStore } from '../../workflow/store';
 import { createPrSentText } from './model';
@@ -31,4 +31,16 @@ export async function runPromptAction(workflow: WorkflowStore, item: Workbench, 
   const chatId = answer?.chatId ?? chat?.id;
   if (chatId) workflow.refresh('transcript', chatId);
   return 'Sent to the agent.';
+}
+
+/**
+ * Line comments on the diff, like web `ChangesTab` `sendComments`: every draft
+ * goes to the chat as one message. A running turn queues it.
+ */
+export async function sendDiffComments(workflow: WorkflowStore, item: Workbench, comments: readonly DiffComment[]): Promise<{ queued: boolean }> {
+  const chatId = targetChat(workflow, item)?.id ?? (await workflow.api.workbenches.createChat(item.id)).id;
+  const ack = await workflow.api.workbenches.sendMessage(chatId, { text: formatDiffCommentsMessage(comments) });
+  workflow.refresh('workbench', item.id);
+  workflow.refresh('transcript', chatId);
+  return { queued: ack.queued };
 }

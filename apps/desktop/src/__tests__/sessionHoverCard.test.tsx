@@ -408,6 +408,18 @@ describe('session hover card: code review', () => {
     expect(document.querySelector('[data-attr="session-state-unread-dot"]')).toBeNull();
   });
 
+  it.each(['idle', 'unshipped', 'pr_waiting', 'ready_to_merge', 'merged', 'background_job'] as const)(
+    'puts the unread dot on the corner of the %s icon',
+    (kind) => {
+      render(<SessionStateIcon state={{ kind, label: 'State', unread: true }} />);
+      expect(document.querySelector('[data-attr="session-state-unread-dot"]')).not.toBeNull();
+      expect(screen.getByLabelText('State. New reply')).not.toBeNull();
+      cleanup();
+      render(<SessionStateIcon state={{ kind, label: 'State' }} />);
+      expect(document.querySelector('[data-attr="session-state-unread-dot"]')).toBeNull();
+    },
+  );
+
   it('names a phase from a newer backend in the card without throwing', async () => {
     withReview({ phase: 'rethinking' });
     show();
