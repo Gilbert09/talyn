@@ -1,6 +1,8 @@
-import { diffCommentCode, diffCommentLineLabel, type DiffComment, type WorkbenchChangedFile, type WorkbenchDiffScope } from '@talyn/shared';
+import {
+  commentsForFile, diffCommentCodeMatches, diffCommentLineLabel, diffCommentQuote, type DiffComment, type WorkbenchChangedFile, type WorkbenchDiffScope,
+} from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useNetwork } from '../../auth/AuthProvider';
@@ -11,12 +13,12 @@ import { mono, useTheme, withAlpha } from '../../theme/tokens';
 import { clipLine, DIFF_PAGE_LINES, gutterDigits, parseUnifiedDiff, visibleDiff, type DiffLine } from './changes';
 import { useFileDiff } from './data';
 import {
-  commentsForFile, commentTarget, diffComments, endSlotKey, lineSlotKey, newCommentId, nextSelection, selectedLines, useDiffComments, type LineSelection,
+  commentTarget, diffComments, endSlotKey, lineSlotKey, newCommentId, nextSelection, selectedLines, useDiffComments, type LineSelection,
 } from './diffComments';
 
 const LINE_HEIGHT = 18;
 
-function Line({ line, digits, selected = false }: { line: DiffLine; digits: number; selected?: boolean }) {
+const Line = memo(function Line({ line, digits, selected = false }: { line: DiffLine; digits: number; selected?: boolean }) {
   const c = useTheme();
   const tint = selected ? withAlpha(c.information, c.mode === 'dark' ? 0.3 : 0.18)
     : line.kind === 'add' ? withAlpha(c.success, c.mode === 'dark' ? 0.16 : 0.1)
@@ -33,7 +35,7 @@ function Line({ line, digits, selected = false }: { line: DiffLine; digits: numb
       {line.kind === 'hunk' || line.kind === 'note' ? '' : sign}</Text>
     <Text style={[styles.mono, { color }]}>{text || ' '}{cut ? <Text style={{ color: c.muted }}>{` … ${cut.toLocaleString()} more characters`}</Text> : null}</Text>
   </View>;
-}
+});
 
 function lineLabel(line: DiffLine): string {
   if (line.kind === 'add') return `Added line ${line.newLine}: ${line.text}`;
@@ -51,6 +53,16 @@ function lineHint(selection: LineSelection | null, line: DiffLine): string {
   }
   return 'Double tap to select up to this line.';
 }
+
+/** A line that takes a comment. Memoized, so a change to the selection redraws only the lines it touches. */
+const CommentLine = memo(function CommentLine({ line, digits, selected, hint, onPress }: {
+  line: DiffLine; digits: number; selected: boolean; hint: string; onPress(line: DiffLine): void;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={lineLabel(line)} accessibilityHint={hint}
+    accessibilityState={{ selected }} onPress={() => onPress(line)}>
+    {({ pressed }) => <View style={{ opacity: pressed ? 0.7 : 1 }}><Line line={line} digits={digits} selected={selected} /></View>}
+  </Pressable>;
+});
 
 /** Line comments in a `PatchView`: a tap on a line selects it, and `slots` go under their lines. */
 export interface PatchComments {
@@ -87,11 +99,8 @@ export function PatchView({ patch, comments }: { patch: string; comments?: Patch
     if (!comments || !commentTarget(line)) {
       return <View key={index} accessible accessibilityLabel={lineLabel(line)}><Line line={line} digits={digits} /></View>;
     }
-    const on = selected.has(line);
-    return <Pressable key={index} accessibilityRole="button" accessibilityLabel={lineLabel(line)} accessibilityHint={lineHint(comments.selection, line)}
-      accessibilityState={{ selected: on }} onPress={() => comments.onLinePress(line)}>
-      {({ pressed }) => <View style={{ opacity: pressed ? 0.7 : 1 }}><Line line={line} digits={digits} selected={on} /></View>}
-    </Pressable>;
+    return <CommentLine key={index} line={line} digits={digits} selected={selected.has(line)} hint={lineHint(comments.selection, line)}
+      onPress={comments.onLinePress} />;
   };
   return <View style={{ gap: 8 }}>
     <View accessibilityRole="list" accessibilityLabel="Diff" style={[styles.frame, { borderColor: c.border }]}>
@@ -111,39 +120,55 @@ export function PatchView({ patch, comments }: { patch: string; comments?: Patch
   </View>;
 }
 
-/** The box for a new comment, or for an edit of a draft. Mirrors web `CommentComposer`. */
-function CommentComposer({ label, value, onChange, onCancel, onSave, onSaveAndSend }: {
-  label: string; value: string; onChange(value: string): void; onCancel(): void; onSave(): void;
+/**
+ * The box for a new comment, or for an edit of a draft. Mirrors web
+ * `CommentComposer`. It keeps its own text, so typing does not redraw the
+ * diff; `onChange` lets the parent keep the text when the box remounts.
+ */
+function CommentComposer({ label, initial, onChange, onCancel, onSave, onSaveAndSend, canSend = true }: {
+  label: string; initial: string; onChange(value: string): void; onCancel(): void; onSave(text: string): void;
   /** Absent on an edit. */
-  onSaveAndSend?(): void;
+  onSaveAndSend?(text: string): void;
+  /** False when the session cannot take a message now. */
+  canSend?: boolean;
 }) {
   const c = useTheme();
+  const [value, setValue] = useState(initial);
   const empty = !value.trim();
   return <View testID="diff-comment-composer" style={[styles.composer, { borderColor: c.border, backgroundColor: c.elevated }]}>
     <AppText variant="caption" tone="muted">{label}</AppText>
-    <Input autoFocus multiline value={value} onChangeText={onChange} accessibilityLabel="Line comment"
+    <Input autoFocus multiline value={value} onChangeText={(text) => { setValue(text); onChange(text); }} accessibilityLabel="Line comment"
       placeholder="What should change here?" style={styles.composerInput} textAlignVertical="top" />
     <View style={styles.composerActions}>
       <Button variant="quiet" size="sm" title="Cancel" onPress={onCancel} />
-      {onSaveAndSend ? <Button variant="secondary" size="sm" title="Add and send" disabled={empty} onPress={onSaveAndSend} /> : null}
-      <Button size="sm" title={onSaveAndSend ? 'Add comment' : 'Save'} disabled={empty} onPress={onSave} />
+      {onSaveAndSend ? <Button variant="secondary" size="sm" title="Add and send" disabled={empty || !canSend} onPress={() => onSaveAndSend(value)} /> : null}
+      <Button size="sm" title={onSaveAndSend ? 'Add comment' : 'Save'} disabled={empty} onPress={() => onSave(value)} />
     </View>
   </View>;
 }
 
 /** A draft comment under its lines, with Edit and Delete. Mirrors web `CommentCard`. */
-function CommentCard({ comment, onEdit, onRemove }: { comment: DiffComment; onEdit(): void; onRemove(): void }) {
+function CommentCard({ comment, moved, onEdit, onRemove }: {
+  comment: DiffComment;
+  /** The lines it points at no longer hold the code it quoted. */
+  moved: boolean;
+  onEdit(): void; onRemove(): void;
+}) {
   const c = useTheme();
   return <View testID="diff-comment" style={[styles.card, { borderColor: withAlpha(c.information, 0.3), backgroundColor: withAlpha(c.information, c.mode === 'dark' ? 0.16 : 0.08) }]}>
     <SymbolView name={{ ios: 'text.bubble', android: 'chat_bubble_outline' }} size={14} tintColor={c.information} style={{ marginTop: 2 }} />
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       <AppText variant="caption" tone="muted">{`${diffCommentLineLabel(comment)} · draft, not sent`}</AppText>
       <AppText selectable>{comment.text}</AppText>
+      {moved ? <AppText variant="caption" tone="muted">The code here changed after this comment.</AppText> : null}
     </View>
     <IconButton label="Edit the comment" symbol={{ ios: 'pencil', android: 'edit' }} size={16} onPress={onEdit} />
     <IconButton label="Delete the comment" symbol={{ ios: 'trash', android: 'delete' }} size={16} tone="destructive" onPress={onRemove} />
   </View>;
 }
+
+/** The open selection, with the code it covered when it was made. A refetch can change the diff before the draft is saved. */
+type OpenSelection = LineSelection & Pick<DiffComment, 'code' | 'codeLines'>;
 
 /**
  * One file's diff, loaded from the session, with line comments. Mirrors web
@@ -151,23 +176,32 @@ function CommentCard({ comment, onEdit, onRemove }: { comment: DiffComment; onEd
  * composer under it, and drafts show under their end line. With no `onSend`,
  * the diff is read-only.
  */
-export function FileDiff({ workbenchId, file, scope, revision, tooLarge, onSend }: {
-  workbenchId: string; file: WorkbenchChangedFile; scope: WorkbenchDiffScope; revision: string;
+export function FileDiff({ workbenchId, file, scope, fileScopes, revision, tooLarge, onSend, canSend = true }: {
+  workbenchId: string; file: WorkbenchChangedFile; scope: WorkbenchDiffScope;
+  /** The diffs that have this file now. A draft whose own diff lost the file shows here too. */
+  fileScopes: readonly WorkbenchDiffScope[];
+  revision: string;
   /** The stored copy has no diff because it was too large to store. */
   tooLarge: boolean;
   /** Sends every draft of the session. Absent where the diff takes no comments. */
   onSend?(): void;
+  /** False while the session cannot take a message or a send runs. "Add comment" still works. */
+  canSend?: boolean;
 }) {
   const [live, setLive] = useState(false);
   const offline = useNetwork() === 'offline';
   const state = useFileDiff(workbenchId, file.path, scope, live, revision);
   const all = useDiffComments(workbenchId);
-  const comments = useMemo(() => commentsForFile(all, file.path, scope), [all, file.path, scope]);
-  const [selection, setSelection] = useState<LineSelection | null>(null);
-  const [draft, setDraft] = useState('');
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const comments = useMemo(() => commentsForFile(all, file.path, scope, fileScopes), [all, file.path, scope, fileScopes]);
+  const [selection, setSelection] = useState<OpenSelection | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  // The typed text, kept outside state: a refetch remounts the composer, and typing must not redraw the diff.
+  const draftText = useRef('');
+  const editText = useRef('');
   const data = state.data;
   const patch = data?.diff?.patch ?? '';
+  const patchRef = useRef(patch);
+  patchRef.current = patch;
 
   const slots = useMemo(() => {
     const out = new Map<string, ReactNode>();
@@ -178,22 +212,22 @@ export function FileDiff({ workbenchId, file, scope, revision, tooLarge, onSend 
       bySlot.set(key, [...bySlot.get(key) ?? [], comment]);
     }
     // Adds the open draft. Returns false when there is nothing to add.
-    const saveDraft = (): boolean => {
-      if (!selection || !draft.trim()) return false;
+    const saveDraft = (text: string): boolean => {
+      if (!selection || !text.trim()) return false;
       const { anchor: _anchor, ...range } = selection;
-      const code = diffCommentCode(patch, range);
-      diffComments.add(workbenchId, { id: newCommentId(), path: file.path, scope, ...range, text: draft.trim(), code });
-      trackEvent('session_diff_comment_added', { workbench_id: workbenchId, lines: Math.max(code.length, 1) });
-      setDraft(''); setSelection(null);
+      diffComments.add(workbenchId, { id: newCommentId(), path: file.path, scope, ...range, text: text.trim() });
+      trackEvent('session_diff_comment_added', { workbench_id: workbenchId, lines: Math.max(range.codeLines ?? range.code?.length ?? 0, 1) });
+      draftText.current = ''; setSelection(null);
       return true;
     };
-    const cancelDraft = () => { setDraft(''); setSelection(null); };
+    const cancelDraft = () => { draftText.current = ''; setSelection(null); };
     for (const [key, list] of bySlot) {
-      out.set(key, <View style={{ gap: 6 }}>{list.map((comment) => editing?.id === comment.id
-        ? <CommentComposer key={comment.id} label={`Edit comment · ${diffCommentLineLabel(comment)}`} value={editing.text}
-          onChange={(text) => setEditing({ id: comment.id, text })} onCancel={() => setEditing(null)}
-          onSave={() => { if (!editing.text.trim()) return; diffComments.update(workbenchId, comment.id, editing.text.trim()); setEditing(null); }} />
-        : <CommentCard key={comment.id} comment={comment} onEdit={() => setEditing({ id: comment.id, text: comment.text })}
+      out.set(key, <View style={{ gap: 6 }}>{list.map((comment) => editing === comment.id
+        ? <CommentComposer key={comment.id} label={`Edit comment · ${diffCommentLineLabel(comment)}`} initial={editText.current}
+          onChange={(text) => { editText.current = text; }} onCancel={() => setEditing(null)}
+          onSave={(text) => { if (!text.trim()) return; diffComments.update(workbenchId, comment.id, text.trim()); setEditing(null); }} />
+        : <CommentCard key={comment.id} comment={comment} moved={!diffCommentCodeMatches(patch, comment)}
+          onEdit={() => { editText.current = comment.text; setEditing(comment.id); }}
           onRemove={() => diffComments.remove(workbenchId, comment.id)} />)}</View>);
     }
     if (selection) {
@@ -201,12 +235,25 @@ export function FileDiff({ workbenchId, file, scope, revision, tooLarge, onSend 
       out.set(key, <View style={{ gap: 6 }}>
         {out.get(key)}
         <CommentComposer label={`New comment · ${diffCommentLineLabel(selection)}`}
-          value={draft} onChange={setDraft} onCancel={cancelDraft} onSave={saveDraft}
-          onSaveAndSend={() => { if (saveDraft()) onSend(); }} />
+          initial={draftText.current} onChange={(text) => { draftText.current = text; }} onCancel={cancelDraft} onSave={saveDraft}
+          canSend={canSend} onSaveAndSend={(text) => { if (canSend && saveDraft(text)) onSend(); }} />
       </View>);
     }
     return out;
-  }, [comments, selection, draft, editing, onSend, workbenchId, file.path, scope, patch]);
+  }, [comments, selection, editing, onSend, canSend, workbenchId, file.path, scope, patch]);
+
+  const onLinePress = useCallback((line: DiffLine) => {
+    const target = commentTarget(line);
+    if (!target) return;
+    setSelection((current) => {
+      const next = nextSelection(patchRef.current, current, target);
+      if (!next) { draftText.current = ''; return null; }
+      const { anchor: _anchor, ...range } = next;
+      return { ...next, ...diffCommentQuote(patchRef.current, range) };
+    });
+  }, []);
+  const commenting = useMemo<PatchComments | undefined>(() => (onSend ? { selection, slots, onLinePress } : undefined),
+    [onSend, selection, slots, onLinePress]);
 
   if (state.status === 'error' || state.status === 'unauthorized' || state.status === 'deleted') {
     return <Banner tone="destructive" message={errorMessage(state.error, 'Could not load the diff.')}
@@ -226,16 +273,6 @@ export function FileDiff({ workbenchId, file, scope, revision, tooLarge, onSend 
       <AppText variant="meta" tone="muted">{live ? 'Waking the sandbox to load the diff' : 'Loading diff'}</AppText></View>;
   }
   if (!patch.trim()) return <AppText variant="meta" tone="muted">{file.binary ? 'Binary file. No text diff.' : 'No text changes.'}</AppText>;
-  const commenting: PatchComments | undefined = onSend ? {
-    selection, slots,
-    onLinePress: (line) => {
-      const target = commentTarget(line);
-      if (!target) return;
-      const next = nextSelection(patch, selection, target);
-      if (!next) setDraft('');
-      setSelection(next);
-    },
-  } : undefined;
   return <View style={{ gap: 8 }}>
     {data.diff?.source === 'github'
       ? <AppText variant="caption" tone="muted">{`From GitHub${data.diff.mergeBase ? ` at ${data.diff.mergeBase.slice(0, 7)}` : ''}.`}</AppText> : null}

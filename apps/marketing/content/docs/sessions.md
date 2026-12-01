@@ -105,9 +105,11 @@ You can leave comments on lines of the diff, as in a pull request review. The ag
 
 Talyn sends all the comments as one message. Each comment includes its file, its lines and a copy of the code on those lines. The agent can find the code even when the line numbers have changed. If a turn is running, the message waits in the queue until the turn ends.
 
-Each comment shows under its lines. Use the pencil to edit a comment and the bin to delete it. The file list and the **Changes** tab show how many comments are not sent yet. Comments that are not sent stay with the session when you open another session or reload the page. A range can go from removed lines into added lines. The comment then quotes both.
+Each comment shows under its lines. Use the pencil to edit a comment and the bin to delete it. The file list and the **Changes** tab show how many comments are not sent yet. Comments that are not sent stay with the session when you open another session or reload the page. Talyn deletes them when you sign out. A range can go from removed lines into added lines. The comment then quotes both.
 
-In the mobile app, open **Changes** from **Session actions**, then open a file. Tap a line to select it. Tap a second line to select all the lines between the two. Tap the selected line again to clear it. Write the comment under the lines, then tap **Add comment**. The bar at the bottom shows the comments that are not sent yet. Tap **Send to agent** to send them. Comments that are not sent stay on the device until you send or delete them.
+When the agent changes the commented lines before you send, the comment shows **The code here changed after this comment.** The message still quotes the code that you commented on. A comment on an uncommitted change moves to the committed diff when the agent commits the file.
+
+In the mobile app, open **Changes** from **Session actions**, then open a file. Tap a line to select it. Tap a second line to select all the lines between the two. Tap the selected line again to clear it. Write the comment under the lines, then tap **Add comment**. The bar at the bottom shows the comments that are not sent yet. Tap **Send to agent** to send them. Comments that are not sent stay on the device until you send them, delete them or sign out.
 
 ## Switch agents in a session
 

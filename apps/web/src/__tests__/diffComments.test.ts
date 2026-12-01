@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  commentsForFile,
+  DIFF_COMMENT_CODE_CHARS,
   DIFF_COMMENT_CODE_LINES,
   diffCommentCode,
+  diffCommentCodeMatches,
+  diffCommentOpenScope,
+  diffCommentQuote,
   diffCommentLineLabel,
   diffCommentShortLabel,
   formatDiffCommentsMessage,
   normalizeDiffCommentRange,
   type DiffComment,
+  type WorkbenchDiffScope,
 } from '@talyn/shared';
 
 const PATCH = [
@@ -86,9 +92,12 @@ describe('labels', () => {
     expect(diffCommentLineLabel(c)).toBe(label);
   });
 
-  it.each([
-    [{ path: 'src/lib/a.ts', startLine: 3, endLine: 3 }, 'a.ts:3'],
-    [{ path: 'a.ts', startLine: 3, endLine: 8 }, 'a.ts:3-8'],
+  it.each<[Pick<DiffComment, 'path' | 'side' | 'startLine' | 'endSide' | 'endLine'>, string]>([
+    [{ path: 'src/lib/a.ts', side: 'additions', startLine: 3, endLine: 3 }, 'a.ts:3'],
+    [{ path: 'a.ts', side: 'additions', startLine: 3, endLine: 8 }, 'a.ts:3-8'],
+    [{ path: 'a.ts', side: 'deletions', startLine: 3, endLine: 8 }, 'a.ts:3-8'],
+    [{ path: 'a.ts', side: 'deletions', startLine: 3, endSide: 'additions', endLine: 4 }, 'a.ts:-3 to +4'],
+    [{ path: 'a.ts', side: 'additions', startLine: 1, endSide: 'deletions', endLine: 2 }, 'a.ts:+1 to -2'],
   ])('short label of %o is "%s"', (c, label) => {
     expect(diffCommentShortLabel(c)).toBe(label);
   });
@@ -155,5 +164,75 @@ describe('formatDiffCommentsMessage', () => {
     expect(msg).toContain(`line ${DIFF_COMMENT_CODE_LINES}\n`);
     expect(msg).not.toContain(`line ${DIFF_COMMENT_CODE_LINES + 1}\n`);
     expect(msg).toContain('(5 more lines not shown)');
+  });
+});
+
+describe('diffCommentQuote', () => {
+  const wide = (rows: number, width = 3) => ['@@ -0,0 +1,' + rows + ' @@', ...Array.from({ length: rows }, (_, i) => `+${String(i).padEnd(width, 'x')}`)].join('\n');
+
+  it('keeps a short range whole, with no count', () => {
+    expect(diffCommentQuote(PATCH, { side: 'additions', startLine: 2, endLine: 3 })).toEqual({ code: ['TWO', '2.5'] });
+  });
+
+  it(`keeps ${DIFF_COMMENT_CODE_LINES} lines and the full count of a longer range`, () => {
+    const q = diffCommentQuote(wide(50), { side: 'additions', startLine: 1, endLine: 50 });
+    expect(q.code).toHaveLength(DIFF_COMMENT_CODE_LINES);
+    expect(q.codeLines).toBe(50);
+  });
+
+  it(`cuts a line past ${DIFF_COMMENT_CODE_CHARS} characters`, () => {
+    const [line] = diffCommentQuote(wide(1, 5000), { side: 'additions', startLine: 1, endLine: 1 }).code ?? [];
+    expect(line).toHaveLength(DIFF_COMMENT_CODE_CHARS + 1);
+    expect(line.endsWith('…')).toBe(true);
+  });
+
+  it('says how many lines the message leaves out, from the full count', () => {
+    const c: DiffComment = { id: 'a', path: 'a.ts', side: 'additions', startLine: 1, endLine: 50, text: 'x', ...diffCommentQuote(wide(50), { side: 'additions', startLine: 1, endLine: 50 }) };
+    expect(formatDiffCommentsMessage([c])).toContain(`(${50 - DIFF_COMMENT_CODE_LINES} more lines not shown)`);
+  });
+});
+
+describe('diffCommentCodeMatches', () => {
+  const c = (over: Partial<DiffComment>): DiffComment => ({ id: 'a', path: 'a.ts', side: 'additions', startLine: 2, endLine: 3, text: 'x', ...over });
+  it.each<[string, Partial<DiffComment>, boolean]>([
+    ['the same code', { code: ['TWO', '2.5'] }, true],
+    ['changed code', { code: ['two', '2.5'] }, false],
+    ['fewer lines now', { code: ['TWO', '2.5', 'gone'] }, false],
+    ['a range no longer in the patch', { startLine: 90, endLine: 91, code: ['TWO'] }, false],
+    ['no quote', { code: undefined }, true],
+    ['an empty quote', { code: [] }, true],
+  ])('%s → %s', (_name, over, expected) => {
+    expect(diffCommentCodeMatches(PATCH, c(over))).toBe(expected);
+  });
+
+  it('compares a cut quote by its kept lines and its full count', () => {
+    const long = ['@@ -0,0 +1,30 @@', ...Array.from({ length: 30 }, (_, i) => `+row ${i + 1}`)].join('\n');
+    const range = { side: 'additions' as const, startLine: 1, endLine: 30 };
+    const saved = c({ ...range, ...diffCommentQuote(long, range) });
+    expect(diffCommentCodeMatches(long, saved)).toBe(true);
+    expect(diffCommentCodeMatches(long, { ...saved, codeLines: 31 })).toBe(false);
+  });
+});
+
+describe('commentsForFile and diffCommentOpenScope', () => {
+  const c = (id: string, scope?: WorkbenchDiffScope, path = 'a.ts'): DiffComment => ({ id, path, scope, side: 'additions', startLine: 1, endLine: 1, text: id });
+  const all = [c('u', 'uncommitted'), c('k', 'committed'), c('none'), c('other', 'uncommitted', 'b.ts')];
+
+  it.each<[string, WorkbenchDiffScope, WorkbenchDiffScope[], string[]]>([
+    ['its own diff only, while both diffs have the file', 'uncommitted', ['uncommitted', 'committed'], ['u', 'none']],
+    ['the committed diff', 'committed', ['uncommitted', 'committed'], ['k', 'none']],
+    ['a draft whose diff lost the file shows in the diff that has it', 'committed', ['committed'], ['u', 'k', 'none']],
+    ['the combined diff shows drafts from diffs it does not list', 'combined', ['combined'], ['u', 'k', 'none']],
+  ])('%s', (_name, scope, fileScopes, ids) => {
+    expect(commentsForFile(all, 'a.ts', scope, fileScopes).map((x) => x.id)).toEqual(ids);
+  });
+
+  it.each<[WorkbenchDiffScope | undefined, WorkbenchDiffScope[], WorkbenchDiffScope | null]>([
+    ['uncommitted', ['uncommitted', 'committed'], 'uncommitted'],
+    ['uncommitted', ['committed'], 'committed'],
+    [undefined, ['combined'], 'combined'],
+    ['committed', [], null],
+  ])('a draft from %s opens in %j as %s', (scope, fileScopes, expected) => {
+    expect(diffCommentOpenScope(c('x', scope), fileScopes)).toBe(expected);
   });
 });

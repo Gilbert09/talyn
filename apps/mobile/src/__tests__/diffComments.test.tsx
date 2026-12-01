@@ -1,10 +1,12 @@
-import { formatDiffCommentsMessage, type DiffComment, type Workbench } from '@talyn/shared';
+import {
+  commentsForFile, diffCommentOpenScope, formatDiffCommentsMessage, type DiffComment, type Workbench, type WorkbenchDiffScope,
+} from '@talyn/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 import { parseUnifiedDiff } from '../features/sessions/changes';
 import {
-  commentsForFile, DIFF_COMMENTS_KEY, diffComments, DiffCommentStore, nextSelection, selectedLines, type LineSelection,
+  DIFF_COMMENTS_KEY, diffComments, DiffCommentStore, nextSelection, selectedLines, type LineSelection,
 } from '../features/sessions/diffComments';
 import { WorkbenchDetailScreen } from '../features/sessions/WorkbenchDetailScreen';
 import { fixture, session } from './workflowFixtures';
@@ -17,6 +19,7 @@ const mockSaved = new Map<string, string>();
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: {
   getItem: jest.fn(async (key: string) => mockSaved.get(key) ?? null),
   setItem: jest.fn(async (key: string, value: string) => { mockSaved.set(key, value); }),
+  removeItem: jest.fn(async (key: string) => { mockSaved.delete(key); }),
 } }));
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: 'session-one' }),
@@ -75,7 +78,11 @@ const flush = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 describe('draft store', () => {
   const storage = () => {
     const values = new Map<string, string>();
-    return { values, storage: { getItem: jest.fn(async (key: string) => values.get(key) ?? null), setItem: jest.fn(async (key: string, value: string) => { values.set(key, value); }) } };
+    return { values, storage: {
+      getItem: jest.fn(async (key: string) => values.get(key) ?? null),
+      setItem: jest.fn(async (key: string, value: string) => { values.set(key, value); }),
+      removeItem: jest.fn(async (key: string) => { values.delete(key); }),
+    } };
   };
   it('saves drafts to the device and reads them back in a new run', async () => {
     const { values, storage: device } = storage();
@@ -109,24 +116,84 @@ describe('draft store', () => {
   });
   it.each([
     ['no storage', () => null],
-    ['a failed write', () => ({ getItem: async () => null, setItem: async () => { throw new Error('full'); } })],
-    ['corrupt data', () => ({ getItem: async () => '{', setItem: async () => {} })],
+    ['a failed write', () => ({ getItem: async () => null, setItem: async () => { throw new Error('full'); }, removeItem: async () => {} })],
+    ['a failed read', () => ({ getItem: async () => { throw new Error('busy'); }, setItem: async () => {}, removeItem: async () => {} })],
+    ['corrupt data', () => ({ getItem: async () => '{', setItem: async () => {}, removeItem: async () => {} })],
+    ['a failed remove', () => ({ getItem: async () => null, setItem: async () => {}, removeItem: async () => { throw new Error('busy'); } })],
   ])('keeps working with %s', async (_name, device) => {
     const store = new DiffCommentStore(device);
     await store.load();
     store.add('session-one', draft());
     expect(store.list('session-one')).toEqual([draft()]);
+    await store.clear();
+    expect(store.list('session-one')).toEqual([]);
+  });
+  it('does not write over the device copy when it could not be read, and writes after a later read works', async () => {
+    const { values, storage: device } = storage();
+    const other = { 'session-two': [draft({ id: 'c2' })] };
+    values.set(DIFF_COMMENTS_KEY, JSON.stringify(other));
+    device.getItem.mockRejectedValueOnce(new Error('busy'));
+    const store = new DiffCommentStore(() => device);
+    store.add('session-one', draft());
+    await flush();
+    expect(device.setItem).not.toHaveBeenCalled();
+    expect(JSON.parse(values.get(DIFF_COMMENTS_KEY)!)).toEqual(other);
+    store.add('session-one', draft({ id: 'c3' }));
+    await flush();
+    expect(JSON.parse(values.get(DIFF_COMMENTS_KEY)!)).toEqual({ ...other, 'session-one': [draft(), draft({ id: 'c3' })] });
+    expect(store.list('session-two')).toEqual(other['session-two']);
+  });
+  it('clear deletes the drafts in memory and on the device', async () => {
+    const { values, storage: device } = storage();
+    values.set(DIFF_COMMENTS_KEY, JSON.stringify({ 'session-two': [draft({ id: 'c2' })] }));
+    const store = new DiffCommentStore(() => device);
+    await store.load();
+    store.add('session-one', draft());
+    await flush();
+    const listener = jest.fn();
+    store.subscribe(listener);
+    await store.clear();
+    expect(listener).toHaveBeenCalled();
+    expect([store.list('session-one'), store.list('session-two')]).toEqual([[], []]);
+    expect(device.removeItem).toHaveBeenCalledWith(DIFF_COMMENTS_KEY);
+    expect(values.has(DIFF_COMMENTS_KEY)).toBe(false);
+  });
+  it('clear drops a read that started before it', async () => {
+    const { values, storage: device } = storage();
+    values.set(DIFF_COMMENTS_KEY, JSON.stringify({ 'session-two': [draft({ id: 'c2' })] }));
+    let release!: () => void;
+    device.getItem.mockImplementationOnce(async (key: string) => { await new Promise<void>((resolve) => { release = resolve; }); return values.get(key) ?? null; });
+    const store = new DiffCommentStore(() => device);
+    const loading = store.load();
+    await store.clear();
+    release();
+    await loading;
+    store.add('session-one', draft());
+    await flush();
+    expect(store.list('session-two')).toEqual([]);
+    expect(JSON.parse(values.get(DIFF_COMMENTS_KEY)!)).toEqual({ 'session-one': [draft()] });
   });
 });
 
 describe('commentsForFile', () => {
   const list = [draft({ id: 'a', scope: 'committed' }), draft({ id: 'b', scope: 'uncommitted' }), draft({ id: 'c', scope: undefined }), draft({ id: 'd', path: 'other.ts' })];
+  const both: WorkbenchDiffScope[] = ['uncommitted', 'committed'];
   it.each([
-    ['committed', ['a', 'c']],
-    ['uncommitted', ['b', 'c']],
-    ['combined', ['c']],
-  ] as const)('shows drafts of the %s diff and drafts with no scope', (scope, ids) => {
-    expect(commentsForFile(list, 'src/app.ts', scope).map((c) => c.id)).toEqual(ids);
+    ['committed', both, ['a', 'c']],
+    ['uncommitted', both, ['b', 'c']],
+    ['combined', ['combined'], ['a', 'b', 'c']],
+    ['committed', ['committed'], ['a', 'b', 'c']],
+    ['uncommitted', ['uncommitted'], ['a', 'b', 'c']],
+  ] as const)('shows in the %s diff (file in %j) its own drafts, drafts with no scope and drafts whose diff lost the file', (scope, fileScopes, ids) => {
+    expect(commentsForFile(list, 'src/app.ts', scope, fileScopes).map((c) => c.id)).toEqual(ids);
+  });
+  it.each([
+    ['uncommitted', both, 'uncommitted'],
+    ['uncommitted', ['committed'], 'committed'],
+    [undefined, both, 'uncommitted'],
+    ['committed', [], null],
+  ] as const)('opens a %s draft (file in %j) in the %s diff', (scope, fileScopes, expected) => {
+    expect(diffCommentOpenScope(draft({ scope }), fileScopes)).toBe(expected);
   });
 });
 
@@ -302,5 +369,108 @@ describe('line comments in the Changes view', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Discard all' }));
     expect(diffComments.list('session-one')).toEqual([]);
     expect(screen.queryByTestId('comment-bar')).toBeNull();
+  });
+  it('keeps only a capped quote of a long range', async () => {
+    const long = 'x'.repeat(400);
+    const body = [long, ...Array.from({ length: 24 }, (_, i) => `line ${i + 2}`)];
+    api().diff.mockResolvedValue({ patch: ['diff --git a/src/app.ts b/src/app.ts', '@@ -0,0 +1,25 @@', ...body.map((line) => `+${line}`)].join('\n') });
+    await openChanges();
+    await fireEvent.press((await screen.findAllByRole('button', { name: /^Modified: src\/app\.ts/ }))[0]);
+    await fireEvent.press(await screen.findByRole('button', { name: `Added line 1: ${long}` }));
+    await tapLine('Added line 25: line 25');
+    await writeAndAdd('Split this up');
+    const [saved] = diffComments.list('session-one');
+    expect(saved.code).toHaveLength(20);
+    expect(saved.code![0]).toBe(`${'x'.repeat(300)}…`);
+    expect(saved.code![19]).toBe('line 20');
+    expect(saved.codeLines).toBe(25);
+  });
+  it('keeps the open comment through an agent commit, and quotes the code that was selected', async () => {
+    await openChanges();
+    await openFile();
+    await tapLine('Added line 2: added line');
+    await fireEvent.changeText(screen.getByLabelText('Line comment'), 'Half typed');
+    api().changes.mockResolvedValue({ ...combined, headSha: 'next' });
+    api().diff.mockResolvedValue({ patch: patch.replace('+added line', '+edited line') });
+    await act(async () => {
+      mockActive.api.workbenches.get.mockResolvedValue(session({ changesEtag: 'next' }) as Workbench);
+      mockActive.store.refresh('workbench', 'session-one');
+    });
+    expect(await screen.findByLabelText('Added line 2: edited line')).toBeVisible();
+    expect(api().diff).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Added line 2: edited line' })).toBeSelected();
+    expect(screen.getByLabelText('Line comment')).toHaveProp('value', 'Half typed');
+    await fireEvent.press(screen.getByRole('button', { name: 'Add comment' }));
+    expect(diffComments.list('session-one')).toEqual([expect.objectContaining({ text: 'Half typed', startLine: 2, code: ['added line'] })]);
+    expect(within(screen.getByTestId('diff-comment')).getByText('The code here changed after this comment.')).toBeVisible();
+  });
+  it.each([
+    ['still holds', ['added line'], false],
+    ['no longer holds', ['old text'], true],
+    ['has no quote of', undefined, false],
+  ])('notes a draft only when its lines %s its code', async (_name, code, moved) => {
+    diffComments.set('session-one', [draft({ code })]);
+    await openChanges();
+    await openFile();
+    const card = screen.getByTestId('diff-comment');
+    expect(within(card).queryByText('The code here changed after this comment.') !== null).toBe(moved);
+  });
+  it.each([
+    ['the session is archived', () => { mockActive.api.workbenches.get.mockResolvedValue(session({ archivedAt: '2026-11-09T10:00:00Z' }) as Workbench); }],
+    ['a send runs', () => { api().sendMessage.mockImplementation(() => new Promise(() => {})); diffComments.set('session-one', [draft({ id: 'sending' })]); }],
+  ])('turns off Add and send while %s, but Add comment still works', async (name, setup) => {
+    setup();
+    await openChanges();
+    if (name === 'a send runs') {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Send to agent' }));
+      await waitFor(() => expect(api().sendMessage).toHaveBeenCalled());
+    }
+    await openFile();
+    await tapLine('Added line 3: second');
+    await fireEvent.changeText(screen.getByLabelText('Line comment'), 'Later');
+    expect(screen.getByRole('button', { name: 'Add and send' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Add comment' }));
+    expect(diffComments.list('session-one').map((c) => c.text)).toContain('Later');
+    expect(api().sendMessage.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+  it('shows an uncommitted draft after the agent commits the file, and opens it from the bar', async () => {
+    api().changes.mockResolvedValue({ ...combined, uncommitted: [], committed: [appFile] });
+    diffComments.set('session-one', [draft({ scope: 'uncommitted', text: 'From before the commit' })]);
+    await openChanges();
+    const row = await screen.findByRole('button', { name: /^Modified: src\/app\.ts/ });
+    expect(within(row).getByTestId('file-comment-count')).toHaveTextContent('1');
+    await fireEvent.press(screen.getByRole('button', { name: '1 comment ready to send' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'src/app.ts: Line 2. From before the commit' }));
+    await waitFor(() => expect(api().diff).toHaveBeenCalledWith('session-one', 'src/app.ts', 'committed', {}));
+    expect(within(await screen.findByTestId('diff-comment')).getByText('From before the commit')).toBeVisible();
+  });
+  it('does nothing when the bar opens a draft on a file no diff has now', async () => {
+    diffComments.set('session-one', [draft({ path: 'gone.ts', text: 'Old file' })]);
+    await openChanges();
+    await screen.findByRole('button', { name: /^Modified: src\/app\.ts/ });
+    await fireEvent.press(screen.getByRole('button', { name: '1 comment ready to send' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'gone.ts: Line 2. Old file' }));
+    expect(api().diff).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^Modified: src\/app\.ts/ })).toBeVisible();
+  });
+  it('shows the drafts bar with the merged notice, and sends from it', async () => {
+    mockActive.api.workbenches.get.mockResolvedValue(session({ pr: { number: 42, state: 'merged', url: 'https://github.com/example/project/pull/42' } as never }));
+    diffComments.set('session-one', [draft()]);
+    api().sendMessage.mockResolvedValueOnce({ queued: false });
+    await openChanges();
+    expect(await screen.findByText('PR #42 merged. Its changes are in main.')).toBeVisible();
+    expect(screen.getByTestId('comment-bar')).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: 'Send to agent' }));
+    await waitFor(() => expect(api().sendMessage).toHaveBeenCalledWith('chat-one', { text: formatDiffCommentsMessage([draft()]) }));
+    await waitFor(() => expect(diffComments.list('session-one')).toEqual([]));
+  });
+  it('shows the branch diff when a draft is opened from the bar after a merge', async () => {
+    mockActive.api.workbenches.get.mockResolvedValue(session({ pr: { number: 42, state: 'merged', url: 'https://github.com/example/project/pull/42' } as never }));
+    diffComments.set('session-one', [draft()]);
+    await openChanges();
+    await fireEvent.press(await screen.findByRole('button', { name: '1 comment ready to send' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'src/app.ts: Line 2. Rename this' }));
+    await waitFor(() => expect(api().changes).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: /^Modified: src\/app\.ts/ })).toBeVisible();
   });
 });

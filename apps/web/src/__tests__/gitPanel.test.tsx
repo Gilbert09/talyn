@@ -796,11 +796,127 @@ describe('Changes tab', () => {
       expect(screen.queryByTestId('comment-bar')).not.toBeInTheDocument();
     });
 
-    it('shows a draft only in the diff it was made in', async () => {
+    // a.ts is in both diffs: uncommitted and committed.
+    const split = (): WorkbenchChanges => {
+      const data = changes([['a.ts', 1]]);
+      return { ...data, uncommitted: data.files, committed: data.files };
+    };
+    const openSplit = async (scope: 'Uncommitted' | 'Committed on this branch') => {
+      const ops = makeOps({ changes: vi.fn(async () => split()), diff: vi.fn(async () => ({ patch: PATCH })) });
+      render(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={0} />);
+      const region = await screen.findByRole('region', { name: scope });
+      fireEvent.click(within(region).getByRole('button', { name: /a\.ts/ }));
+      await screen.findByTestId('patch-diff');
+    };
+
+    it('shows a draft only in the diff it was made in, while that diff has the file', async () => {
       seed(draft({ scope: 'committed' }));
-      await openFile();
+      await openSplit('Uncommitted');
       expect(screen.queryByTestId('diff-comment')).not.toBeInTheDocument();
       expect(screen.getByTestId('comment-bar')).toHaveTextContent('1 comment ready to send');
+      cleanup();
+      await openSplit('Committed on this branch');
+      expect(screen.getByTestId('diff-comment')).toHaveTextContent('Rename this');
+    });
+
+    it('shows a draft whose diff lost the file (the agent committed it) in the diff that has it, and the bar opens it there', async () => {
+      seed(draft({ scope: 'uncommitted', path: 'b.ts' }));
+      render(<ChangesTab workbench={WB} chat={chat} ops={makeOps({ diff: vi.fn(async () => ({ patch: PATCH })) })} visible turnsEnded={0} />);
+      await screen.findByText('a.ts');
+      fireEvent.click(screen.getByRole('button', { name: /1 comment ready to send/ }));
+      fireEvent.click(screen.getByTitle('b.ts: Line 2'));
+      await screen.findByTestId('patch-diff');
+      expect(screen.getByTestId('diff-comment')).toHaveTextContent('Rename this');
+      expect(within(screen.getByTestId('changes-file-list')).getByTestId('file-comment-count')).toHaveTextContent('1');
+    });
+
+    it.each([
+      ['the quoted code still matches', ['TWO'], false],
+      ['the code changed since', ['old text'], true],
+      ['the draft has no quote', undefined, false],
+    ])('marks a card when %s', async (_name, code, changed) => {
+      seed(draft({ code }));
+      await openFile();
+      expect(screen.queryByTestId('diff-comment-changed') !== null).toBe(changed);
+    });
+
+    it('keeps the selection-time code and the typed text when the diff loads again', async () => {
+      const diffFn = vi.fn(async () => ({ patch: PATCH }));
+      const ops = makeOps({ diff: diffFn });
+      const { rerender } = render(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={0} />);
+      fireEvent.click(await screen.findByRole('button', { name: /a\.ts/ }));
+      await screen.findByTestId('patch-diff');
+      fireEvent.click(screen.getByRole('button', { name: 'gutter 2-3' }));
+      fireEvent.change(screen.getByLabelText('Line comment'), { target: { value: 'Half typed' } });
+      diffFn.mockImplementation(async () => ({ patch: ['@@ -1,2 +1,3 @@', ' one', '+NEW', '+OTHER'].join('\n') }));
+      rerender(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={1} />);
+      await waitFor(() => expect(diffFn).toHaveBeenCalledTimes(2));
+      expect(screen.getByLabelText('Line comment')).toHaveValue('Half typed');
+      fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+      expect(drafts()[0].code).toEqual(['TWO', 'three']);
+    });
+
+    it('keeps an open box when the branch head moves', async () => {
+      const diffFn = vi.fn(async () => ({ patch: PATCH }));
+      const head = (headSha: string) => makeOps({ diff: diffFn, changes: vi.fn(async () => ({ ...changes([['a.ts', 1]]), headSha })) });
+      const ops1 = head('h1');
+      const { rerender } = render(<ChangesTab workbench={WB} chat={chat} ops={ops1} visible turnsEnded={0} />);
+      fireEvent.click(await screen.findByRole('button', { name: /a\.ts/ }));
+      await screen.findByTestId('patch-diff');
+      fireEvent.click(screen.getByRole('button', { name: 'gutter 2-3' }));
+      fireEvent.change(screen.getByLabelText('Line comment'), { target: { value: 'Half typed' } });
+      rerender(<ChangesTab workbench={{ ...WB, changesEtag: 'new' }} chat={chat} ops={ops1} visible turnsEnded={0} />);
+      await waitFor(() => expect(ops1.changes).toHaveBeenCalledTimes(2));
+      expect(screen.getByLabelText('Line comment')).toHaveValue('Half typed');
+    });
+
+    it('stores at most the capped quote of a wide range', async () => {
+      const long = ['@@ -1,0 +1,30 @@', ...Array.from({ length: 30 }, (_, i) => `+${'x'.repeat(i === 0 ? 1000 : 3)}`)].join('\n');
+      const ops = makeOps({ diff: vi.fn(async () => ({ patch: long })) });
+      render(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={0} />);
+      fireEvent.click(await screen.findByRole('button', { name: /a\.ts/ }));
+      await screen.findByTestId('patch-diff');
+      // The stub's gutter selects lines 2-3; a wider range goes through the same quote.
+      fireEvent.click(screen.getByRole('button', { name: 'gutter 2-3' }));
+      fireEvent.change(screen.getByLabelText('Line comment'), { target: { value: 'x' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+      expect(drafts()[0].code).toEqual(['xxx', 'xxx']);
+    });
+
+    it.each([
+      ['the session cannot take a message', { unavailable: 'Archived.', readUnavailable: null }],
+    ])('hides "Add and send" when %s', async (_name, over) => {
+      const ops = makeOps({ diff: vi.fn(async () => ({ patch: PATCH })), ...over } as Partial<WorkbenchOps>);
+      render(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={0} />);
+      fireEvent.click(await screen.findByRole('button', { name: /a\.ts/ }));
+      await screen.findByTestId('patch-diff');
+      fireEvent.click(screen.getByRole('button', { name: 'gutter 2-3' }));
+      expect(screen.queryByRole('button', { name: 'Add and send' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add comment' })).toBeInTheDocument();
+    });
+
+    it('hides "Add and send" while a send runs', async () => {
+      seed(draft({ id: 'y', path: 'b.ts' }));
+      let finish: (v: { queued: boolean }) => void = () => {};
+      const send = vi.fn(() => new Promise<{ queued: boolean }>((resolve) => { finish = resolve; }));
+      await openFile(send as unknown as WorkbenchOps['send']);
+      fireEvent.click(screen.getByRole('button', { name: /Send to agent/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'gutter 2-3' }));
+      expect(screen.queryByRole('button', { name: 'Add and send' })).not.toBeInTheDocument();
+      await act(async () => finish({ queued: false }));
+      expect(screen.getByRole('button', { name: 'Add and send' })).toBeInTheDocument();
+    });
+
+    it('keeps the drafts bar under the merged notice, and a draft opens the branch diff', async () => {
+      seed(draft());
+      const ops = makeOps({ diff: vi.fn(async () => ({ patch: PATCH })) });
+      render(<ChangesTab workbench={{ ...WB, pr: { number: 42, url: 'u', state: 'merged', mergeable: 'unknown', ciStatus: 'none' } }} chat={chat} ops={ops} visible turnsEnded={0} />);
+      expect(screen.getByText(/merged/)).toBeInTheDocument();
+      expect(screen.getByTestId('comment-bar')).toHaveTextContent('1 comment ready to send');
+      fireEvent.click(screen.getByRole('button', { name: /1 comment ready to send/ }));
+      fireEvent.click(screen.getByTitle('a.ts: Line 2'));
+      await screen.findByTestId('patch-diff');
+      expect(screen.getByTestId('diff-comment')).toHaveTextContent('Rename this');
     });
 
     it('"Add and send" adds the draft and sends every draft as one message', async () => {

@@ -1,4 +1,4 @@
-import { normalizeDiffCommentRange, type DiffComment, type DiffCommentSide, type WorkbenchDiffScope } from '@talyn/shared';
+import { normalizeDiffCommentRange, type DiffComment, type DiffCommentSide } from '@talyn/shared';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import type { DiffLine } from './changes';
@@ -6,6 +6,7 @@ import type { DiffLine } from './changes';
 interface Storage {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
 }
 
 /** The device key, the same name as web's local storage key. */
@@ -37,7 +38,10 @@ export class DiffCommentStore {
   private byWorkbench: Record<string, DiffComment[]> = {};
   // Sessions changed in this run. A late read from the device does not replace them.
   private touched = new Set<string>();
-  private loading: Promise<void> | null = null;
+  // Resolves false when the device copy could not be read. The next load reads again.
+  private loading: Promise<boolean> | null = null;
+  // Goes up on clear, so a read that started before it is dropped.
+  private generation = 0;
   private listeners = new Set<() => void>();
   constructor(private storage: () => Storage | null) {}
 
@@ -46,17 +50,25 @@ export class DiffCommentStore {
 
   list(workbenchId: string): DiffComment[] { return this.byWorkbench[workbenchId] ?? EMPTY; }
 
-  /** Reads the saved drafts once per app run. */
-  load(): Promise<void> {
-    this.loading ??= (async () => {
-      let saved: Record<string, DiffComment[]> = {};
-      try { saved = parse((await this.storage()?.getItem(DIFF_COMMENTS_KEY)) ?? null); } catch { /* Storage failed: start empty. */ }
-      const kept = Object.fromEntries(Object.entries(saved).filter(([id]) => !this.touched.has(id)));
-      if (Object.keys(kept).length === 0) return;
-      this.byWorkbench = { ...kept, ...this.byWorkbench };
-      this.emit();
-    })();
+  /** Reads the saved drafts once per app run. False when the read failed. */
+  load(): Promise<boolean> {
+    const generation = this.generation;
+    this.loading ??= this.read(generation).then((ok) => {
+      if (!ok && this.generation === generation) this.loading = null;
+      return ok;
+    });
     return this.loading;
+  }
+
+  private async read(generation: number): Promise<boolean> {
+    let raw: string | null;
+    try { raw = (await this.storage()?.getItem(DIFF_COMMENTS_KEY)) ?? null; } catch { return false; }
+    if (generation !== this.generation) return true;
+    const kept = Object.fromEntries(Object.entries(parse(raw)).filter(([id]) => !this.touched.has(id)));
+    if (Object.keys(kept).length === 0) return true;
+    this.byWorkbench = { ...kept, ...this.byWorkbench };
+    this.emit();
+    return true;
   }
 
   set(workbenchId: string, comments: DiffComment[]) {
@@ -72,7 +84,9 @@ export class DiffCommentStore {
 
   // Writes after the saved copy is read, so a change made first does not drop the other sessions' drafts.
   private save() {
-    void this.load().then(() => {
+    void this.load().then((ok) => {
+      // The saved copy could not be read. A write now would delete it, so the next change tries again.
+      if (!ok) return undefined;
       const keys = Object.keys(this.byWorkbench);
       const kept = keys.length > MAX_SESSIONS ? Object.fromEntries(keys.slice(-MAX_SESSIONS).map((k) => [k, this.byWorkbench[k]])) : this.byWorkbench;
       // Storage full or missing: the drafts stay in memory for this run.
@@ -80,8 +94,18 @@ export class DiffCommentStore {
     }).catch(() => {});
   }
 
+  /** Deletes every draft, in memory and on the device. For sign-out: drafts quote private code. */
+  async clear(): Promise<void> {
+    this.generation++;
+    this.byWorkbench = {};
+    this.touched.clear();
+    this.loading = Promise.resolve(true);
+    this.emit();
+    try { await this.storage()?.removeItem(DIFF_COMMENTS_KEY); } catch { /* Nothing to remove, or storage failed. */ }
+  }
+
   /** Forget everything in memory. For tests. */
-  reset() { this.byWorkbench = {}; this.touched.clear(); this.loading = null; this.emit(); }
+  reset() { this.generation++; this.byWorkbench = {}; this.touched.clear(); this.loading = null; this.emit(); }
 }
 
 function deviceStorage(): Storage | null {
@@ -100,11 +124,6 @@ export const diffComments = new DiffCommentStore(deviceStorage);
 export function useDiffComments(workbenchId: string): DiffComment[] {
   useEffect(() => { void diffComments.load(); }, []);
   return useSyncExternalStore(diffComments.subscribe, () => diffComments.list(workbenchId));
-}
-
-/** Draft comments made on this file in this diff. A draft with no scope (an older one) shows in every diff of the file. Mirrors web. */
-export function commentsForFile(comments: readonly DiffComment[], path: string, scope: WorkbenchDiffScope): DiffComment[] {
-  return comments.filter((c) => c.path === path && (!c.scope || c.scope === scope));
 }
 
 let sequence = 0;

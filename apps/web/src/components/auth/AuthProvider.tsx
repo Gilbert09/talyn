@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { Session, User } from '@supabase/supabase-js';
 import { getSupabase, isSupabaseConfigured } from '../../lib/supabase';
 import { trackEvent } from '../../lib/analytics';
+import { useDiffCommentsStore } from '../../stores/diffComments';
 
 interface AuthContextValue {
   session: Session | null;
@@ -43,8 +44,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next ?? null);
+      // Draft diff comments quote private code: they do not outlive the account.
+      if (event === 'SIGNED_OUT') useDiffCommentsStore.getState().clearAll();
     });
 
     // No deep-link subscription. The desktop bridges fastowl://auth-callback

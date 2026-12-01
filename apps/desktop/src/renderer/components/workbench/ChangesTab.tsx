@@ -18,7 +18,10 @@ import {
 import { PatchDiff } from '@pierre/diffs/react';
 import type { DiffLineAnnotation } from '@pierre/diffs';
 import {
-  diffCommentCode,
+  commentsForFile,
+  diffCommentCodeMatches,
+  diffCommentOpenScope,
+  diffCommentQuote,
   diffCommentLineLabel,
   diffCommentShortLabel,
   formatDiffCommentsMessage,
@@ -53,15 +56,11 @@ import { maybeHandleBillingLimit } from '../../stores/billing';
  */
 export const CHANGES_REFRESH_MS = 10_000;
 
-type Selection = Pick<DiffComment, 'side' | 'startLine' | 'endSide' | 'endLine'>;
+/** The selected range, and its code as the diff showed it when selected. */
+type Selection = Pick<DiffComment, 'side' | 'startLine' | 'endSide' | 'endLine' | 'code' | 'codeLines'>;
 
 /** What an inline slot under a diff line holds: saved comments, or the box for a new one. */
 type CommentSlot = { kind: 'comments'; comments: DiffComment[] } | { kind: 'draft' };
-
-/** Draft comments made on this file in this diff. A draft with no scope (an older one) shows in every diff of the file. */
-export function commentsForFile(comments: readonly DiffComment[], path: string, scope: WorkbenchDiffScope): DiffComment[] {
-  return comments.filter((c) => c.path === path && (!c.scope || c.scope === scope));
-}
 
 const STATUS_ICON = {
   added: FilePlus,
@@ -175,6 +174,7 @@ export function ChangesTab({
   const selected = groups.find((g) => g.scope === selection?.scope)?.files.find((f) => f.path === selection?.path) ?? null;
 
   const [sending, setSending] = useState(false);
+  const [pendingOpen, setPendingOpen] = useState<DiffComment | null>(null);
   // Sends every draft of this session as one message. A running turn queues it.
   const sendComments = async (): Promise<boolean> => {
     const drafts = useDiffCommentsStore.getState().byWorkbench[workbench.id] ?? [];
@@ -199,22 +199,52 @@ export function ChangesTab({
       setSending(false);
     }
   };
+  // The diffs that hold a file now. A draft whose own diff lost the file shows in these.
+  const fileScopes = (path: string) => groups.filter((g) => g.files.some((f) => f.path === path)).map((g) => g.scope);
   const openComment = (c: DiffComment) => {
-    const scope = c.scope ?? groups.find((g) => g.files.some((f) => f.path === c.path))?.scope;
+    if (!changes) {
+      // The list is not loaded yet (the merged notice was up): open it when it is.
+      setPendingOpen(c);
+      return;
+    }
+    const scope = diffCommentOpenScope(c, fileScopes(c.path));
     if (!scope) return;
     setCollapsed((current) => ({ ...current, [scope]: false }));
     setSelection({ path: c.path, scope });
   };
+  useEffect(() => {
+    if (!changes || !pendingOpen) return;
+    setPendingOpen(null);
+    openComment(pendingOpen);
+  });
+
+  const commentBar = (
+    <CommentBar
+      workbenchId={workbench.id}
+      comments={comments}
+      sending={sending}
+      disabled={ops.unavailable}
+      onSend={() => void sendComments()}
+      onOpen={(c) => {
+        setShowMergedDiff(true);
+        openComment(c);
+      }}
+    />
+  );
 
   if (merged && !showMergedDiff) {
+    // The drafts bar stays: the tab badge still counts the drafts.
     return (
-      <div className="space-y-2 p-3 text-xs text-muted-foreground">
-        <p>
-          PR #{workbench.pr?.number} merged. Its changes are in {workbench.baseBranch}.
-        </p>
-        <Button variant="outline" size="sm" onClick={() => setShowMergedDiff(true)}>
-          Show the branch diff anyway
-        </Button>
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="min-h-0 flex-1 space-y-2 p-3 text-xs text-muted-foreground">
+          <p>
+            PR #{workbench.pr?.number} merged. Its changes are in {workbench.baseBranch}.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setShowMergedDiff(true)}>
+            Show the branch diff anyway
+          </Button>
+        </div>
+        {commentBar}
       </div>
     );
   }
@@ -284,7 +314,7 @@ export function ChangesTab({
                     <FileRow
                       key={f.path}
                       file={f}
-                      comments={commentsForFile(comments, f.path, group.scope).length}
+                      comments={commentsForFile(comments, f.path, group.scope, fileScopes(f.path)).length}
                       active={f.path === selection?.path && group.scope === selection.scope}
                       onClick={() => setSelection((current) => current?.path === f.path && current.scope === group.scope
                         ? null : { path: f.path, scope: group.scope })}
@@ -299,26 +329,21 @@ export function ChangesTab({
       {selected && selection && (
         <div className="min-h-0 flex-1 overflow-auto" data-testid="changes-file-diff">
           <FileDiffView
-            key={`${selection?.scope}:${selected.path}:${changes?.headSha ?? ''}`}
+            key={`${selection.scope}:${selected.path}`}
             file={selected}
             scope={selection.scope}
             ops={ops}
             refreshKey={turnsEnded}
+            revision={changes?.headSha ?? ''}
             tooLarge={Boolean(stored && changes?.patch?.tooLarge)}
             workbenchId={workbench.id}
-            comments={commentsForFile(comments, selected.path, selection.scope)}
+            comments={commentsForFile(comments, selected.path, selection.scope, fileScopes(selected.path))}
+            canSend={!sending && ops.unavailable === null}
             onSend={() => sendComments()}
           />
         </div>
       )}
-      <CommentBar
-        workbenchId={workbench.id}
-        comments={comments}
-        sending={sending}
-        disabled={ops.unavailable}
-        onSend={() => void sendComments()}
-        onOpen={openComment}
-      />
+      {commentBar}
     </div>
   );
 }
@@ -375,20 +400,29 @@ function FileDiffView({
   scope,
   ops,
   refreshKey,
+  revision,
   tooLarge,
   workbenchId,
   comments,
+  canSend,
   onSend,
 }: {
   file: WorkbenchChangedFile;
   scope: WorkbenchDiffScope;
   ops: WorkbenchOps;
   refreshKey: number;
+  /**
+   * The branch head. A new head loads the diff again in place, so an open
+   * comment box keeps its text (a remount would lose it).
+   */
+  revision: string;
   /** The stored copy has no diff because it was too large to store. */
   tooLarge: boolean;
   workbenchId: string;
   /** This file's draft comments in this diff. */
   comments: DiffComment[];
+  /** False while a send runs or the session cannot take a message: "Add and send" is then hidden. */
+  canSend: boolean;
   /** Sends every draft of the session. Resolves true when it went. */
   onSend: () => Promise<boolean>;
 }) {
@@ -426,14 +460,17 @@ function FileDiffView({
     return () => {
       cancelled = true;
     };
-  }, [file.path, scope, ops, refreshKey, live]);
+  }, [file.path, scope, ops, refreshKey, revision, live]);
 
   // A line-number click (shift-click for a range) or the "+" gutter button (drag for a range) opens the comment box.
   const patchRef = useRef('');
   patchRef.current = patch ?? '';
   const options = useMemo(() => {
     const select = (range: DiffLineRange | null) => {
-      if (range) setSelection(normalizeDiffCommentRange(patchRef.current, range));
+      if (!range) return;
+      // Quote the code now: the diff can load again before the comment is saved.
+      const picked = normalizeDiffCommentRange(patchRef.current, range);
+      setSelection({ ...picked, ...diffCommentQuote(patchRef.current, picked) });
     };
     return {
       diffStyle: 'unified' as const,
@@ -487,16 +524,14 @@ function FileDiffView({
   // Adds the open draft. Returns false when there is nothing to add.
   const saveDraft = (): boolean => {
     if (!selection || !draft.trim()) return false;
-    const code = diffCommentCode(patch, selection);
     addComment(workbenchId, {
       id: newClientId(),
       path: file.path,
       scope,
       ...selection,
       text: draft.trim(),
-      code,
     });
-    trackEvent('session_diff_comment_added', { workbench_id: workbenchId, lines: Math.max(code.length, 1) });
+    trackEvent('session_diff_comment_added', { workbench_id: workbenchId, lines: Math.max(selection.codeLines ?? selection.code?.length ?? 0, 1) });
     setDraft('');
     setSelection(null);
     return true;
@@ -512,13 +547,18 @@ function FileDiffView({
       return (
         <CommentComposer
           label={`New comment · ${diffCommentLineLabel(selection)}`}
+          saveLabel="Add comment"
           value={draft}
           onChange={setDraft}
           onCancel={cancelDraft}
           onSave={saveDraft}
-          onSaveAndSend={() => {
-            if (saveDraft()) void onSend();
-          }}
+          onSaveAndSend={
+            canSend
+              ? () => {
+                  if (saveDraft()) void onSend();
+                }
+              : undefined
+          }
         />
       );
     }
@@ -529,6 +569,7 @@ function FileDiffView({
             <CommentComposer
               key={c.id}
               label={`Edit comment · ${diffCommentLineLabel(c)}`}
+              saveLabel="Save"
               value={editing.text}
               onChange={(text) => setEditing({ id: c.id, text })}
               onCancel={() => setEditing(null)}
@@ -543,6 +584,7 @@ function FileDiffView({
             <CommentCard
               key={c.id}
               comment={c}
+              changed={!diffCommentCodeMatches(patch, c)}
               onEdit={() => setEditing({ id: c.id, text: c.text })}
               onRemove={() => removeComment(workbenchId, c.id)}
             />
@@ -582,6 +624,7 @@ function FileDiffView({
 /** The box for a new comment, or for an edit of a draft. ⌘Enter saves, Escape cancels. */
 function CommentComposer({
   label,
+  saveLabel,
   value,
   onChange,
   onCancel,
@@ -589,11 +632,12 @@ function CommentComposer({
   onSaveAndSend,
 }: {
   label: string;
+  saveLabel: string;
   value: string;
   onChange: (value: string) => void;
   onCancel: () => void;
   onSave: () => boolean;
-  /** Absent on an edit. */
+  /** Absent on an edit, and while a draft cannot be sent. */
   onSaveAndSend?: () => void;
 }) {
   return (
@@ -628,7 +672,7 @@ function CommentComposer({
           </Button>
         )}
         <Button className="h-6 px-2 text-xs" onClick={() => onSave()} disabled={!value.trim()}>
-          {onSaveAndSend ? 'Add comment' : 'Save'}
+          {saveLabel}
         </Button>
       </div>
     </div>
@@ -636,13 +680,29 @@ function CommentComposer({
 }
 
 /** A draft comment under its lines, with edit and delete. */
-function CommentCard({ comment, onEdit, onRemove }: { comment: DiffComment; onEdit: () => void; onRemove: () => void }) {
+function CommentCard({
+  comment,
+  changed,
+  onEdit,
+  onRemove,
+}: {
+  comment: DiffComment;
+  /** The lines no longer hold the code the comment quoted. */
+  changed: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
   return (
     <div className="group flex items-start gap-2 rounded-md border border-info/30 bg-info/10 px-2 py-1.5 font-sans text-xs" data-testid="diff-comment">
       <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-info" />
       <div className="min-w-0 flex-1">
         <div className="text-[10px] text-muted-foreground">{diffCommentLineLabel(comment)} · draft, not sent</div>
         <p className="whitespace-pre-wrap break-words">{comment.text}</p>
+        {changed && (
+          <p className="mt-0.5 text-[10px] italic text-muted-foreground" data-testid="diff-comment-changed">
+            The code here changed after this comment.
+          </p>
+        )}
       </div>
       <button
         type="button"

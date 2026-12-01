@@ -24,10 +24,14 @@ export interface DiffComment {
    * with them when a later edit has moved the line numbers.
    */
   code?: string[];
+  /** How many lines the range had, when `code` keeps fewer (see `diffCommentQuote`). */
+  codeLines?: number;
 }
 
-/** Lines of code quoted in the message per comment. A longer range is cut, with a count of what is left out. */
+/** Lines of code a comment keeps and quotes. A longer range is cut, with a count of what is left out. */
 export const DIFF_COMMENT_CODE_LINES = 20;
+/** Characters a quoted line keeps. One minified line can be megabytes. */
+export const DIFF_COMMENT_CODE_CHARS = 300;
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
@@ -123,6 +127,55 @@ export function diffCommentCode(patch: string, c: Pick<DiffComment, 'side' | 'st
     .map((r) => r.text);
 }
 
+/**
+ * The code a new comment keeps: at most `DIFF_COMMENT_CODE_LINES` lines of at
+ * most `DIFF_COMMENT_CODE_CHARS` characters, so a wide range cannot fill the
+ * draft storage. `codeLines` is the full count when lines were left out.
+ */
+export function diffCommentQuote(
+  patch: string,
+  c: Pick<DiffComment, 'side' | 'startLine' | 'endSide' | 'endLine'>,
+): Pick<DiffComment, 'code' | 'codeLines'> {
+  const all = diffCommentCode(patch, c);
+  const code = all
+    .slice(0, DIFF_COMMENT_CODE_LINES)
+    .map((line) => (line.length > DIFF_COMMENT_CODE_CHARS ? `${line.slice(0, DIFF_COMMENT_CODE_CHARS)}…` : line));
+  return all.length > code.length ? { code, codeLines: all.length } : { code };
+}
+
+/**
+ * False when the lines a draft points at in `patch` are not the code it
+ * quoted: a later edit moved or changed them. True when they match or the
+ * draft has no quote to compare.
+ */
+export function diffCommentCodeMatches(patch: string, c: DiffComment): boolean {
+  if (!c.code || c.code.length === 0) return true;
+  const now = diffCommentQuote(patch, c);
+  return (now.codeLines ?? now.code?.length) === (c.codeLines ?? c.code.length) && now.code?.every((line, i) => line === c.code![i]) === true;
+}
+
+/**
+ * The drafts to show in one diff of one file. A draft shows in the diff it was
+ * made in. A draft with no scope (an older one) shows in every diff of the
+ * file. So does a draft whose diff no longer has the file, for example an
+ * uncommitted change the agent has since committed. `fileScopes` lists the
+ * diffs that have the file now.
+ */
+export function commentsForFile(
+  comments: readonly DiffComment[],
+  path: string,
+  scope: WorkbenchDiffScope,
+  fileScopes: readonly WorkbenchDiffScope[],
+): DiffComment[] {
+  return comments.filter((c) => c.path === path && (!c.scope || c.scope === scope || !fileScopes.includes(c.scope)));
+}
+
+/** The diff a draft opens in: its own when that diff still has the file, else the first that does. Null when none does. */
+export function diffCommentOpenScope(c: DiffComment, fileScopes: readonly WorkbenchDiffScope[]): WorkbenchDiffScope | null {
+  if (c.scope && fileScopes.includes(c.scope)) return c.scope;
+  return fileScopes[0] ?? null;
+}
+
 /** True when a comment runs from removed lines into added ones. Its code then carries diff prefixes. */
 export function diffCommentSpansSides(c: Pick<DiffComment, 'side' | 'endSide'>): boolean {
   return Boolean(c.endSide && c.endSide !== c.side);
@@ -138,9 +191,13 @@ export function diffCommentLineLabel(c: Pick<DiffComment, 'side' | 'startLine' |
   return c.side === 'deletions' ? `${range} of the old file (removed)` : range;
 }
 
-/** A short "file.ts:4-9" label for a list of drafts. */
-export function diffCommentShortLabel(c: Pick<DiffComment, 'path' | 'startLine' | 'endLine'>): string {
+/** A short "file.ts:4-9" label for a list of drafts. A range across sides reads "file.ts:-3 to +4" (old to new line). */
+export function diffCommentShortLabel(c: Pick<DiffComment, 'path' | 'side' | 'startLine' | 'endSide' | 'endLine'>): string {
   const name = c.path.split('/').pop() ?? c.path;
+  if (diffCommentSpansSides(c)) {
+    const mark = (side: DiffCommentSide) => (side === 'deletions' ? '-' : '+');
+    return `${name}:${mark(c.side)}${c.startLine} to ${mark(c.endSide!)}${c.endLine}`;
+  }
   return `${name}:${c.startLine}${c.endLine !== c.startLine ? `-${c.endLine}` : ''}`;
 }
 
@@ -178,7 +235,8 @@ export function formatDiffCommentsMessage(comments: readonly DiffComment[]): str
         const shown = code.slice(0, DIFF_COMMENT_CODE_LINES);
         const mark = fence(shown);
         out.push(`${mark}${diffCommentSpansSides(c) ? 'diff' : ''}`, ...shown, mark);
-        if (code.length > shown.length) out.push(`(${code.length - shown.length} more lines not shown)`);
+        const total = Math.max(c.codeLines ?? 0, code.length);
+        if (total > shown.length) out.push(`(${total - shown.length} more lines not shown)`);
       }
       for (const line of c.text.trim().split(/\r?\n/)) out.push(line ? `> ${line}` : '>');
     }

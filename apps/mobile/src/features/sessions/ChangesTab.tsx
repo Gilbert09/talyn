@@ -1,6 +1,9 @@
-import { diffCommentLineLabel, diffCommentShortLabel, type DiffComment, type Workbench, type WorkbenchChangedFile, type WorkbenchDiffScope } from '@talyn/shared';
+import {
+  commentsForFile, diffCommentLineLabel, diffCommentOpenScope, diffCommentShortLabel, type DiffComment, type Workbench, type WorkbenchChangedFile,
+  type WorkbenchDiffScope,
+} from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useMobileRuntime, useNetwork } from '../../auth/AuthProvider';
@@ -10,9 +13,9 @@ import { boxRefusal, errorMessage, showBoxRefusal } from '../../lib/errors';
 import { useKeyboardInset } from '../../lib/keyboard';
 import { useNow } from '../../lib/time';
 import { mono, sans, type, useTheme, withAlpha } from '../../theme/tokens';
-import { changeGroups, FILE_STATUS_LETTER, fileLabel, groupTotals, splitPath, storedText } from './changes';
+import { changeGroups, type ChangeGroup, FILE_STATUS_LETTER, fileLabel, groupTotals, splitPath, storedText } from './changes';
 import { useChanges } from './data';
-import { commentsForFile, diffComments, useDiffComments } from './diffComments';
+import { diffComments, useDiffComments } from './diffComments';
 import { FileDiff } from './DiffView';
 import { changesUnavailable, sessionUnavailable } from './model';
 import { sendDiffComments } from './sessionPrActions';
@@ -32,6 +35,10 @@ function StatusLetter({ status }: { status: WorkbenchChangedFile['status'] }) {
   const color = status === 'added' ? c.success : status === 'deleted' ? c.destructive : status === 'renamed' ? c.information : c.warning;
   return <Text style={[styles.letter, { color }]}>{FILE_STATUS_LETTER[status]}</Text>;
 }
+
+/** The diffs that have the file now. */
+const scopesWith = (groups: readonly ChangeGroup[], path: string): WorkbenchDiffScope[] =>
+  groups.filter((group) => group.files.some((file) => file.path === path)).map((group) => group.scope);
 
 const commentCount = (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`;
 
@@ -129,8 +136,10 @@ export function ChangesTab({ item }: { item: Workbench }) {
   useEffect(() => { setSelection(null); setCollapsed({}); setShowMerged(false); }, [item.id]);
 
   const changes = state.data?.changes ?? null;
-  const groups = changes ? changeGroups(changes) : [];
+  const groups = useMemo(() => (changes ? changeGroups(changes) : []), [changes]);
   const selected = selection ? groups.find((group) => group.scope === selection.scope)?.files.find((file) => file.path === selection.path) ?? null : null;
+  const selectedPath = selection?.path;
+  const selectedScopes = useMemo(() => (selectedPath ? scopesWith(groups, selectedPath) : []), [groups, selectedPath]);
   const stored = changes ? storedText(changes, now) : null;
 
   const [sending, setSending] = useState(false);
@@ -156,8 +165,11 @@ export function ChangesTab({ item }: { item: Workbench }) {
     }
   }, [workflow, item, toast.show]);
   const onSend = useCallback(() => { void send(); }, [send]);
+  const sendBlocked = sessionUnavailable(item) ?? (offline ? 'You are offline. Sending needs a connection.' : null);
   const openComment = (comment: DiffComment) => {
-    const scope = comment.scope ?? groups.find((group) => group.files.some((file) => file.path === comment.path))?.scope;
+    // After a merge, a tap on a draft shows the branch diff it was made on.
+    if (merged) setShowMerged(true);
+    const scope = diffCommentOpenScope(comment, scopesWith(groups, comment.path));
     if (!scope) return;
     setCollapsed((current) => ({ ...current, [scope]: false }));
     setSelection({ path: comment.path, scope });
@@ -190,8 +202,9 @@ export function ChangesTab({ item }: { item: Workbench }) {
         </View>
         <Counts added={selected.added} removed={selected.removed} binary={selected.binary} />
       </View>
-      <FileDiff key={`${selection.scope}:${selected.path}:${changes?.headSha ?? ''}`} workbenchId={item.id} file={selected} scope={selection.scope}
-        revision={changes?.headSha ?? ''} tooLarge={Boolean(changes?.snapshotAt && changes.patch?.tooLarge)} onSend={onSend} />
+      <FileDiff key={`${selection.scope}:${selected.path}`} workbenchId={item.id} file={selected} scope={selection.scope} fileScopes={selectedScopes}
+        revision={changes?.headSha ?? ''} tooLarge={Boolean(changes?.snapshotAt && changes.patch?.tooLarge)} onSend={onSend}
+        canSend={!sending && sendBlocked === null} />
     </View>;
   } else {
     body = <View style={{ gap: 4 }}>
@@ -216,21 +229,22 @@ export function ChangesTab({ item }: { item: Workbench }) {
             {open ? group.files.length === 0
               ? <AppText variant="meta" tone="muted" style={styles.empty}>{group.empty}</AppText>
               : <View accessibilityRole="list">{group.files.map((file, index) => <FileRow key={file.path} file={file} divider={index < group.files.length - 1}
-                comments={commentsForFile(comments, file.path, group.scope).length}
+                comments={commentsForFile(comments, file.path, group.scope, scopesWith(groups, file.path)).length}
                 onPress={() => setSelection({ path: file.path, scope: group.scope })} />)}</View> : null}
           </View>;
         })}
     </View>;
   }
 
-  const showBar = !(merged && !showMerged) && !blocked;
+  // Drafts stay reachable after a merge: the bar shows with the merged notice.
+  const showBar = (merged && !showMerged) || !blocked;
   return <View style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? keyboard.inset : 0 }}>
     <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content} refreshControl={refreshControl} keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets>
       {body}
     </ScrollView>
     {showBar ? <CommentBar workbenchId={item.id} comments={comments} sending={sending} onSend={onSend} onOpen={openComment}
-      disabled={sessionUnavailable(item) ?? (offline ? 'You are offline. Sending needs a connection.' : null)} /> : null}
+      disabled={sendBlocked} /> : null}
     {toast.element}
   </View>;
 }
