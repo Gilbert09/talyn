@@ -73,7 +73,7 @@ async function ready() {
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   output('Select login method:\r\n > 1. Google OAuth');
   await vi.waitFor(async () => expect((await status(loginId)).body.data.stage).toBe('waiting_for_url'));
-  output('https://accounts.google.com/auth?state=test\x1b[4G');
+  output('https://accounts.google.com/auth?response_type=code&state=test\x1b[4G');
   await vi.waitFor(async () => expect((await status(loginId)).body.data.stage).toBe('ready'));
   return loginId;
 }
@@ -96,10 +96,10 @@ it('returns start before a slow fleet create and reports each startup stage', as
   expect((await status(loginId)).body.data.stage).toBe('starting_cli');
   output('Select login method:\r\n > 1. Google OAuth');
   await vi.waitFor(async () => expect((await status(loginId)).body.data.stage).toBe('waiting_for_url'));
-  output('https://accounts.google.com/auth?state=test\n');
+  output('https://accounts.google.com/auth?response_type=code&state=test\n');
   await vi.waitFor(async () => expect((await status(loginId)).body.data.stage).toBe('ready'));
   detachAntigravityLogins();
-  expect((await status(loginId)).body.data).toEqual({ stage: 'ready', url: 'https://accounts.google.com/auth?state=test', startedAt: expect.any(Number) });
+  expect((await status(loginId)).body.data).toEqual({ stage: 'ready', url: 'https://accounts.google.com/auth?response_type=code&state=test', startedAt: expect.any(Number) });
 });
 
 it('accepts completion before files arrive and persists the connected account', async () => {

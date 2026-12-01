@@ -44,7 +44,7 @@ vi.mock('../services/workbenches/terminalBridge.js', () => ({
   encodePtyFrame: (_type: number, payload: Buffer) => payload,
   PtyFrameDecoder: class { push(payload: Buffer) { return [{ type: 0, payload }]; } },
 }));
-import { getAntigravityLoginStatus, sweepAntigravityLogins, cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin } from '../services/selfHosted/antigravityLogin.js';
+import { getAntigravityLoginStatus, sweepAntigravityLogins, cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin, extractSignInUrl } from '../services/selfHosted/antigravityLogin.js';
 import { decryptString, encryptString } from '../services/tokenCrypto.js';
 import type { FleetClient } from '../services/selfHosted/client.js';
 
@@ -61,7 +61,7 @@ beforeEach(() => {
   stream = new Duplex({ read() {}, write(chunk, _encoding, done) {
     writes.push(chunk.toString());
     if (autoUrl && chunk.toString().includes(' agy')) queueMicrotask(() => {
-      stream.push('Authentication required: https://accounts.google.com/o/oauth2/auth?client_id=test&state=');
+      stream.push('Authentication required: https://accounts.google.com/o/oauth2/auth?client_id=test&response_type=code&state=');
       stream.push('opaque\n');
     });
     done();
@@ -118,9 +118,9 @@ describe('Antigravity login', () => {
     stream.push(captured.slice(0, 100)); stream.push(captured.slice(100));
     stream.push(captured);
     await vi.waitFor(() => expect(writes.filter((value) => value === '\r')).toHaveLength(1));
-    stream.push('\x1b]8;;https://accounts.google.com/auth?state=opaque\x1b\\https://accounts.google.com/auth?state=opaque\x1b]8;;\x1b\\\x1b[4G');
+    stream.push('\x1b]8;;https://accounts.google.com/auth?response_type=code&state=opaque\x1b\\https://accounts.google.com/auth?response_type=code&state=opaque\x1b]8;;\x1b\\\x1b[4G');
     await vi.waitFor(() => expect(savedLogins.get(login.loginId)?.stage).toBe('ready'));
-    expect((await getAntigravityLoginStatus('workspace', login.loginId)).url).toBe('https://accounts.google.com/auth?state=opaque');
+    expect((await getAntigravityLoginStatus('workspace', login.loginId)).url).toBe('https://accounts.google.com/auth?response_type=code&state=opaque');
     await complete(login.loginId, 'code');
     expect(writes.at(-1)).toBe('code\r');
   });
@@ -155,7 +155,7 @@ describe('Antigravity login', () => {
 
   it('captures the URL, submits the code, encrypts both files, and deletes the box', async () => {
     const login = await start();
-    expect(login.url).toBe('https://accounts.google.com/o/oauth2/auth?client_id=test&state=opaque');
+    expect(login.url).toBe('https://accounts.google.com/o/oauth2/auth?client_id=test&response_type=code&state=opaque');
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'workspace', provider: 'google', policy: expect.objectContaining({ credentials: { github: 'none', anthropic: 'none', openai: 'none', google: 'none' } }) }));
     expect(await complete(login.loginId, 'manual-code')).toBe('account');
     expect(writes.at(-1)).toBe('manual-code\r');
@@ -260,5 +260,18 @@ describe('Antigravity login', () => {
     mocks.get.mockResolvedValue({ id: 'account', workspaceId: 'workspace', kind: 'antigravity_login', credential: { stateEnc: encryptString(JSON.stringify({ files })) } });
     expect(await captureAntigravityState('workspace', 'account', { readFile: mocks.read } as unknown as FleetClient, 'box')).toBe(changed);
     expect(mocks.capture).toHaveBeenCalledTimes(changed ? 1 : 0);
+  });
+});
+
+
+describe('extractSignInUrl', () => {
+  const full = 'https://accounts.google.com/o/oauth2/auth?client_id=abc.apps.googleusercontent.com&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=xyz';
+  it.each([
+    ['a whole URL on one line', `Open this link:\r\n ${full}\r\n`, full],
+    ['the hidden OSC 8 target of a wrapped link', `\x1b]8;;${full}\x1b\\${full.slice(0, 60)}\r\n${full.slice(60)}\x1b]8;;\x1b\\\r\n`, full],
+    ['a URL cut off before response_type', `Open this link:\r\n ${full.slice(0, 90)}\r\n`, null],
+    ['no URL', 'Select login method:\r\n', null],
+  ])('%s', (_label, text, want) => {
+    expect(extractSignInUrl(text)).toBe(want);
   });
 });

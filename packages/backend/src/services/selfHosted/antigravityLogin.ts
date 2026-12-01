@@ -159,7 +159,7 @@ async function startInBackground(stored: PendingAntigravityLogin): Promise<void>
     if (login.canceled || !await active(workspaceId, loginId)) return;
     failure = 'The Antigravity CLI could not start. Try again.';
     if (!await updateAntigravityLogin(workspaceId, loginId, { stage: 'starting_cli' })) return;
-    const stream = await client.openPty(box, { cols: 240, rows: 40, session: loginId });
+    const stream = await client.openPty(box, { cols: PTY_COLS, rows: 40, session: loginId });
     login.stream = stream;
     watchStream(workspaceId, loginId, login);
     if (stream.destroyed) throw new Error('Sign-in stopped');
@@ -183,6 +183,23 @@ function watchStream(workspaceId: string, loginId: string, login: Login): void {
       await destroy(loginId, login);
     });
   });
+}
+
+// The fleet's PTY maximum. A full-screen CLI wraps a long OAuth URL at the
+// window edge, and a wrapped URL loses its later parameters.
+const PTY_COLS = 1000;
+
+/**
+ * The complete Google sign-in URL in the CLI output, or null. An OSC 8 link
+ * target carries the whole URL even when the visible text wraps. A URL
+ * without response_type was cut off and is never returned.
+ */
+export function extractSignInUrl(text: string): string | null {
+  // eslint-disable-next-line no-control-regex
+  const osc = /\x1b\]8;[^;\x07\x1b]*;(https:\/\/accounts\.google\.com\/[^\x07\x1b]+)(?:\x07|\x1b\\)/.exec(text);
+  const plain = stripVTControlCharacters(text.replaceAll('\x1b', ' \x1b'));
+  const candidates = [osc?.[1], /https:\/\/accounts\.google\.com\/[^\s]+(?=\s)/.exec(plain)?.[0]];
+  return candidates.find((url): url is string => !!url && /[?&]response_type=/.test(url)) ?? null;
 }
 
 function waitForUrl(stream: Duplex, onMenu: () => Promise<boolean>): Promise<string> {
@@ -214,15 +231,10 @@ function waitForUrl(stream: Duplex, onMenu: () => Promise<boolean>): Promise<str
               else finish(new Error('Sign-in canceled'));
             }).catch(failed);
           }
-          // Escape boundaries stop cursor moves from joining the URL to the next text.
-          const plain = stripVTControlCharacters(text.replaceAll('\x1b', ' \x1b'));
-          // OSC 8 can contain the URL only in its hidden link target.
-          // eslint-disable-next-line no-control-regex
-          const match = /https:\/\/accounts\.google\.com\/[^\s\x1b\x07]+(?=[\s\x1b\x07])/.exec(text)
-            ?? /https:\/\/accounts\.google\.com\/[^\s]+(?=\s)/.exec(plain);
-          if (match) {
+          const url = extractSignInUrl(text);
+          if (url) {
             void (menuProgress ?? Promise.resolve(true)).then((accepted) => {
-              if (accepted) finish(undefined, match[0]);
+              if (accepted) finish(undefined, url);
               else finish(new Error('Sign-in canceled'));
             }).catch(failed);
             return;
@@ -259,7 +271,7 @@ async function completeInBackground(stored: PendingAntigravityLogin, code: strin
     login = pending.get(loginId) ?? attach(stored,
       new FleetClient(stored.endpoint!, stored.gateway ? fleetGatewayToken() : fleetApiToken()));
     if (!login.stream) {
-      login.stream = await login.client.openPty(login.box, { cols: 240, rows: 40, session: loginId });
+      login.stream = await login.client.openPty(login.box, { cols: PTY_COLS, rows: 40, session: loginId });
       watchStream(workspaceId, loginId, login);
     }
     if (login.canceled || !await active(workspaceId, loginId)) return;
