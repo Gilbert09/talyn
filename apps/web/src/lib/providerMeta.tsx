@@ -12,6 +12,7 @@ import {
   CLAUDE_LOGO,
   SELFHOSTED_LOGO,
   GENERIC_PROVIDER_LOGO,
+  GOOGLE_LOGO,
 } from '../assets/providers/logos';
 import { TalynOwlMark } from '../assets/providers/TalynMark';
 
@@ -173,7 +174,7 @@ export function ProviderIcon({
 }
 
 const FLEET_AGENT_MARKS: Record<FleetAgent, { src: string; darkInvert?: boolean }> = {
-  antigravity: { src: GENERIC_PROVIDER_LOGO },
+  antigravity: { src: GOOGLE_LOGO },
   claude: { src: CLAUDE_LOGO },
   codex: { src: CODEX_LOGO, darkInvert: true },
 };

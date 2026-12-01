@@ -4,7 +4,7 @@ import type { FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn
 import type { Tone } from '../../../components/UI';
 
 export const FLEET_AGENTS: readonly FleetAgent[] = ['claude', 'codex', 'antigravity'];
-export const AGENT_SHORT: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+export const AGENT_SHORT: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Google Antigravity' };
 /** The subscription each agent runs on, by the name people pay for it under. */
 export const SUBSCRIPTION: Record<FleetAgent, string> = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Google Antigravity' };
 

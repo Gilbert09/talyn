@@ -296,9 +296,9 @@ describe('Claude sign-in analytics', () => {
   });
 });
 
-it.each([false, true])('gates the Google connect cards: %s', async (enabled) => {
+it.each([false, true])('gates the Google connect choices: %s', async (enabled) => {
   mockFeatures.antigravity = enabled;
-  render(<ConnectAgentPanel agent="antigravity" onConnected={jest.fn()} />);
-  await waitFor(() => expect(Boolean(screen.queryByText('Google Antigravity (subscription)'))).toBe(enabled));
-  expect(Boolean(screen.queryByLabelText('Gemini API key'))).toBe(enabled);
+  await render(<ConnectAgentPanel agent="antigravity" onConnected={jest.fn()} />);
+  await waitFor(() => expect(Boolean(screen.queryByText('Sign in with Google (subscription)'))).toBe(enabled));
+  expect(Boolean(screen.queryByText('Use a Gemini API key'))).toBe(enabled);
 });

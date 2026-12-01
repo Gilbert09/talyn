@@ -1,4 +1,5 @@
 import { AntigravityConnect } from './AntigravityConnect';
+import { useWorkspaceStore } from '../../stores/workspace';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, RefreshCw, Trash2 } from 'lucide-react';
 import type { FleetAccountView, FleetAgent } from '@talyn/shared';
@@ -87,6 +88,8 @@ function updatedTime(value: string): string {
 function kindLabel(kind: Account['kind']): string {
   if (kind === 'claude_oauth') return 'Claude subscription';
   if (kind === 'codex_oauth') return 'ChatGPT subscription';
+  if (kind === 'antigravity_login') return 'Google Antigravity subscription';
+  if (kind === 'gemini_key') return 'Gemini API key';
   return 'API key';
 }
 
@@ -135,6 +138,7 @@ export function FleetAccountRow({
   const [renaming, setRenaming] = useState(naming);
   const [label, setLabel] = useState(account.label);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [antigravityReconnect, setAntigravityReconnect] = useState(false);
   const [busy, setBusy] = useState(false);
   const funnel = useSignInAbandon();
   const [error, setError] = useState<string | null>(null);
@@ -200,6 +204,8 @@ export function FleetAccountRow({
         });
         setCodeStep(true);
       });
+    } else if (account.kind === 'antigravity_login') {
+      setAntigravityReconnect(true);
     } else if (account.kind === 'codex_oauth') {
       await run(async () => {
         trackStarted(account.agent, 'codex_oauth', funnel);
@@ -240,7 +246,7 @@ export function FleetAccountRow({
             : account.over ? <Badge variant="destructive">{switchAtPercent === 100 ? 'Limit reached' : `Over ${switchAtPercent}%`}</Badge> : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          {account.needsReauth && (account.kind === 'claude_oauth' || account.kind === 'codex_oauth') && <Button size="sm" variant="outline" className="h-6" disabled={busy} onClick={() => void reconnect()}>Reconnect</Button>}
+          {account.needsReauth && (account.kind === 'claude_oauth' || account.kind === 'codex_oauth' || account.kind === 'antigravity_login') && <Button size="sm" variant="outline" className="h-6" disabled={busy} onClick={() => void reconnect()}>Reconnect</Button>}
           {account.agent !== 'antigravity' && <Button size="icon" variant="ghost" className="h-6 w-6" title="Refresh usage" aria-label={`Refresh ${account.label} usage`} disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.refreshUsage(account.id))}><RefreshCw className="h-3.5 w-3.5" /></Button>}
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move up" aria-label={`Move ${account.label} up`} disabled={busy || index === 0} onClick={() => move(-1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move down" aria-label={`Move ${account.label} down`} disabled={busy || index === ids.length - 1} onClick={() => move(1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
@@ -269,6 +275,10 @@ export function FleetAccountRow({
         <Input aria-label={`Code for ${account.label}`} value={code} onChange={(e) => setCode(e.target.value)} />
         <Button size="sm" disabled={busy || !code.trim()} onClick={() => void run(async () => { await trackFailure(account.agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, { accountId: account.id })); trackConnected(account.agent, funnel); setCodeStep(false); setCode(''); })}>Finish sign-in</Button>
       </div>}
+      {antigravityReconnect && <div className="rounded-md border p-2.5 space-y-2">
+        <AntigravityConnect workspaceId={workspaceId} accountId={account.id} onConnected={async () => { await onChanged(); setAntigravityReconnect(false); }} />
+        <Button size="sm" variant="ghost" onClick={() => setAntigravityReconnect(false)}>Close</Button>
+      </div>}
       {confirmRemove && <div className="flex items-center gap-2 text-xs">
         <span>Remove {account.label}?</span>
         <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.remove(account.id))}>Remove</Button>
@@ -289,7 +299,8 @@ export function FleetAccountsList({ agent, workspaceId, accounts, activeId, swit
 }) {
   const ordered = [...accounts].sort((a, b) => a.priority - b.priority);
   const ids = ordered.map((account) => account.id);
-  const agentLabel = agent === 'antigravity' ? 'Antigravity' : agent === 'claude' ? 'Claude' : 'Codex';
+  const agentLabel = agent === 'antigravity' ? 'Google Antigravity' : agent === 'claude' ? 'Claude' : 'Codex';
+  const enabled = useWorkspaceStore((state) => state.features?.antigravity === true);
   const [adding, setAdding] = useState(false);
   const [namingId, setNamingId] = useState<string | null>(null);
   const [method, setMethod] = useState<'sign_in' | 'key' | null>(null);
@@ -348,21 +359,16 @@ export function FleetAccountsList({ agent, workspaceId, accounts, activeId, swit
     });
   };
 
-  if (agent === 'antigravity') return <div className="space-y-3">
-    {ordered.map((account, index) => <div key={account.id}>
-      <FleetAccountRow account={account} active={activeId === account.id} switchAtPercent={switchAtPercent} index={index} ids={ids} workspaceId={workspaceId} onChanged={onChanged} />
-      {account.needsReauth && account.kind === 'antigravity_login' && <AntigravityConnect workspaceId={workspaceId} accountId={account.id} onChanged={onChanged} />}
-    </div>)}
-    <AntigravityConnect workspaceId={workspaceId} onChanged={onChanged} />
-  </div>;
+  if (agent === 'antigravity' && !enabled) return null;
 
   return <div className="space-y-2">
     <div className="flex items-center gap-2"><FleetAgentMark agent={agent} className="h-4 w-4 rounded-[3px]" /><span className="text-[13px] font-medium">{agentLabel}</span></div>
     {ordered.map((account, index) => <FleetAccountRow key={account.id} account={account} active={activeId === account.id} switchAtPercent={switchAtPercent} index={index} ids={ids} workspaceId={workspaceId} onChanged={onChanged} naming={namingId === account.id} onNamed={() => setNamingId(null)} />)}
     {ordered.length === 0 && <p className="text-xs text-muted-foreground">Not connected</p>}
-    {!adding ? <Button size="sm" variant="outline" onClick={() => { setNamingId(null); setAdding(true); }}>{ordered.length === 0 ? `Connect ${agentLabel}` : `Add another ${agentLabel} account`}</Button> : (
+    {!adding ? <Button size="sm" variant="outline" onClick={() => { setNamingId(null); setAdding(true); }}>{agent === 'antigravity' ? (ordered.length === 0 ? 'Add Google Antigravity account' : 'Add another Google Antigravity account') : ordered.length === 0 ? `Connect ${agentLabel}` : `Add another ${agentLabel} account`}</Button> : (
       <div className="rounded-md border p-2.5 space-y-2">
-        {!method && <div className="flex gap-2">
+        {agent === 'antigravity' ? <AntigravityConnect workspaceId={workspaceId} onConnected={done} /> : null}
+        {agent !== 'antigravity' && !method && <div className="flex gap-2">
           <Button size="sm" disabled={busy} onClick={startSignIn}>Sign in</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setMethod('key')}>Paste an API key</Button>
         </div>}

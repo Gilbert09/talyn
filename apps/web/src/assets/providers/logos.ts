@@ -24,6 +24,17 @@ export const CLAUDE_LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAA
  * sized, perfectly invisible icon. Both SVG marks here shipped that way and
  * read as "there is no icon". See logos.test.ts.
  */
+export const GOOGLE_LOGO =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="3.5" stroke-linecap="round">' +
+      '<path stroke="#4285F4" d="M20.5 12H12"/>' +
+      '<path stroke="#34A853" d="M20.3 12a8.4 8.4 0 0 1-8.3 8.5 8.5 8.5 0 0 1-6.6-3.2"/>' +
+      '<path stroke="#FBBC05" d="M5.4 17.3a8.5 8.5 0 0 1 0-10.6"/>' +
+      '<path stroke="#EA4335" d="M5.4 6.7A8.5 8.5 0 0 1 12 3.5c2.4 0 4.5.9 6 2.5"/>' +
+      '</svg>',
+  );
+
 export const GENERIC_PROVIDER_LOGO =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent(

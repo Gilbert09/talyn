@@ -57,6 +57,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
   const selected = useWorkspace().selected ?? '';
   const ws = workspaceId ?? selected;
   const [choice, setChoice] = useState<FleetAgent | null>(null);
+  const [antigravityMethod, setAntigravityMethod] = useState<'sign_in' | 'key' | null>(accountId ? 'sign_in' : null);
   const chosen = agent ?? choice;
   const accounts = useRemote<FleetAccountsResponse | null>(ws ? `fleet-accounts:${ws}` : null, () => loadFleetAccounts(ws));
   const providers = useResource<CloudProviderInfo[]>('providers');
@@ -106,13 +107,24 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
         onPress={() => setChoice(null)} />
     </View> : null}
     {reconnecting ? <AppText variant="meta" tone="muted">{REAUTH_DETAIL[chosen]}</AppText> : null}
-    {chosen === 'antigravity' ? <AntigravitySignIn workspaceId={ws} accountId={target && 'accountId' in target ? target.accountId : undefined} onConnected={(id) => { void connected({ id }); }} /> : chosen === 'claude'
+    {chosen === 'antigravity' ? <View style={styles.stack}>
+      {!antigravityMethod ? <View style={styles.actions}>
+        <Button size="sm" title="Sign in with Google (subscription)" onPress={() => setAntigravityMethod('sign_in')} />
+        <Button size="sm" variant="secondary" title="Use a Gemini API key" onPress={() => setAntigravityMethod('key')} />
+      </View> : null}
+      {antigravityMethod === 'sign_in' ? <AntigravitySignIn workspaceId={ws}
+        accountId={target && 'accountId' in target ? target.accountId : undefined}
+        onConnected={(id) => { void connected(target && 'accountId' in target ? undefined : { id }); }} /> : null}
+      {antigravityMethod === 'key' ? <ApiKeyForm agent="antigravity" workspaceId={ws}
+        onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} /> : null}
+      {antigravityMethod && !accountId ? <Button size="sm" variant="quiet" title="Back" onPress={() => setAntigravityMethod(null)} /> : null}
+    </View> : chosen === 'claude'
       ? <ClaudeSignIn workspaceId={ws} target={target} reconnecting={reconnecting} onConnected={(id) => connected(id ? { id } : undefined)} />
       : <CodexOnComputer connected={state.connected && !state.reauth} onCheck={async () => {
         await accounts.refresh();
         await Promise.allSettled([workflow.load('providers'), workflow.load('readiness')]);
       }} onConnected={onConnected} />}
-    {chosen === 'claude'
+    {chosen === 'antigravity' ? null : chosen === 'claude'
       ? <Disclosure title="Use an API key instead">
         <ApiKeyForm agent="claude" workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
       </Disclosure>

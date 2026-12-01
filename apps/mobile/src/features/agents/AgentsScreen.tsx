@@ -128,14 +128,14 @@ function FleetAccounts({ accounts, status, fleet, busy, offline, retry, onConnec
   retry(): void; onConnect(request: ConnectRequest): void; onAccount(account: FleetAccountView, list: FleetAccountView[], index: number): void;
 }) {
   const now = useNow();
+  const antigravity = useFeatures()?.antigravity === true;
   if (accounts === undefined) {
     if (status === 'error') return <Group title="Talyn Fleet accounts"><Row title="Could not load accounts." divider={false}
       trailing={<AppText variant="meta" tone="primary" onPress={retry} accessibilityRole="button">Try again</AppText>} /></Group>;
     return status === 'loading' ? <Loading label="Loading accounts" /> : null;
   }
-  const antigravity = useFeatures()?.antigravity === true;
   return <>{FLEET_AGENTS.filter((agent) => agent !== 'antigravity' || antigravity).map((agent) => {
-    const name = agentLabel(agent);
+    const name = agent === 'antigravity' ? 'Google Antigravity' : agentLabel(agent);
     // An older backend has no account list: say whether the agent is connected, and offer the one sign-in.
     if (accounts === null) {
       const state = agentState(agent, null, fleet);
@@ -153,14 +153,14 @@ function FleetAccounts({ accounts, status, fleet, busy, offline, retry, onConnec
         const badge = accountBadge(account, accounts.switchAtPercent, new Date(now));
         const kind = accountKindLabel(account.kind);
         return <Row key={account.id} title={account.label} leading={<ToneDot tone={badge.tone} />}
-          subtitle={`${account.label.toLowerCase() === kind.toLowerCase() ? '' : `${kind} · `}${accountUsageText(account, new Date(now))}`}
+          subtitle={agent === 'antigravity' ? kind : `${account.label.toLowerCase() === kind.toLowerCase() ? '' : `${kind} · `}${accountUsageText(account, new Date(now))}`}
           trailing={active === account.id ? <Pill label="Active" /> : undefined} chevron disabled={busy === account.id}
           onPress={() => onAccount(account, list, index)}
           accessibilityLabel={`${account.label}, ${badge.label}${active === account.id ? ', active' : ''}`}>
           {badge.label !== 'Connected' ? <Pill label={badge.label} tone={badge.tone} /> : null}
         </Row>;
       })}
-      <Row title={list.length ? `Add another ${name} account` : `Connect ${name}`} divider={false} disabled={offline}
+      <Row title={agent === 'antigravity' ? (list.length ? 'Add another Google Antigravity account' : 'Add Google Antigravity account') : list.length ? `Add another ${name} account` : `Connect ${name}`} divider={false} disabled={offline}
         leading={<PlusIcon />}
         onPress={() => onConnect({ agent, add: true })} />
     </Group>;

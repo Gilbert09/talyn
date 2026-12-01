@@ -21,9 +21,8 @@ export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
     finally { setBusy(false); }
   };
   return <View style={{ gap: 12 }}>
-    <AppText>Google Antigravity (subscription)</AppText>
     <AppText variant="meta" tone="muted">The official CLI runs your sign-in in your own sandbox. Your saved sign-in is encrypted.</AppText>
-    {!login ? <Button title="Sign in to Google Antigravity" disabled={busy} onPress={() => void run(async () => {
+    {!login ? <Button title={accountId ? 'Reconnect Antigravity' : 'Sign in to Google Antigravity'} loading={busy} disabled={busy} onPress={() => void run(async () => {
       const next = await cloudProviders.startAntigravitySignIn(workspaceId, accountId);
       pending.current = next.loginId; setLogin(next);
       await WebBrowser.openBrowserAsync(next.url);
@@ -31,7 +30,7 @@ export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
       <AppText variant="meta" selectable>{login.url}</AppText>
       <Button title="Open Google sign-in" variant="quiet" onPress={() => { void WebBrowser.openBrowserAsync(login.url); }} />
       <Field label="Code from Google"><Input accessibilityLabel="Code from Google" value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false} editable={!busy} /></Field>
-      <Button title="Finish sign-in" disabled={busy || !code.trim()} onPress={() => void run(async () => {
+      <Button title="Finish sign-in" loading={busy} disabled={busy || !code.trim()} onPress={() => void run(async () => {
         const result = await cloudProviders.completeAntigravitySignIn(workspaceId, login.loginId, code.trim());
         pending.current = null; setLogin(null); setCode(''); onConnected(result.accountId);
       })} />
@@ -40,6 +39,6 @@ export function AntigravitySignIn({ workspaceId, accountId, onConnected }: {
         pending.current = null; setLogin(null); setCode('');
       })} />
     </>}
-    {error ? <AppText tone="destructive">{error}</AppText> : null}
+    {error ? <AppText accessibilityRole="alert" tone="destructive">{error}</AppText> : null}
   </View>;
 }

@@ -43,7 +43,7 @@ export function ApiKeyForm({ agent, workspaceId, onAdded, disabled = false }: {
     <AppText variant="meta" tone="muted">Billed per token, rather than against a {SUBSCRIPTION[agent]} subscription.</AppText>
     {error ? <AppText accessibilityRole="alert" variant="meta" tone="destructive">{error}</AppText> : null}
     <View style={{ alignSelf: 'flex-start' }}>
-      <Button size="sm" variant="secondary" title="Add key" loading={busy} disabled={busy || disabled || !key.trim()}
+      <Button size="sm" variant="secondary" title={agent === 'antigravity' ? 'Connect Gemini API key' : 'Add key'} loading={busy} disabled={busy || disabled || !key.trim()}
         onPress={() => { void submit(); }} />
     </View>
   </View>;

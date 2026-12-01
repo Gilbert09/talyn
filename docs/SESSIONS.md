@@ -8243,3 +8243,11 @@ Type checks and lint passed for the changed code.
 Added the Google vendor contract, encrypted CLI sign-in, session runtime, and connect controls across all three clients.
 Antigravity remains behind a flag and supports sessions only. No database migration is needed.
 The YAS integration, quota wording, API key routing, and model availability need live verification.
+
+### Account settings layout
+
+Web and desktop now show Google Antigravity beside Claude and Codex with the same account rows.
+The add control opens a choice between Google sign-in and a Gemini API key.
+Mobile shows the same account list and connection choices.
+Antigravity accounts support rename, order changes, and removal. Subscription accounts show a reconnect action when needed.
+Usage controls remain hidden because Antigravity has no usage bars.

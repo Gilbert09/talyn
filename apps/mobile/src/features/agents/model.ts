@@ -38,6 +38,8 @@ export function accountBadge(account: Pick<FleetAccountView, 'needsReauth' | 'he
 export function accountKindLabel(kind: FleetAccountView['kind']): string {
   if (kind === 'claude_oauth') return 'Claude subscription';
   if (kind === 'codex_oauth') return 'ChatGPT subscription';
+  if (kind === 'antigravity_login') return 'Google Antigravity subscription';
+  if (kind === 'gemini_key') return 'Gemini API key';
   return 'API key';
 }
 

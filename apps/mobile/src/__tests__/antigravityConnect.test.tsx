@@ -1,23 +1,122 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { AntigravitySignIn } from '../features/agents/connect/AntigravitySignIn';
-const mockStart = jest.fn(async () => ({ loginId: 'login', url: 'https://accounts.google.com/test' }));
-const mockComplete = jest.fn(async () => ({ accountId: 'account' }));
-const mockCancel = jest.fn(async () => undefined);
-const mockOpen = jest.fn(async () => undefined);
-jest.mock('@talyn/client/native', () => ({ cloudProviders: {
-  startAntigravitySignIn: (...args: unknown[]) => mockStart(...args as []),
-  completeAntigravitySignIn: (...args: unknown[]) => mockComplete(...args as []),
-  cancelAntigravitySignIn: (...args: unknown[]) => mockCancel(...args as []),
-} }));
-jest.mock('expo-web-browser', () => ({ openBrowserAsync: (...args: unknown[]) => mockOpen(...args as []) }));
+import type { FleetAccountView, FleetAccountsResponse } from '@talyn/shared';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
-it('opens Google and completes the pasted code in the app', async () => {
-  const connected = jest.fn();
-  render(<AntigravitySignIn workspaceId="workspace" onConnected={connected} />);
-  fireEvent.press(screen.getByText('Sign in to Google Antigravity'));
-  fireEvent.changeText(await screen.findByLabelText('Code from Google'), 'manual-code');
-  fireEvent.press(screen.getByText('Finish sign-in'));
-  await waitFor(() => expect(connected).toHaveBeenCalledWith('account'));
-  expect(mockOpen).toHaveBeenCalledWith('https://accounts.google.com/test');
-  expect(mockComplete).toHaveBeenCalledWith('workspace', 'login', 'manual-code');
+import { AgentsScreen } from '../features/agents/AgentsScreen';
+import { ConnectAgentPanel } from '../features/agents/connect/ConnectAgentSheet';
+
+const mockStart = jest.fn();
+const mockComplete = jest.fn();
+const mockCancel = jest.fn();
+const mockAdd = jest.fn();
+const mockOpen = jest.fn();
+const mockLoad = jest.fn(async () => undefined);
+const mockRefresh = jest.fn(async () => undefined);
+let mockEnabled = true;
+let mockAccounts: FleetAccountsResponse = { accounts: [], switchAtPercent: 90,
+  active: { claude: null, codex: null, antigravity: null } };
+
+jest.mock('@talyn/client/native', () => ({
+  ...jest.requireActual('@talyn/client/native'),
+  cloudProviders: {
+    startAntigravitySignIn: (...args: unknown[]) => mockStart(...args),
+    completeAntigravitySignIn: (...args: unknown[]) => mockComplete(...args),
+    cancelAntigravitySignIn: (...args: unknown[]) => mockCancel(...args),
+    fleetAccounts: { list: jest.fn(), add: (...args: unknown[]) => mockAdd(...args), rename: jest.fn() },
+  },
+}));
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: (...args: unknown[]) => mockOpen(...args) }));
+jest.mock('../lib/features', () => ({ useFeatures: () => ({ antigravity: mockEnabled }) }));
+jest.mock('../auth/AuthProvider', () => ({
+  useMobileRuntime: () => ({ workflow: { load: mockLoad } }),
+  useWorkspace: () => ({ selected: 'workspace' }),
+  useNetwork: () => 'online',
+}));
+jest.mock('../workflow/hooks', () => ({ useResource: (key: string) => ({ status: 'ready',
+  data: key === 'providers' ? [{ type: 'selfhosted', displayName: 'Talyn Fleet', connectedAgents: [], reauthAgents: [] }] : { id: 'workspace', settings: {} },
+  refresh: mockRefresh }) }));
+jest.mock('../features/more/useRemote', () => ({ useRemote: () => ({ data: mockAccounts, status: 'ready', refresh: mockRefresh, refreshing: false }) }));
+jest.mock('../features/more/Page', () => ({
+  Page: ({ children }: { children: React.ReactNode }) => children,
+  Fact: () => null, Loading: () => null, WebRow: () => null,
+}));
+jest.mock('expo-router', () => ({ Link: ({ children }: { children: React.ReactNode }) => children }));
+
+const account = (id: string, kind: FleetAccountView['kind'], needsReauth = false): FleetAccountView => ({
+  id, agent: 'antigravity', kind, label: id, priority: id === 'Subscription' ? 0 : 1,
+  needsReauth, held: null, usage: null, over: false,
+});
+
+beforeEach(() => {
+  jest.clearAllMocks(); mockEnabled = true;
+  mockAccounts = { accounts: [], switchAtPercent: 90, active: { claude: null, codex: null, antigravity: null } };
+  mockStart.mockResolvedValue({ loginId: 'login', url: 'https://accounts.google.com/test' });
+  mockComplete.mockResolvedValue({ accountId: 'account' });
+  mockCancel.mockResolvedValue(undefined); mockAdd.mockResolvedValue(account('account', 'gemini_key'));
+  mockOpen.mockResolvedValue(undefined);
+});
+
+describe('Google Antigravity on mobile', () => {
+  it('shows the section and both account kinds with reconnect state', async () => {
+    mockAccounts.accounts = [account('Subscription', 'antigravity_login', true), account('Key', 'gemini_key')];
+    mockAccounts.active.antigravity = 'Subscription';
+    await render(<AgentsScreen />);
+    expect(screen.getByText('Google Antigravity')).toBeTruthy();
+    expect(screen.getByText('Subscription')).toBeTruthy();
+    expect(screen.getByText('Google Antigravity subscription')).toBeTruthy();
+    expect(screen.getByText('Key')).toBeTruthy();
+    expect(screen.getByText('Gemini API key')).toBeTruthy();
+    expect(screen.getByText('Reconnect needed')).toBeTruthy();
+    expect(screen.getByText('Add another Google Antigravity account')).toBeTruthy();
+  });
+
+  it('shows both methods in the add flow', async () => {
+    await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
+    expect(screen.getByText('Sign in with Google (subscription)')).toBeTruthy();
+    expect(screen.getByText('Use a Gemini API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Gemini API key')).toBeNull();
+  });
+
+  it('opens both methods from the account list', async () => {
+    await render(<AgentsScreen />);
+    await act(async () => { fireEvent.press(screen.getByText('Add Google Antigravity account')); });
+    expect(screen.getByText('Sign in with Google (subscription)')).toBeTruthy();
+    expect(screen.getByText('Use a Gemini API key')).toBeTruthy();
+  });
+
+  it('shows the URL and finishes with the pasted code', async () => {
+    await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
+    await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
+    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(await screen.findByText('https://accounts.google.com/test')).toBeTruthy();
+    await act(async () => { fireEvent.changeText(screen.getByLabelText('Code from Google'), 'manual-code'); });
+    await act(async () => { fireEvent.press(screen.getByText('Finish sign-in')); });
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledWith('workspace', 'login', 'manual-code'));
+    expect(mockOpen).toHaveBeenCalledWith('https://accounts.google.com/test');
+  });
+
+  it('connects a Gemini API key', async () => {
+    await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
+    await act(async () => { fireEvent.press(screen.getByText('Use a Gemini API key')); });
+    await act(async () => { fireEvent.changeText(screen.getByLabelText('Gemini API key'), ' gemini-key '); });
+    await act(async () => { fireEvent.press(screen.getByText('Connect Gemini API key')); });
+    await waitFor(() => expect(mockAdd).toHaveBeenCalledWith('workspace', 'antigravity', 'gemini_key', 'gemini-key'));
+  });
+
+  it('shows a sign-in error inside the flow', async () => {
+    mockStart.mockRejectedValue(new Error('Could not start sign-in'));
+    await render(<ConnectAgentPanel agent="antigravity" add onConnected={jest.fn()} />);
+    await act(async () => { fireEvent.press(screen.getByText('Sign in with Google (subscription)')); });
+    await act(async () => { fireEvent.press(screen.getByText('Sign in to Google Antigravity')); });
+    expect(await screen.findByText('Could not start sign-in')).toBeTruthy();
+    expect(screen.getByText('Back')).toBeTruthy();
+  });
+
+  it('hides the section and flow when the flag is off', async () => {
+    mockEnabled = false;
+    mockAccounts.accounts = [account('Subscription', 'antigravity_login')];
+    await render(<AgentsScreen />);
+    expect(screen.queryByText('Google Antigravity')).toBeNull();
+    expect(screen.queryByText('Subscription')).toBeNull();
+    expect(screen.queryByText('Add Google Antigravity account')).toBeNull();
+  });
 });

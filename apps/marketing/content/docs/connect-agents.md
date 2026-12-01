@@ -70,9 +70,11 @@ Talyn shows a notice when an account needs to be signed in again. Failed turns t
 Google Antigravity is available behind the `antigravity` feature flag. It supports sessions only.
 Tasks, schedules, automations, and code review require Claude or Codex.
 
-In Settings, select **Google Antigravity (subscription)**. Open the sign-in URL, sign in, and paste the code into Talyn.
+In Settings, open **Google Antigravity** and select **Add Google Antigravity account**.
+Select **Sign in with Google (subscription)**. Open the sign-in URL, then paste the code into Talyn.
 Select **Finish sign-in**. The same steps apply on web, desktop, and mobile.
-You can also connect a **Gemini API key**. That option uses metered API access and needs live verification.
+You can select **Use a Gemini API key** instead. That option uses metered API access and needs live verification.
+Connected accounts appear in the Google Antigravity list. You can rename, move, or remove each account.
 
 The official CLI runs your own sign-in in your own boxes.
 Talyn stores the CLI's login encrypted and never uses it itself.
