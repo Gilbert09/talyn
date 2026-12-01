@@ -9,7 +9,7 @@ const step = (payload: object) => JSON.stringify({ event: 'step_update', step_up
 describe('Antigravity runtime', () => {
   it('builds unattended and resumed argv without a shell', () => {
     expect(buildAntigravityArgv({ prompt: 'hello; $(secret)', model: 'gemini-4-hydrogen-low', effort: 'high', resumeSessionId: 'conversation' })).toEqual([
-      'agy', '-p', 'hello; $(secret)', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-4-hydrogen-low', '--conversation', 'conversation', '--effort', 'high',
+      'agy', '-p', 'hello; $(secret)', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-4-hydrogen-low', '--conversation', 'conversation',
     ]);
   });
   it.each(['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-neon-xhigh', 'gemini-4-carbon-xhigh'])(

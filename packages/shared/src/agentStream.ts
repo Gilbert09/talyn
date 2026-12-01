@@ -696,7 +696,8 @@ export function buildAntigravityArgv(opts: Pick<ClaudeArgvOptions, 'prompt' | 'm
   const argv = [opts.binary ?? 'agy', '-p', opts.prompt, '--output-format', 'stream-json', '--dangerously-skip-permissions'];
   if (opts.model) argv.push('--model', opts.model);
   if (opts.resumeSessionId) argv.push('--conversation', opts.resumeSessionId);
-  if (opts.effort) argv.push('--effort', opts.effort);
+  // Every Antigravity model id carries its effort (gemini-4-neon-xhigh), and agy
+  // refuses --effort beside one: "--effort is not supported for model ...".
   if (opts.planMode) argv.push('--mode', 'plan');
   return argv;
 }
