@@ -119,9 +119,10 @@ export function MyPRsPanel() {
     activeCriteria,
   ]);
 
+  // The search box has its own clear button, so a search term alone does not
+  // show Clear. Clear still empties the search box with the other filters.
   const anyFilterActive =
     repoFilter !== 'all' ||
-    search.trim().length > 0 ||
     needsAttention ||
     needsReview ||
     readyToMerge ||

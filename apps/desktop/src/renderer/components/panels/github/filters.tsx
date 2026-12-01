@@ -65,8 +65,9 @@ export function ToggleChip({
 
 /**
  * Reset every filter on the page at once — the repo dropdown, the toggles, the
- * saved-filter chips, and the search box. Hidden while nothing is filtering, so
- * the bar doesn't carry a control that would do nothing.
+ * saved-filter chips, and the search box. Hidden while no filter other than the
+ * search is on: the search box has its own clear button, and a button that
+ * shows on each keystroke moves the toolbar.
  */
 export function ClearFiltersButton({ active, onClear }: { active: boolean; onClear: () => void }) {
   if (!active) return null;
