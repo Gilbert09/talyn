@@ -29,7 +29,7 @@ export interface ContextAttentionCounts {
 }
 
 /** What a counted session waits on me for. */
-export type ContextAttentionReason = 'failed' | 'reply' | 'plan' | 'conflict';
+export type ContextAttentionReason = 'failed' | 'reply' | 'plan';
 
 export interface AttentionSessionInput {
   kind: WorkbenchKind | string;
@@ -44,18 +44,16 @@ export interface AttentionSessionInput {
    * message from a person).
    */
   chats: { id?: string; status: WorkbenchChatStatus | string; queued: number; turnCount?: number; planPending?: boolean }[];
-  /**
-   * The linked pull request. `mergeable` is GitHub's word ('CONFLICTING', 'MERGEABLE', 'UNKNOWN').
-   * `id` and `headSha` name the alert in {@link sessionAttentionKey}.
-   */
-  pr: { id?: string; state: string; mergeable: string | null; headSha?: string | null } | null;
 }
 
 /**
  * True when a session waits on me. It is the server's half of the sidebar's
- * `sessionState`: a failure, a question for me, a plan that waits for my
- * approval, or a pull request with conflicts. The sidebar also counts an unread reply, but read state is kept
+ * `sessionState`: a failure, a question for me, or a plan that waits for my
+ * approval. The sidebar also counts an unread reply, but read state is kept
  * only in the open app, so the server cannot know it.
+ *
+ * A pull request with conflicts does not count. The agent can resolve
+ * conflicts, and the sidebar row already shows them.
  *
  * Live work wins over a question, as in the sidebar: a session with a running
  * turn shows as working.
@@ -68,7 +66,7 @@ export function sessionNeedsAttention(session: AttentionSessionInput): boolean {
  * A name for what the session waits on me for, or null when it waits on
  * nothing. Opening the session does not clear it: the session counts until
  * the key goes null. A new alert has a new key: a question in a later turn
- * has a new turn count, and conflicts after a push have a new head.
+ * has a new turn count.
  */
 export function sessionAttentionKey(session: AttentionSessionInput): string | null {
   if (session.archivedAt) return null;
@@ -82,10 +80,6 @@ export function sessionAttentionKey(session: AttentionSessionInput): string | nu
   if (asking.length > 0) return chatKey('reply', asking);
   const planning = session.chats.filter((c) => c.planPending && c.status === 'idle');
   if (planning.length > 0) return chatKey('plan', planning);
-  if (session.kind === 'thread') return null;
-  if (session.pr?.state === 'open' && session.pr.mergeable === 'CONFLICTING') {
-    return `conflict:${session.pr.id ?? ''}:${session.pr.headSha ?? ''}`;
-  }
   return null;
 }
 
@@ -95,7 +89,6 @@ export function attentionReason(key: string | null): ContextAttentionReason | nu
   const head = key.split(':', 1)[0];
   if (head === 'reply') return 'reply';
   if (head === 'plan') return 'plan';
-  if (head === 'conflict') return 'conflict';
   return 'failed';
 }
 
@@ -104,7 +97,7 @@ export function attentionReason(key: string | null): ContextAttentionReason | nu
  * The hover card shows it, so a person does not have to open the session to
  * find out.
  */
-export function attentionReasonText(reason: ContextAttentionReason, prNumber?: number | null): string {
+export function attentionReasonText(reason: ContextAttentionReason): string {
   switch (reason) {
     case 'failed':
       return 'The session or one of its chats failed. Open it to see the error, then retry.';
@@ -112,8 +105,6 @@ export function attentionReasonText(reason: ContextAttentionReason, prNumber?: n
       return 'The agent asked you a question. Open the session to answer it.';
     case 'plan':
       return 'The agent wrote a plan. Open the session to approve it or ask for changes.';
-    case 'conflict':
-      return `${prNumber ? `#${prNumber}` : 'The pull request'} has merge conflicts with its base branch. Resolve them, or ask the agent to.`;
   }
 }
 

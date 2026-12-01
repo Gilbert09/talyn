@@ -249,7 +249,6 @@ describe('session hover card', () => {
   });
 
   it.each([
-    ['conflict', '#134522 has merge conflicts with its base branch'],
     ['failed', 'failed. Open it to see the error'],
     ['reply', 'The agent asked you a question'],
     ['plan', 'The agent wrote a plan'],
@@ -359,15 +358,15 @@ describe('space session hover card', () => {
   });
 
   it('says why a space session needs you', async () => {
-    useContextAttentionStore.setState({ counts: { workspaces: { ws1: 1 }, spaces: { sp1: 1 }, sessions: { s1: 'conflict' } } });
+    useContextAttentionStore.setState({ counts: { workspaces: { ws1: 1 }, spaces: { sp1: 1 }, sessions: { s1: 'reply' } } });
     render(
-      <SpaceSessionHoverCard row={spaceRow} state={{ kind: 'pr_attention', label: '#9 has conflicts' }}>
+      <SpaceSessionHoverCard row={spaceRow} state={{ kind: 'needs_reply', label: 'Waiting for your answer' }}>
         <button type="button">row</button>
       </SpaceSessionHoverCard>
     );
     await hover(screen.getByText('row'));
     expect(document.querySelector('[data-attr="session-glance-needs-you"]')!.textContent).toContain(
-      '#9 has merge conflicts with its base branch'
+      'The agent asked you a question'
     );
   });
 });

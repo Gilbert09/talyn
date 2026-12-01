@@ -202,7 +202,6 @@ export function useContextAttention(enabled: boolean, refreshKey: string): Conte
 export function clientAttentionKey(
   workbench: Pick<Workbench, 'kind' | 'status' | 'sandboxState' | 'archivedAt'>,
   chats: Pick<WorkbenchChat, 'id' | 'status' | 'queuedMessages'>[],
-  pr: { state: string; summary: { mergeable?: string | null } } | null,
 ): string | null {
   const key = sessionAttentionKey({
     kind: workbench.kind ?? 'session',
@@ -210,7 +209,6 @@ export function clientAttentionKey(
     sandboxState: workbench.sandboxState,
     archivedAt: workbench.archivedAt,
     chats: chats.map((c) => ({ id: c.id, status: c.status, queued: c.queuedMessages?.length ?? 0 })),
-    pr: pr ? { state: pr.state, mergeable: pr.summary.mergeable ?? null } : null,
   });
   return key ?? (chats.some((c) => c.status === 'running') ? 'busy' : null);
 }

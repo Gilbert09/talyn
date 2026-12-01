@@ -30,7 +30,6 @@ const BASE: AttentionSessionInput = {
   sandboxState: 'running',
   archivedAt: null,
   chats: [{ status: 'idle', queued: 0 }],
-  pr: null,
 };
 
 describe('sessionNeedsAttention', () => {
@@ -46,12 +45,6 @@ describe('sessionNeedsAttention', () => {
     ['a question while the box starts', { status: 'provisioning', chats: [{ status: 'awaiting_input', queued: 0 }] }, false],
     ['a question while the sandbox is created', { sandboxState: 'creating', chats: [{ status: 'awaiting_input', queued: 0 }] }, false],
     ['a running turn', { chats: [{ status: 'running', queued: 0 }] }, false],
-    ['an open PR with conflicts', { pr: { state: 'open', mergeable: 'CONFLICTING' } }, true],
-    ['an open mergeable PR', { pr: { state: 'open', mergeable: 'MERGEABLE' } }, false],
-    ['an open PR not yet evaluated', { pr: { state: 'open', mergeable: null } }, false],
-    ['a merged PR that once had conflicts', { pr: { state: 'merged', mergeable: 'CONFLICTING' } }, false],
-    ['a conflicting PR while a turn runs', { pr: { state: 'open', mergeable: 'CONFLICTING' }, chats: [{ status: 'running', queued: 0 }] }, false],
-    ['a thread with a conflicting PR', { kind: 'thread', pr: { state: 'open', mergeable: 'CONFLICTING' } }, false],
     ['a thread with a question', { kind: 'thread', chats: [{ status: 'awaiting_input', queued: 0 }] }, true],
     ['a plan that waits for approval', { chats: [{ status: 'idle', queued: 0, planPending: true }] }, true],
     ['a plan while another chat works', { chats: [{ status: 'idle', queued: 0, planPending: true }, { status: 'running', queued: 0 }] }, false],
@@ -84,10 +77,6 @@ describe('sessionAttentionKey', () => {
     ['two plans, in a stable order', { chats: [plan('c2', 1), plan('c1', 3)] }, 'plan:c1@3,c2@1'],
     ['a question wins over a plan', { chats: [plan('c1'), chat('c2', 'awaiting_input', 2)] }, 'reply:c2@2'],
     ['a failure wins over a plan', { chats: [plan('c1'), chat('c2', 'error', 2)] }, 'chat_error:c2@2'],
-    ['a plan wins over a conflicting PR', { chats: [plan('c1')], pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING', headSha: 'abc' } }, 'plan:c1@1'],
-    ['a conflicting PR', { pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING', headSha: 'abc' } }, 'conflict:pr1:abc'],
-    ['a conflicting PR with no head yet', { pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING' } }, 'conflict:pr1:'],
-    ['a mergeable PR', { pr: { id: 'pr1', state: 'open', mergeable: 'MERGEABLE', headSha: 'abc' } }, null],
     ['a chat with no id or turn count', { chats: [{ status: 'awaiting_input', queued: 0 }] }, 'reply:@0'],
     ['an archived session', { archivedAt: new Date(), status: 'error' }, null],
   ])('%s', (_label, patch, expected) => {
@@ -98,11 +87,6 @@ describe('sessionAttentionKey', () => {
     ['a question in a later turn', { chats: [chat('c1', 'awaiting_input', 1)] }, { chats: [chat('c1', 'awaiting_input', 2)] }],
     ['a question in another chat', { chats: [chat('c1', 'awaiting_input')] }, { chats: [chat('c2', 'awaiting_input')] }],
     ['a failure in a later turn', { chats: [chat('c1', 'error', 1)] }, { chats: [chat('c1', 'error', 2)] }],
-    [
-      'conflicts again after a push',
-      { pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING', headSha: 'a' } },
-      { pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING', headSha: 'b' } },
-    ],
     ['a question after a failure', { chats: [chat('c1', 'error')] }, { chats: [chat('c1', 'awaiting_input')] }],
     ['a plan in a later turn', { chats: [plan('c1', 1)] }, { chats: [plan('c1', 2)] }],
     ['a question after a plan', { chats: [plan('c1', 1)] }, { chats: [chat('c1', 'awaiting_input', 1)] }],
@@ -121,14 +105,14 @@ describe('countContextAttention', () => {
       countContextAttention([
         { id: 'a', workspaceId: 'ws1', spaceId: null, reason: 'reply' },
         { id: 'b', workspaceId: 'ws1', spaceId: 'sp1', reason: 'failed' },
-        { id: 'c', workspaceId: 'ws2', spaceId: 'sp1', reason: 'conflict' },
+        { id: 'c', workspaceId: 'ws2', spaceId: 'sp1', reason: 'plan' },
         { id: 'd', workspaceId: 'ws2', spaceId: 'sp2', reason: 'reply' },
       ]),
     ).toEqual({
       workspaces: { ws1: 2, ws2: 2 },
       spaces: { sp1: 2, sp2: 1 },
       workspaceSpaces: { ws1: { sp1: 1 }, ws2: { sp1: 1, sp2: 1 } },
-      sessions: { a: 'reply', b: 'failed', c: 'conflict', d: 'reply' },
+      sessions: { a: 'reply', b: 'failed', c: 'plan', d: 'reply' },
     });
   });
 
@@ -146,8 +130,6 @@ describe('attentionReason', () => {
     ['reply:c1@2', 'reply'],
     ['reply:@0', 'reply'],
     ['plan:c1@2', 'plan'],
-    ['conflict:pr1:abc', 'conflict'],
-    ['conflict:pr1:', 'conflict'],
   ])('%s -> %s', (key, reason) => {
     expect(attentionReason(key)).toBe(reason);
   });
@@ -158,35 +140,23 @@ describe('attentionReason', () => {
       { chats: [{ id: 'c1', status: 'error', queued: 0, turnCount: 1 }] },
       { chats: [{ id: 'c1', status: 'awaiting_input', queued: 0, turnCount: 1 }] },
       { chats: [{ id: 'c1', status: 'idle', queued: 0, turnCount: 1, planPending: true }] },
-      { pr: { id: 'pr1', state: 'open', mergeable: 'CONFLICTING', headSha: 'a' } },
     ];
     expect(inputs.map((patch) => attentionReason(sessionAttentionKey({ ...BASE, ...patch })))).toEqual([
       'failed',
       'failed',
       'reply',
       'plan',
-      'conflict',
     ]);
   });
 });
 
 describe('attentionReasonText', () => {
-  it.each<[ContextAttentionReason, number | null | undefined, RegExp]>([
-    ['failed', undefined, /failed\. Open it to see the error/],
-    ['reply', 42, /asked you a question/],
-    ['plan', null, /wrote a plan\. Open the session to approve it/],
-    ['conflict', 42, /^#42 has merge conflicts with its base branch/],
-    ['conflict', null, /^The pull request has merge conflicts/],
-    ['conflict', undefined, /^The pull request has merge conflicts/],
-    ['conflict', 0, /^The pull request has merge conflicts/],
-  ])('%s with PR %s', (reason, prNumber, expected) => {
-    expect(attentionReasonText(reason, prNumber)).toMatch(expected);
-  });
-
-  it('mentions the PR number only for conflicts', () => {
-    for (const reason of ['failed', 'reply', 'plan'] as const) {
-      expect(attentionReasonText(reason, 42)).not.toContain('#42');
-    }
+  it.each<[ContextAttentionReason, RegExp]>([
+    ['failed', /failed\. Open it to see the error/],
+    ['reply', /asked you a question/],
+    ['plan', /wrote a plan\. Open the session to approve it/],
+  ])('%s', (reason, expected) => {
+    expect(attentionReasonText(reason)).toMatch(expected);
   });
 });
 
@@ -300,10 +270,10 @@ describe('contextAttention (pglite)', () => {
     await session('theirs', { workspaceId: 'ws-other', chats: [{ status: 'awaiting_input' }] });
 
     expect(await contextAttention(db, OWNER)).toEqual({
-      workspaces: { ws1: 4, ws2: 1 },
+      workspaces: { ws1: 3, ws2: 1 },
       spaces: { sp1: 1 },
       workspaceSpaces: { ws1: { sp1: 1 } },
-      sessions: { question: 'reply', failed: 'failed', conflict: 'conflict', 'in-space': 'reply', 'ws2-thread': 'failed' },
+      sessions: { question: 'reply', failed: 'failed', 'in-space': 'reply', 'ws2-thread': 'failed' },
     });
   });
 
@@ -418,11 +388,10 @@ describe('contextAttention (pglite)', () => {
       db.update(chatsTable).set(patch).where(eq(chatsTable.id, id));
     const sessionKeys = async () => (await contextAttention(db, OWNER)).sessions;
 
-    it.each<[string, Parameters<typeof session>[1], string, 'failed' | 'reply' | 'conflict']>([
+    it.each<[string, Parameters<typeof session>[1], string, 'failed' | 'reply']>([
       ['a question', { chats: [{ status: 'awaiting_input' }] }, 'reply:s1-chat-0@1', 'reply'],
       ['a failed start', { status: 'error' }, 'error', 'failed'],
       ['a failed chat', { chats: [{ status: 'error' }] }, 'chat_error:s1-chat-0@1', 'failed'],
-      ['a conflicting PR', { pullRequestId: 'pr-conflict' }, 'conflict:pr-conflict:', 'conflict'],
       ['a question in a space', { spaceId: 'sp1', chats: [{ status: 'awaiting_input' }] }, 'reply:s1-chat-0@1', 'reply'],
     ])('ignores a stored "seen" key for %s', async (_label, opts, key, reason) => {
       await session('s1', opts);
@@ -451,12 +420,6 @@ describe('contextAttention (pglite)', () => {
       expect(await sessionKeys()).toEqual({});
     });
 
-    it('stops counting conflicts when the PR merges cleanly again', async () => {
-      await session('s1', { pullRequestId: 'pr-conflict' });
-      expect(await sessionKeys()).toEqual({ s1: 'conflict' });
-      await db.update(prTable).set({ lastSummary: { mergeable: 'MERGEABLE', headSha: 'b' } as never }).where(eq(prTable.id, 'pr-conflict'));
-      expect(await sessionKeys()).toEqual({});
-    });
   });
 
   it('leaves the big jsonb columns in Postgres', () => {

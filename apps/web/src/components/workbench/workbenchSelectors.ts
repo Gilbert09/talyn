@@ -117,7 +117,6 @@ export function sidebarSessionStates(
         sources.backgrounds[workbench.id],
       ),
       sources.attention?.[workbench.id],
-      resolvedPr?.number,
     );
     states.set(workbench.id, state);
     if (isActiveSessionState(state) || (!resolvedPr && Boolean(workbench.pullRequestId))) activeIds.add(workbench.id);

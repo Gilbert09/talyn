@@ -145,29 +145,27 @@ describe('spaceSessionState', () => {
 describe('withServerAttention', () => {
   const state = (kind: SessionStateKind, label: string = kind): SessionState => ({ kind, label });
 
-  it.each<[string, SessionState, Parameters<typeof withServerAttention>[1], number | null, SessionState]>([
-    ['no reason keeps the state', state('idle'), undefined, null, state('idle')],
-    ['a question on an idle row', state('idle'), 'reply', null, { kind: 'needs_reply', label: 'Waiting for your answer' }],
-    ['a question on an unread row', state('needs_reply', 'New reply'), 'reply', null, { kind: 'needs_reply', label: 'Waiting for your answer' }],
-    ['a question on an open PR row', state('pr_waiting'), 'reply', 5, { kind: 'needs_reply', label: 'Waiting for your answer' }],
-    ['a failure on an idle row', state('idle'), 'failed', null, { kind: 'failed', label: 'Failed: open it to see why' }],
-    ['a failure on a merged row', state('merged'), 'failed', 5, { kind: 'failed', label: 'Failed: open it to see why' }],
-    ['conflicts on an open PR row', state('pr_waiting'), 'conflict', 12, { kind: 'pr_attention', label: '#12 has conflicts' }],
-    ['conflicts with no PR number', state('pr_waiting'), 'conflict', null, { kind: 'pr_attention', label: 'The pull request has conflicts' }],
-    ['conflicts the row already shows', state('pr_attention', '#12 has conflicts'), 'conflict', 12, state('pr_attention', '#12 has conflicts')],
-    ['a failure the row already shows', state('failed', 'A chat failed'), 'reply', null, state('failed', 'A chat failed')],
-    ['live work wins over an old question', state('working'), 'reply', null, state('working')],
-    ['a starting box wins over old conflicts', state('starting'), 'conflict', 3, state('starting')],
-    ['a plan on an idle row', state('idle'), 'plan', null, { kind: 'needs_reply', label: 'A plan waits for your approval' }],
-    ['a plan on an open PR row', state('pr_waiting'), 'plan', 7, { kind: 'needs_reply', label: 'A plan waits for your approval' }],
-    ['live work wins over an old plan', state('working'), 'plan', null, state('working')],
-    ['a failure the row shows wins over a plan', state('failed', 'A chat failed'), 'plan', null, state('failed', 'A chat failed')],
-    ['an unknown reason keeps the row', state('pr_waiting', '#4 open'), 'later' as never, 4, state('pr_waiting', '#4 open')],
-  ])('%s', (_label, given, reason, prNumber, expected) => {
-    expect(withServerAttention(given, reason, prNumber)).toEqual(expected);
+  it.each<[string, SessionState, Parameters<typeof withServerAttention>[1], SessionState]>([
+    ['no reason keeps the state', state('idle'), undefined, state('idle')],
+    ['a question on an idle row', state('idle'), 'reply', { kind: 'needs_reply', label: 'Waiting for your answer' }],
+    ['a question on an unread row', state('needs_reply', 'New reply'), 'reply', { kind: 'needs_reply', label: 'Waiting for your answer' }],
+    ['a question on an open PR row', state('pr_waiting'), 'reply', { kind: 'needs_reply', label: 'Waiting for your answer' }],
+    ['a failure on an idle row', state('idle'), 'failed', { kind: 'failed', label: 'Failed: open it to see why' }],
+    ['a failure on a merged row', state('merged'), 'failed', { kind: 'failed', label: 'Failed: open it to see why' }],
+    ['a failure the row already shows', state('failed', 'A chat failed'), 'reply', state('failed', 'A chat failed')],
+    ['live work wins over an old question', state('working'), 'reply', state('working')],
+    ['a starting box wins over an old question', state('starting'), 'reply', state('starting')],
+    ["an older server's conflicts keep the row", state('pr_waiting', '#12 open'), 'conflict' as never, state('pr_waiting', '#12 open')],
+    ['a plan on an idle row', state('idle'), 'plan', { kind: 'needs_reply', label: 'A plan waits for your approval' }],
+    ['a plan on an open PR row', state('pr_waiting'), 'plan', { kind: 'needs_reply', label: 'A plan waits for your approval' }],
+    ['live work wins over an old plan', state('working'), 'plan', state('working')],
+    ['a failure the row shows wins over a plan', state('failed', 'A chat failed'), 'plan', state('failed', 'A chat failed')],
+    ['an unknown reason keeps the row', state('pr_waiting', '#4 open'), 'later' as never, state('pr_waiting', '#4 open')],
+  ])('%s', (_label, given, reason, expected) => {
+    expect(withServerAttention(given, reason)).toEqual(expected);
   });
 
-  it.each(['reply', 'plan', 'failed', 'conflict'] as const)('puts an idle row flagged for %s in the active group', (reason) => {
+  it.each(['reply', 'plan', 'failed'] as const)('puts an idle row flagged for %s in the active group', (reason) => {
     expect(isActiveSessionState(withServerAttention(state('idle'), reason))).toBe(true);
   });
 });
@@ -227,17 +225,12 @@ describe('code review of the pull request', () => {
     expect(sessionState(WB, [], {}, reviewed('reviewing')).unread).toBeUndefined();
   });
 
-  it('keeps a running review and its unread flag over server conflicts', () => {
-    const running: SessionState = { kind: 'code_review', label: '#7: code review running (looking for problems)', unread: true };
-    expect(withServerAttention(running, 'conflict', 7)).toBe(running);
-  });
-
   it.each([
     ['reply', 'needs_reply'],
     ['plan', 'needs_reply'],
     ['failed', 'failed'],
   ] as const)('lets server %s attention win over a running review', (reason, kind) => {
-    expect(withServerAttention({ kind: 'code_review', label: 'x' }, reason, 7).kind).toBe(kind);
+    expect(withServerAttention({ kind: 'code_review', label: 'x' }, reason).kind).toBe(kind);
   });
 
   it('puts a session with a running review in the active group', () => {

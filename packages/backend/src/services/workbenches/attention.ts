@@ -8,7 +8,6 @@ import {
 } from '@talyn/shared';
 import { getPoolDbClient, type Database } from '../../db/client.js';
 import {
-  pullRequests as prTable,
   workbenchChats as chatsTable,
   workbenchSearchText as searchTextTable,
   workbenches as workbenchesTable,
@@ -20,9 +19,8 @@ import {
  * space their sessions are in, how many live sessions wait on them. A session
  * counts until the thing it waits on is resolved. Opening it does not clear it.
  *
- * Two narrow reads. Neither ships `settings`, the queued prompts or the PR
- * summary blob: the rail asks every 30 seconds, so the egress rule in
- * CLAUDE.md applies.
+ * Two narrow reads. Neither ships `settings` or the queued prompts: the rail
+ * asks every 30 seconds, so the egress rule in CLAUDE.md applies.
  */
 
 /** The caller's live sessions. `workbenchId` narrows it to one session. */
@@ -36,14 +34,9 @@ export function attentionSessionsQuery(db: Database, ownerId: string, workbenchI
       status: workbenchesTable.status,
       sandboxState: workbenchesTable.sandboxState,
       archivedAt: workbenchesTable.archivedAt,
-      prId: prTable.id,
-      prState: prTable.state,
-      prMergeable: sql<string | null>`${prTable.lastSummary} ->> 'mergeable'`,
-      prHeadSha: sql<string | null>`${prTable.lastSummary} ->> 'headSha'`,
     })
     .from(workbenchesTable)
     .innerJoin(workspacesTable, eq(workspacesTable.id, workbenchesTable.workspaceId))
-    .leftJoin(prTable, eq(prTable.id, workbenchesTable.pullRequestId))
     .where(
       and(
         eq(workspacesTable.ownerId, ownerId),
@@ -125,7 +118,6 @@ async function attentionKeys(
       sandboxState: s.sandboxState,
       archivedAt: s.archivedAt,
       chats: chats.get(s.id) ?? [],
-      pr: s.prState ? { id: s.prId ?? undefined, state: s.prState, mergeable: s.prMergeable, headSha: s.prHeadSha } : null,
     }),
   }));
 }

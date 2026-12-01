@@ -296,7 +296,7 @@ function ThreadChildRow({
   const pr = sessionPr(session, row);
   const background = useBackground(session.id);
   const attention = useAttentionReason(session.id);
-  const state = withServerAttention(sessionState(session, chats ?? [], unread, pr, false, background), attention, pr?.number);
+  const state = withServerAttention(sessionState(session, chats ?? [], unread, pr, false, background), attention);
   const repo = session.repoFullName.split('/').pop() || session.repoFullName;
   const splitOn = useWorkspaceStore((s) => splitViewOffered(s.features));
   return (
@@ -340,7 +340,7 @@ function SpaceThreadChildRow({
   onSelect: () => void;
 }) {
   const attention = useAttentionReason(row.id);
-  const state = withServerAttention(spaceSessionState(row), attention, row.pullRequest?.number);
+  const state = withServerAttention(spaceSessionState(row), attention);
   const repo = row.repoFullName.split('/').pop() || row.repoFullName;
   const name = row.title || row.name;
   const prState = row.pullRequest?.state === 'merged' || row.pullRequest?.state === 'closed' ? row.pullRequest.state : 'open';

@@ -24,7 +24,6 @@ import { useSelectedChat, useWorkbenchOps, useWorkbenchPr } from './workbenchSel
 import { maybeHandleBillingLimit } from '../../stores/billing';
 import { useWorkbenchBackgroundLoad } from '../../hooks/useSessionBackground';
 import { clientAttentionKey, useAttentionRefresh } from '../../lib/contextRail';
-import { sessionPr } from '../../lib/sessionState';
 import { ImageDropOverlay, useImageDropZone } from './useComposerImages';
 
 /** The header spans the chat and right panel. Threads use WorkPanel on the right. */
@@ -39,9 +38,7 @@ export function WorkbenchView({ workbench, creation }: { workbench: Workbench; c
   const prDetailTab = useWorkbenchStore((s) => s.prDetailTab);
   const openPrDetail = useWorkbenchStore((s) => s.openPrDetail);
   const storeChats = useWorkbenchStore((s) => s.chats[workbench.id]);
-  useAttentionRefresh(
-    clientAttentionKey(workbench, storeChats ?? workbench.chats ?? [], sessionPr(workbench, pr)),
-  );
+  useAttentionRefresh(clientAttentionKey(workbench, storeChats ?? workbench.chats ?? []));
 
   // The overlay belongs to the session it was opened from.
   useEffect(() => () => openPrDetail(null), [workbench.id, openPrDetail]);

@@ -35,7 +35,7 @@ import { PRDetailSheet } from '../widgets/PRDetailSheet';
 import { PrPill, SessionStateIcon } from './WorkbenchBadges';
 import { ChatView, StatusBanner } from './WorkbenchView';
 import { WorkbenchCodeReviewBadge } from './CodeCompleteReviewCard';
-import { isArchived, useLiveThreads, useOrderedLiveWorkbenches, useSelectedChat, useWorkbenchOps, useWorkbenchPr } from './workbenchSelectors';
+import { isArchived, useLiveThreads, useOrderedLiveWorkbenches, useSelectedChat, useWorkbenchOps } from './workbenchSelectors';
 
 /**
  * Split view: several sessions side by side. Each pane is the session's
@@ -238,11 +238,8 @@ function SessionPane({
   useWorkbenchBackgroundLoad(workbench.id);
   const ops = useWorkbenchOps(workbench);
   const chat = useSelectedChat(workbench.id);
-  const pr = useWorkbenchPr(workbench);
   const storeChats = useWorkbenchStore((s) => s.chats[workbench.id]);
-  useAttentionRefresh(
-    clientAttentionKey(workbench, storeChats ?? workbench.chats ?? [], sessionPr(workbench, pr)),
-  );
+  useAttentionRefresh(clientAttentionKey(workbench, storeChats ?? workbench.chats ?? []));
 
   // A fresh read on open, as the session page does. It never wakes the sandbox.
   useEffect(() => {

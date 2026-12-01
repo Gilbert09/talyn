@@ -32,11 +32,11 @@ import { PrPill, SessionStateIcon } from './WorkbenchBadges';
  * Why the session is in "Needs you", from the context rail's last answer, or
  * null. Live work and a failure on this client win: the server's answer can be 30 seconds old.
  */
-function useNeedsYouText(id: string, state: SessionState, prNumber: number | null | undefined): string | null {
+function useNeedsYouText(id: string, state: SessionState): string | null {
   const reason: ContextAttentionReason | undefined = useAttentionReason(id);
   if (!reason || state.kind === 'working' || state.kind === 'starting') return null;
   // As in withServerAttention, a failure that this client sees wins over an older reason.
-  return attentionReasonText(state.kind === 'failed' ? 'failed' : reason, prNumber);
+  return attentionReasonText(state.kind === 'failed' ? 'failed' : reason);
 }
 
 function cardLabel(title: string, state: SessionState, needsYou: string | null): string {
@@ -107,10 +107,7 @@ export function WorkbenchHoverCard({
   children: ReactElement;
 }) {
   const title = workbenchDisplayName(workbench);
-  const pr = usePullRequestStore((s) =>
-    workbench.pullRequestId ? s.rows.find((r) => r.id === workbench.pullRequestId) : undefined
-  );
-  const needsYou = useNeedsYouText(workbench.id, state, pr?.number ?? workbench.pr?.number);
+  const needsYou = useNeedsYouText(workbench.id, state);
   return (
     <HoverCardShell
       label={cardLabel(title, state, needsYou)}
@@ -178,7 +175,7 @@ export function SpaceSessionHoverCard({
   children: ReactElement;
 }) {
   const title = row.title || row.name;
-  const needsYou = useNeedsYouText(row.id, state, row.pullRequest?.number);
+  const needsYou = useNeedsYouText(row.id, state);
   return (
     <HoverCardShell
       label={cardLabel(title, state, needsYou)}

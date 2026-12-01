@@ -82,7 +82,7 @@ export function spaceSidebarModel(input: SpaceSidebarInput): SpaceSidebarModel {
   const states = new Map<string, SessionState>();
   const activeIds = new Set<string>();
   for (const row of live) {
-    let state = own.states.get(row.id) ?? withServerAttention(spaceSessionState(row), input.attention?.[row.id], row.pullRequest?.number);
+    let state = own.states.get(row.id) ?? withServerAttention(spaceSessionState(row), input.attention?.[row.id]);
     if (row.running && !isActiveSessionState(state)) state = WORKING;
     states.set(row.id, state);
     if (isActiveSessionState(state) || viewed.has(row.id) || own.activeIds.has(row.id)) activeIds.add(row.id);
