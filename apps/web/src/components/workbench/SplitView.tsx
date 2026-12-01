@@ -20,7 +20,7 @@ import {
 } from '../ui/dropdown-menu';
 import { loadWorkbench } from '../../lib/workbenchData';
 import { clientAttentionKey, useAttentionRefresh } from '../../lib/contextRail';
-import { sessionPr, sessionState } from '../../lib/sessionState';
+import { sessionPr, sessionState, sessionStateText } from '../../lib/sessionState';
 import { loadExtraWorkbench, spacesOffered } from '../../lib/spaces';
 import { carriesSession, draggingSession, droppedSession, sessionDragProps } from '../../lib/splitView';
 import { useWorkbenchBackgroundLoad } from '../../hooks/useSessionBackground';
@@ -294,7 +294,7 @@ function PaneHeader({
       title="Drag onto another pane to move or swap"
       {...sessionDragProps(workbench.id)}
     >
-      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" title={state.label}>
+      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" title={sessionStateText(state)}>
         <SessionStateIcon state={state} />
       </span>
       <div className="flex min-w-0 flex-1 items-baseline gap-2">

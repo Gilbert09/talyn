@@ -4,7 +4,7 @@ import { workbenchDisplayName, type MemoryEntry, type MemoryEntrySummary, type W
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { clampPanelWidth } from '../../lib/workbenchLayout';
-import { sessionPr, sessionState } from '../../lib/sessionState';
+import { sessionPr, sessionState, sessionStateText } from '../../lib/sessionState';
 import { useBackground } from '../../stores/sessionBackground';
 import { memoryUseLabel, prCiLabel, threadRepositories } from '../../lib/threads';
 import { useNavigationStore } from '../../stores/navigation';
@@ -143,7 +143,7 @@ export function SessionRow({ session }: { session: Workbench }) {
           {session.branch && <span className="font-mono"> · {session.branch}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span>{archived ? 'Archived' : state.label}</span>
+          <span>{archived ? 'Archived' : sessionStateText(state)}</span>
           {pr && <PrPill number={pr.number} state={pr.state} draft={pr.summary.draft} />}
           {ci && <span className={cn(ci === 'CI failing' && 'text-destructive')}>{ci}</span>}
         </div>

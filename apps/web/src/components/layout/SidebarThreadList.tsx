@@ -2,7 +2,7 @@ import { cloneElement, useMemo, useState, type ReactElement } from 'react';
 import { Archive, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { splitViewOffered, workbenchDisplayName, type SpaceSessionRow, type Workbench, type WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
-import { sessionPr, sessionState, spaceSessionState, withServerAttention, type SessionState } from '../../lib/sessionState';
+import { sessionPr, sessionState, spaceSessionState, sessionStateText, withServerAttention, type SessionState } from '../../lib/sessionState';
 import { useAttentionReason } from '../../lib/contextRail';
 import { useBackground } from '../../stores/sessionBackground';
 import { liveThreads, runningSessionCount, threadChildren, threadSummary } from '../../lib/threads';
@@ -386,7 +386,7 @@ function ThreadHoverCard({
   name: string;
   children: ReactElement<{ title?: string }>;
 }) {
-  if (!thread) return cloneElement(children, { title: `${state.label}\n${name}` });
+  if (!thread) return cloneElement(children, { title: `${sessionStateText(state)}\n${name}` });
   return (
     <WorkbenchHoverCard workbench={thread} state={state}>
       {children}

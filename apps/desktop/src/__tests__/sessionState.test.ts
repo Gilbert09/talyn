@@ -1,6 +1,6 @@
 import type { Workbench, WorkbenchBackground, WorkbenchChat } from '@talyn/shared';
 import type { PRRow } from '../renderer/lib/api';
-import { isActiveSessionState, sessionPr, sessionState, spaceSessionState, withServerAttention, type SessionState, type SessionStateKind } from '../renderer/lib/sessionState';
+import { isActiveSessionState, sessionPr, sessionState, sessionStateText, spaceSessionState, withServerAttention, type SessionState, type SessionStateKind } from '../renderer/lib/sessionState';
 
 type Wb = Pick<Workbench, 'status' | 'sandboxState' | 'diffStat' | 'committedStats' | 'archivedAt'>;
 const WB: Wb = { status: 'ready', sandboxState: 'running', diffStat: null, archivedAt: null } as Wb;
@@ -118,6 +118,15 @@ describe('sessionState', () => {
 
     it.each(['idle', 'merged', 'closed'] as SessionStateKind[])('keeps an unread %s row in the active group', (kind) => {
       expect(isActiveSessionState({ kind, label: kind, unread: true })).toBe(true);
+    });
+
+    it.each<[SessionState, string]>([
+      [{ kind: 'pr_waiting', label: '#7 open', unread: true }, '#7 open. New reply'],
+      [{ kind: 'code_review', label: '#7: code review running', unread: true }, '#7: code review running. New reply'],
+      [{ kind: 'pr_waiting', label: '#7 open' }, '#7 open'],
+      [{ kind: 'needs_reply', label: 'Waiting for your answer' }, 'Waiting for your answer'],
+    ])('says %o as text', (state, text) => {
+      expect(sessionStateText(state)).toBe(text);
     });
 
     it('keeps the flag when the server reports conflicts', () => {
