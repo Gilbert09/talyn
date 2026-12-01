@@ -276,16 +276,36 @@ async function completeInBackground(stored: PendingAntigravityLogin, code: strin
       watchStream(workspaceId, loginId, login);
     }
     if (login.canceled || !await active(workspaceId, loginId)) return;
+    // Keep what the CLI prints after the code, so a failure can say why.
+    let after = '';
+    const afterDecoder = new PtyFrameDecoder();
+    const collect = (chunk: Buffer) => {
+      try {
+        for (const frame of afterDecoder.push(chunk)) {
+          if (frame.type === PTY_FRAME.DATA) after = (after + frame.payload.toString('utf8')).slice(-16 * 1024);
+        }
+      } catch { /* Diagnostics only. */ }
+    };
+    login.stream.on('data', collect);
     login.stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from(`${code}\r`)));
     const deadline = Date.now() + 60_000;
     let state: GoogleState | undefined;
-    while (Date.now() < deadline && !login.canceled && !login.detached) {
-      if (!await active(workspaceId, loginId)) return;
-      try { state = await readAntigravityState(login.client, login.box); break; }
-      catch { await delay(500); }
+    let readError = '';
+    try {
+      while (Date.now() < deadline && !login.canceled && !login.detached) {
+        if (!await active(workspaceId, loginId)) return;
+        try { state = await readAntigravityState(login.client, login.box); break; }
+        catch (err) { readError = err instanceof Error ? err.message : String(err); await delay(500); }
+      }
+    } finally {
+      login.stream.off('data', collect);
     }
     if (login.detached) return;
-    if (!state || login.canceled) throw new Error('Sign-in incomplete');
+    if (!state || login.canceled) {
+      const said = cliTail(after, code);
+      console.warn('[antigravity-login] sign-in incomplete', { workspaceId, loginId, readError: readError.slice(0, 300), cli: said });
+      throw new SignInIncomplete(said ? `Antigravity did not complete sign-in: ${said.split('\n').at(-1)}` : '');
+    }
     const credential = { stateEnc: encryptString(JSON.stringify(state)) };
     const connected = await finishAntigravityLogin(workspaceId, loginId, async () => {
       let id: string;
@@ -302,11 +322,20 @@ async function completeInBackground(stored: PendingAntigravityLogin, code: strin
     });
     // Resume checks use the pool, so they must follow the account transaction.
     if (connected) await wakeCredentialResumes(workspaceId, 'antigravity');
-  } catch {
-    if (!login?.detached) await fail(workspaceId, loginId, 'Antigravity did not complete sign-in. Start again.');
+  } catch (err) {
+    const detail = err instanceof SignInIncomplete && err.message ? `${err.message.slice(0, 240)}. Start again.` : 'Antigravity did not complete sign-in. Start again.';
+    if (!login?.detached) await fail(workspaceId, loginId, detail);
   } finally {
     if (login && !login.detached) await destroy(loginId, login).catch(() => undefined);
   }
+}
+
+class SignInIncomplete extends Error {}
+
+/** The CLI's last few printed lines, with escape codes and the pasted code removed. */
+export function cliTail(output: string, code: string): string {
+  const plain = stripVTControlCharacters(output.replaceAll('\x1b', ' \x1b')).replaceAll(code.trim(), '[code]');
+  return plain.split(/\r?\n|\r/).map((line) => line.replace(/\s+/g, ' ').trim()).filter((line) => line && line !== '[code]').slice(-3).join('\n');
 }
 
 export async function sweepAntigravityLogins(): Promise<void> {

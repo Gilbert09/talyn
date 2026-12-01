@@ -44,7 +44,7 @@ vi.mock('../services/workbenches/terminalBridge.js', () => ({
   encodePtyFrame: (_type: number, payload: Buffer) => payload,
   PtyFrameDecoder: class { push(payload: Buffer) { return [{ type: 0, payload }]; } },
 }));
-import { getAntigravityLoginStatus, sweepAntigravityLogins, cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin, extractSignInUrl } from '../services/selfHosted/antigravityLogin.js';
+import { getAntigravityLoginStatus, sweepAntigravityLogins, cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin, extractSignInUrl, cliTail } from '../services/selfHosted/antigravityLogin.js';
 import { decryptString, encryptString } from '../services/tokenCrypto.js';
 import type { FleetClient } from '../services/selfHosted/client.js';
 
@@ -274,5 +274,16 @@ describe('extractSignInUrl', () => {
     ['no URL', 'Select login method:\r\n', null],
   ])('%s', (_label, text, want) => {
     expect(extractSignInUrl(text)).toBe(want);
+  });
+});
+
+describe('cliTail', () => {
+  it.each([
+    ['keeps the last three lines and drops escapes', '\x1b[2Kline one\r\nline two\r\n\x1b[1mError:\x1b[m token exchange failed\r\nline four\r\n', 'line two\nError: token exchange failed\nline four'],
+    ['removes the pasted code', 'Enter code: 4/abc-secret\r\nInvalid code 4/abc-secret\r\n', 'Enter code: [code]\nInvalid code [code]'],
+    ['drops a line that is only the echoed code', '4/abc-secret\r\nDone\r\n', 'Done'],
+    ['answers empty for no output', '', ''],
+  ])('%s', (_label, output, want) => {
+    expect(cliTail(output, '4/abc-secret')).toBe(want);
   });
 });
