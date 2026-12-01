@@ -27,7 +27,7 @@ describe('needs you', () => {
     expect(needsYou(session(patch))).toBe(expected);
   });
 
-  it.each<[string, Partial<Workbench>, Record<string, 'plan' | 'reply' | 'failed' | 'conflict'>, boolean]>([
+  it.each<[string, Partial<Workbench>, Record<string, 'plan' | 'reply' | 'failed'>, boolean]>([
     ['a plan on an idle session', {}, { 'session-one': 'plan' }, true],
     ['a plan on another session', {}, { other: 'plan' }, false],
     ['a reply reason, which mobile derives itself', {}, { 'session-one': 'reply' }, false],

@@ -90,7 +90,7 @@ export function spaceSessionState(
               : ('open' as const),
         summary: {
           url: workbench.pullRequest.url,
-          mergeable: 'UNKNOWN' as const,
+          mergeable: workbench.pullRequest.mergeable === 'CONFLICTING' ? ('CONFLICTING' as const) : ('UNKNOWN' as const),
           ciStatus: 'none' as const,
         },
       }
@@ -111,28 +111,23 @@ export function spaceSessionState(
 
 /**
  * Make a row agree with the context rail's badge. The server counts a session
- * that failed, asks a question, has a plan that waits for approval, or has a
- * pull request with conflicts. The client can miss that: a session whose chats
- * are not loaded, a space row, which has no chats and no mergeable state, or a
- * plan, which only the transcript shows. Then the row shows the server's
- * reason. Live work and a failure the client sees win, because the server's
- * answer can be up to 30 seconds old. A reason this client does not know
- * keeps the row's own state.
+ * that failed, asks a question, or has a plan that waits for approval. The
+ * client can miss that: a session whose chats are not loaded, a space row,
+ * which has no chats, or a plan, which only the transcript shows. Then the
+ * row shows the server's reason. Live work and a failure the client sees win,
+ * because the server's answer can be up to 30 seconds old. A reason this
+ * client does not know keeps the row's own state.
  */
 export function withServerAttention(
   state: SessionState,
   reason: ContextAttentionReason | undefined,
-  prNumber?: number | null,
 ): SessionState {
   if (!reason) return state;
   if (state.kind === 'failed' || state.kind === 'working' || state.kind === 'starting') return state;
   if (reason === 'failed') return { kind: 'failed', label: 'Failed: open it to see why' };
   if (reason === 'reply') return { kind: 'needs_reply', label: 'Waiting for your answer' };
   if (reason === 'plan') return { kind: 'needs_reply', label: 'A plan waits for your approval' };
-  // A running review ranks above conflicts, as in sessionState.
-  if (reason !== 'conflict' || state.kind === 'pr_attention' || state.kind === 'code_review') return state;
-  const label = prNumber ? `#${prNumber} has conflicts` : 'The pull request has conflicts';
-  return state.unread ? { kind: 'pr_attention', label, unread: true } : { kind: 'pr_attention', label };
+  return state;
 }
 
 /** The phase in lower case. A phase from a newer backend has no label here. */

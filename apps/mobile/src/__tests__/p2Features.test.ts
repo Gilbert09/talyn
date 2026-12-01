@@ -417,6 +417,7 @@ describe('spaces', () => {
     ['merged pr', row({ pullRequest: { number: 4, state: 'merged', url: 'u' } }), 'merged'],
     ['closed pr', row({ pullRequest: { number: 4, state: 'closed', url: 'u' } }), 'closed'],
     ['open pr', row({ pullRequest: { number: 4, state: 'open', url: 'u' } }), 'pr_waiting'],
+    ['conflicting pr', row({ pullRequest: { number: 4, state: 'open', url: 'u', mergeable: 'CONFLICTING' } }), 'pr_attention'],
     ['thread ignores pr', row({ kind: 'thread', pullRequest: { number: 4, state: 'open', url: 'u' } }), 'idle'],
   ])('space row state: %s', (_name, value, kind) => { expect(spaceSessionState(value).kind).toBe(kind); });
 

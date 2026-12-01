@@ -110,7 +110,11 @@ export interface SpaceSessionRow {
   baseBranch: string;
   agent: WorkbenchAgent;
   model: string | null;
-  pullRequest: { number: number; state: string; url: string } | null;
+  /**
+   * `mergeable` is GitHub's word ('CONFLICTING', 'MERGEABLE', 'UNKNOWN'), so
+   * the row can show conflicts. An older server leaves it out.
+   */
+  pullRequest: { number: number; state: string; url: string; mergeable?: string | null } | null;
   creator: SpaceItemCreator;
   lastActivityAt: string | null;
   archivedAt: string | null;

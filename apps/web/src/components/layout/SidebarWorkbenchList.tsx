@@ -214,7 +214,6 @@ export function WorkbenchRow({
   const state = withServerAttention(
     sessionState(workbench, chats ?? [], unread, pullRequest, prOnlyUnseen, background),
     attention,
-    pullRequest?.number,
   );
   const isUnread = state.kind === 'needs_reply' || state.kind === 'pr_opened' || !!state.unread;
   const done = pullRequest?.state === 'merged' || pullRequest?.state === 'closed';

@@ -664,6 +664,7 @@ describe('space routes', () => {
       }
       expect(Object.keys(SPACE_SESSION_COLUMNS)).toEqual(expect.arrayContaining(['kind', 'threadId']));
       expect(sessionSql).toContain('"thread_id"');
+      expect(sessionSql).not.toMatch(/"last_summary"(?! ->> 'mergeable')/);
       expect(spaceSessionsQuery('space-1', true).toSQL().params).toEqual(expect.arrayContaining(['session', 'thread']));
       const taskSql = spaceTasksQuery('space-1').toSQL().sql;
       for (const column of ['transcript', '"metadata"', '"result"', '"prompt"', '"description"', 'last_summary']) {

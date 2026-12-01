@@ -362,14 +362,14 @@ describe('ContextRail drag to reorder', () => {
 });
 
 describe('the sessions the rail counts', () => {
-  const counts = { workspaces: { ws1: 2 }, spaces: { s1: 1 }, sessions: { a: 'reply', b: 'conflict' } } as const;
+  const counts = { workspaces: { ws1: 2 }, spaces: { s1: 1 }, sessions: { a: 'reply', b: 'plan' } } as const;
 
   it('shares the counted sessions with the sidebar', async () => {
     setup({ workspaces: [ws('ws1', 'Mine'), ws('ws2', 'Side')], counts });
     const sessions = renderHook(() => useAttentionSessions());
     expect(sessions.result.current).toEqual({});
     render(<ContextRail />);
-    await waitFor(() => expect(sessions.result.current).toEqual({ a: 'reply', b: 'conflict' }));
+    await waitFor(() => expect(sessions.result.current).toEqual({ a: 'reply', b: 'plan' }));
   });
 
   it('answers no sessions from an older server that does not send them', async () => {
@@ -378,6 +378,16 @@ describe('the sessions the rail counts', () => {
     expect(await screen.findByRole('button', { name: 'Mine, 1 item needs you' })).toBeInTheDocument();
     const sessions = renderHook(() => useAttentionSessions());
     expect(sessions.result.current).toEqual({});
+  });
+
+  it('leaves out a reason this client does not know, such as an older server\'s conflict', async () => {
+    setup({
+      workspaces: [ws('ws1', 'Mine'), ws('ws2', 'Side')],
+      counts: { workspaces: { ws1: 2 }, spaces: {}, sessions: { a: 'reply', b: 'conflict' as never } },
+    });
+    const sessions = renderHook(() => useAttentionSessions());
+    render(<ContextRail />);
+    await waitFor(() => expect(sessions.result.current).toEqual({ a: 'reply' }));
   });
 
   it('forgets the counted sessions when the rail hides', async () => {
@@ -418,15 +428,13 @@ describe('clientAttentionKey', () => {
   const chat = (id: string, status: string) => ({ id, status, queuedMessages: [] }) as never;
 
   it.each<[string, Parameters<typeof clientAttentionKey>, string | null]>([
-    ['an idle session', [wb, [chat('c1', 'idle')], null], null],
-    ['a question', [wb, [chat('c1', 'awaiting_input')], null], 'reply:c1@0'],
-    ['a failed chat', [wb, [chat('c1', 'error')], null], 'chat_error:c1@0'],
-    ['a failed start', [{ ...wb, status: 'error' as const }, [], null], 'error'],
-    ['a conflicting PR', [wb, [], { state: 'open', summary: { mergeable: 'CONFLICTING' } }], 'conflict::'],
-    ['a mergeable PR', [wb, [], { state: 'open', summary: { mergeable: 'MERGEABLE' } }], null],
-    ['a thread with no kind set', [{ ...wb, kind: undefined }, [chat('c1', 'awaiting_input')], null], 'reply:c1@0'],
-    ['a running turn, so the key changes when it ends', [wb, [chat('c1', 'running')], null], 'busy'],
-    ['a failure next to a running turn', [wb, [chat('c1', 'error'), chat('c2', 'running')], null], 'chat_error:c1@0'],
+    ['an idle session', [wb, [chat('c1', 'idle')]], null],
+    ['a question', [wb, [chat('c1', 'awaiting_input')]], 'reply:c1@0'],
+    ['a failed chat', [wb, [chat('c1', 'error')]], 'chat_error:c1@0'],
+    ['a failed start', [{ ...wb, status: 'error' as const }, []], 'error'],
+    ['a thread with no kind set', [{ ...wb, kind: undefined }, [chat('c1', 'awaiting_input')]], 'reply:c1@0'],
+    ['a running turn, so the key changes when it ends', [wb, [chat('c1', 'running')]], 'busy'],
+    ['a failure next to a running turn', [wb, [chat('c1', 'error'), chat('c2', 'running')]], 'chat_error:c1@0'],
   ])('%s', (_label, args, expected) => {
     expect(clientAttentionKey(...args)).toBe(expected);
   });
@@ -439,8 +447,8 @@ describe('useAttentionRefresh', () => {
     expect(await screen.findByRole('button', { name: 'Mine, 1 item needs you' })).toBeInTheDocument();
     expect(attention).toHaveBeenCalledTimes(1);
 
-    const { rerender } = renderHook(({ key }) => useAttentionRefresh(key), { initialProps: { key: 'conflict::' as string | null } });
-    rerender({ key: 'conflict::' });
+    const { rerender } = renderHook(({ key }) => useAttentionRefresh(key), { initialProps: { key: 'reply:c1@0' as string | null } });
+    rerender({ key: 'reply:c1@0' });
 
     expect(attention).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Mine, 1 item needs you' })).toBeInTheDocument();

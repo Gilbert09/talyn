@@ -287,6 +287,7 @@ export const SPACE_SESSION_COLUMNS = {
   running: sql<boolean>`EXISTS (SELECT 1 FROM ${chatsTable} WHERE ${chatsTable.workbenchId} = ${workbenchesTable.id} AND ${chatsTable.status} = 'running' AND ${chatsTable.closedAt} IS NULL)`,
   prNumber: prTable.number,
   prState: prTable.state,
+  prMergeable: sql<string | null>`${prTable.lastSummary} ->> 'mergeable'`,
   prOwner: prTable.owner,
   prRepo: prTable.repo,
   creatorUserId: workspacesTable.ownerId,
@@ -373,6 +374,12 @@ function prOf(row: { prNumber: number | null; prState: string | null; prOwner: s
 }
 
 type SessionQueryRow = Awaited<ReturnType<typeof spaceSessionsQuery>>[number];
+
+/** A session's PR with its mergeable state, so a space row can show conflicts. */
+function sessionPrOf(row: SessionQueryRow): SpaceSessionRow['pullRequest'] {
+  const pr = prOf(row);
+  return pr ? { ...pr, mergeable: row.prMergeable ?? null } : null;
+}
 type TaskQueryRow = Awaited<ReturnType<typeof spaceTasksQuery>>[number];
 
 function toSessionRow(row: SessionQueryRow): SpaceSessionRow {
@@ -392,7 +399,7 @@ function toSessionRow(row: SessionQueryRow): SpaceSessionRow {
     baseBranch: row.baseBranch,
     agent: row.agent as WorkbenchAgent,
     model: row.model,
-    pullRequest: prOf(row),
+    pullRequest: sessionPrOf(row),
     creator: creatorOf(row),
     lastActivityAt: row.lastActivityAt ? row.lastActivityAt.toISOString() : null,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,

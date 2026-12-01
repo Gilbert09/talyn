@@ -418,6 +418,17 @@ describe('spaces store live updates', () => {
     expect(a).toMatchObject({ title: 'New title', status: 'provisioning', running: true });
   });
 
+  it.each<[string, 'conflicting' | 'mergeable' | 'unknown', string]>([
+    ['conflicts', 'conflicting', 'CONFLICTING'],
+    ['a clean merge', 'mergeable', 'MERGEABLE'],
+    ['an unknown state', 'unknown', 'UNKNOWN'],
+  ])('keeps the PR merge state on a live update: %s', (_name, mergeable, expected) => {
+    const pr = { number: 7, url: 'https://github.com/a/b/pull/7', state: 'open' as const, mergeable, ciStatus: 'none' as const };
+    useSpacesStore.getState().applyWorkbench(wb('a', { spaceId: 's1', pr }));
+    const a = useSpacesStore.getState().sessions.s1.items.find((r) => r.id === 'a')!;
+    expect(a.pullRequest).toEqual({ number: 7, state: 'open', url: 'https://github.com/a/b/pull/7', mergeable: expected });
+  });
+
   it('marks an archive on the row', () => {
     useSpacesStore.getState().applyWorkbench(wb('b', { spaceId: 's1', archivedAt: '2026-11-06T00:00:00Z', status: 'archived' }));
     expect(useSpacesStore.getState().sessions.s1.items.find((r) => r.id === 'b')!.archivedAt).toBe('2026-11-06T00:00:00Z');
