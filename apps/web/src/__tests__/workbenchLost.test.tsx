@@ -32,8 +32,6 @@ it('shows the recovery message in Changes and Files without polling the lost box
         ops={ops}
         visible
         turnsEnded={0}
-        comments={[]}
-        setComments={() => undefined}
       />
       <FilesTab workbench={workbench} ops={ops} visible />
     </>,

@@ -109,7 +109,7 @@ describe('readWithReconnect', () => {
 
 describe('Changes panel reconnect', () => {
   const renderTab = (ops: WorkbenchOps) =>
-    render(<ChangesTab workbench={WB} chat={null} ops={ops} visible turnsEnded={0} comments={[]} setComments={() => {}} />);
+    render(<ChangesTab workbench={WB} chat={null} ops={ops} visible turnsEnded={0} />);
   // The list polls only while a turn runs.
   beforeEach(() => useWorkbenchStore.setState({ chats: { [WB.id]: [{ id: 'c1', workbenchId: WB.id, status: 'running' } as WorkbenchChat] } }));
   afterEach(() => useWorkbenchStore.setState({ chats: {} }));

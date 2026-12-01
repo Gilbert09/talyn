@@ -6,7 +6,6 @@ import {
   chatInsights,
   chatTotals,
   compactCount,
-  formatCommentsMessage,
   fuzzyMatchPaths,
   knownSlashCommandDescription,
   makeUserMessageEvent,
@@ -18,7 +17,6 @@ import {
   splitTurns,
   userMessageText,
   workbenchNextAction,
-  type DiffComment,
   type WorkbenchPrLike,
 } from '../renderer/lib/workbenchFormat';
 import { applyTrigger, findTrigger } from '../renderer/components/workbench/ComposerPopover';
@@ -68,56 +66,6 @@ describe('next action', () => {
       hasChanges: true,
       pr: { state: 'open', mergeable: 'conflicting', ciStatus: 'pending' },
     });
-  });
-});
-
-describe('formatCommentsMessage', () => {
-  const c = (over: Partial<DiffComment>): DiffComment => ({
-    id: Math.random().toString(),
-    path: 'src/a.ts',
-    side: 'additions',
-    startLine: 1,
-    endLine: 1,
-    text: 'fix',
-    ...over,
-  });
-
-  it('is empty for no comments', () => {
-    expect(formatCommentsMessage([])).toBe('');
-  });
-
-  it('formats one comment', () => {
-    expect(formatCommentsMessage([c({ startLine: 12, endLine: 12, text: 'Rename this.' })])).toBe(
-      'I left a comment on the diff. Address it:\n\n`src/a.ts`\n- line 12: Rename this.'
-    );
-  });
-
-  it('groups by file in first-comment order and sorts lines within a file', () => {
-    const msg = formatCommentsMessage([
-      c({ path: 'b.ts', startLine: 9, endLine: 9, text: 'B late' }),
-      c({ path: 'a.ts', startLine: 3, endLine: 5, text: 'A range' }),
-      c({ path: 'b.ts', startLine: 2, endLine: 2, text: 'B early' }),
-    ]);
-    expect(msg).toBe(
-      [
-        'I left 3 comments on the diff. Address each one:',
-        '',
-        '`b.ts`',
-        '- line 2: B early',
-        '- line 9: B late',
-        '',
-        '`a.ts`',
-        '- lines 3-5: A range',
-      ].join('\n')
-    );
-  });
-
-  it.each([
-    ['marks a comment on removed lines', c({ side: 'deletions', startLine: 4, endLine: 4 }), '- line 4 (removed side): fix'],
-    ['indents a multi-line comment', c({ text: 'one\n\ntwo' }), '- line 1: one\n  two'],
-    ['trims the comment', c({ text: '  spaced  ' }), '- line 1: spaced'],
-  ])('%s', (_n, comment, expectedLine) => {
-    expect(formatCommentsMessage([comment])).toContain(expectedLine);
   });
 });
 
