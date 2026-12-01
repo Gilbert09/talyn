@@ -36,10 +36,12 @@ export function sessionPr(workbench: Pick<Workbench, 'pr'>, storeRow: PRRow | nu
 /**
  * One answer to "what is this session doing, and does it need me?", for the
  * sidebar row. In priority order: a failure, then live work, then a question
- * that waits for you, then a running code review of the pull request, then an
- * unread reply, then a running background job, then the pull request's
- * state (a CI wake-up shows as waiting for CI), then a scheduled wake-up. A new pull request that is the only unseen
- * news (`prOnlyUnseen`) shows the PR mark, not the dot.
+ * that waits for you, then a running code review of the pull request, then a
+ * running background job, then the pull request's state (a CI wake-up shows
+ * as waiting for CI), then a scheduled wake-up. An unread reply does not
+ * replace the state: it sets `unread`, and the icon gets a small dot on its
+ * corner. A new pull request that is the only unseen news (`prOnlyUnseen`)
+ * shows the PR mark, not the dot.
  *
  * The PR part reuses the header's next action, so the row and the header
  * always agree: conflicts and failing checks need you, a green PR is ready to
@@ -68,7 +70,7 @@ export interface SessionState {
   kind: SessionStateKind;
   /** Plain words for the tooltip and for assistive tech. */
   label: string;
-  /** A state that wins over an unread reply sets this, so the row still shows the reply as unread. */
+  /** An unread reply: the icon shows the state with a small dot on its corner, and the title goes bold. */
   unread?: boolean;
 }
 
@@ -129,7 +131,8 @@ export function withServerAttention(
   if (reason === 'plan') return { kind: 'needs_reply', label: 'A plan waits for your approval' };
   // A running review ranks above conflicts, as in sessionState.
   if (reason !== 'conflict' || state.kind === 'pr_attention' || state.kind === 'code_review') return state;
-  return { kind: 'pr_attention', label: prNumber ? `#${prNumber} has conflicts` : 'The pull request has conflicts' };
+  const label = prNumber ? `#${prNumber} has conflicts` : 'The pull request has conflicts';
+  return state.unread ? { kind: 'pr_attention', label, unread: true } : { kind: 'pr_attention', label };
 }
 
 /** The phase in lower case. A phase from a newer backend has no label here. */
@@ -139,6 +142,7 @@ export function codeReviewPhaseText(phase: string): string {
 
 /** True when a session belongs in the sidebar's active group. */
 export function isActiveSessionState(state: SessionState): boolean {
+  if (state.unread) return true;
   return state.kind !== 'idle' && state.kind !== 'merged' && state.kind !== 'closed';
 }
 
@@ -168,7 +172,7 @@ export function sessionState(
   }
   const hasUnread = chats.some((c) => unread[c.id]);
   // The review starts when the agent stops, so an unread reply is usually there too.
-  // The review is the newer news: it shows in the icon, and the reply keeps the bold title.
+  // The review is the newer news: it shows in the icon, and the reply keeps its dot and the bold title.
   const review = pr?.state === 'open' ? sessionReviewState(pr.codeReview) : 'none';
   if (pr && (review === 'running' || review === 'waiting')) {
     const label =
@@ -181,7 +185,8 @@ export function sessionState(
     if (prOnlyUnseen && pr && pr.state === 'open') {
       return { kind: 'pr_opened', label: `Pull request opened: #${pr.number}` };
     }
-    return { kind: 'needs_reply', label: 'New reply' };
+    // The reply puts a dot on the corner of the state the session has without it.
+    return { ...sessionState(workbench, chats, {}, pr, false, background), unread: true };
   }
   if (background?.jobs.some((job) => job.status === 'running')) {
     return { kind: 'background_job', label: 'Background job running' };

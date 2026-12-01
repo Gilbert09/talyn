@@ -219,7 +219,7 @@ function ThreadRow({
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                   <SessionStateIcon state={state} />
                 </span>
-                <span className={cn('min-w-0 flex-1 truncate', state.kind === 'needs_reply' && 'font-semibold')}>{name}</span>
+                <span className={cn('min-w-0 flex-1 truncate', (state.kind === 'needs_reply' || state.unread) && 'font-semibold')}>{name}</span>
                 {summary && (
                   <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground" data-attr="sidebar-thread-summary">
                     {summary}
