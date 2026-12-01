@@ -94,7 +94,7 @@ owner-scoped RLS as the desktop app — no separate permission surface.
 ## Tools
 
 The hosted server has 105 tools. Account feature flags control 54 of them (see
-[Feature-gated tools](#feature-gated-tools)). A session token sees fewer tools (see
+[Feature-gated tools](#feature-gated-tools)). A session token sees every tool (see
 [Inside a session sandbox](#inside-a-session-sandbox)).
 Every tool declares annotations for reads and actions.
 Tools return text. Only automation definitions return JSON.
@@ -117,8 +117,8 @@ Use `talyn_list_workspaces` to find workspace ids.
 | `talyn_list_github_repos` | Find accessible GitHub repositories to add. The list shows 100 repositories at most. Use `search` to narrow it. |
 | `talyn_add_repository` | Watch a repository. Accept `owner/name` or separate owner and repository fields. |
 | `talyn_remove_repository` | Stop watching a repository. |
-| `talyn_list_setup_steps` | List the Setup list of a repository, in order. Each step shows its id, its status (`active`, `suggested`, `dismissed` or `disabled`), where it runs (`image`, `box` or `both`), who added it (`user`, `learned` or `agent`), its name, its command, and why it has its status. Under each step: its command, how long it took, and why it has its status. The first lines show if learning is on, the repository's own setup command and how long the last setup took. Allowed for session tokens. |
-| `talyn_revert_setup_step` | Dismiss one learned setup step. It stops running on new boxes, leaves the image and stays in the list as dismissed, so Talyn does not suggest it again. Talyn refuses to dismiss a person's own step. Not allowed for session tokens. |
+| `talyn_list_setup_steps` | List the Setup list of a repository, in order. Each step shows its id, its status (`active`, `suggested`, `dismissed` or `disabled`), where it runs (`image`, `box` or `both`), who added it (`user`, `learned` or `agent`), its name, its command, and why it has its status. Under each step: its command, how long it took, and why it has its status. The first lines show if learning is on, the repository's own setup command and how long the last setup took. |
+| `talyn_revert_setup_step` | Dismiss one learned setup step. It stops running on new boxes, leaves the image and stays in the list as dismissed, so Talyn does not suggest it again. Talyn refuses to dismiss a person's own step. |
 
 ### Pull requests
 
@@ -130,8 +130,8 @@ Use `talyn_list_workspaces` to find workspace ids.
 | `talyn_get_pull_request_diff` | List changed files. Include patches on request. |
 | `talyn_get_pull_request_reviews` | Read reviews, comments, and review threads. |
 | `talyn_refresh_pull_request` | Refresh a PR from GitHub. |
-| `talyn_track_pull_request` | Track a PR by URL, so it shows in the `watching` bucket. Use `add_repository` to also watch its repository. From a session token, Talyn uses the session's workspace and refuses `add_repository`. |
-| `talyn_untrack_pull_request` | Stop tracking a PR. Keep its queue entry and auto-keep setting. Not allowed for session tokens. |
+| `talyn_track_pull_request` | Track a PR by URL, so it shows in the `watching` bucket. Use `add_repository` to also watch its repository. From a session token, the default workspace is the session's workspace. |
+| `talyn_untrack_pull_request` | Stop tracking a PR. Keep its queue entry and auto-keep setting. |
 | `talyn_set_review_hidden` | Hide or restore a PR in the review list. |
 | `talyn_set_auto_keep_mergeable` | Enable or disable automatic cloud fixes. |
 | `talyn_merge_pull_request` | Merge a PR now with `merge`, `squash` or `rebase`. When the repository uses a GitHub merge queue, Talyn submits the PR to that queue. |
@@ -322,7 +322,7 @@ The `spaces` flag controls one tool. Spaces are not yet available to all account
 
 | Tool | What it does |
 | --- | --- |
-| `talyn_list_spaces` | List your teams, with your role in each, and their live spaces. Read-only. Not allowed for session tokens. |
+| `talyn_list_spaces` | List your teams, with your role in each, and their live spaces. Read-only. |
 
 ## Inside a session sandbox
 
@@ -347,16 +347,11 @@ origin of `POSTHOG_OAUTH_REDIRECT_URI` or `SLACK_OAUTH_REDIRECT_URI`. It must be
 https on a public host. Without one (local development), sessions have no
 `talyn` server and their prompt does not mention it.
 
-**What it may call.** An allowlist in `mcp/sessionScope.ts`, checked by the
-server on every list and every call. The agent reads untrusted text, so these
-are refused: MCP server tools, account tools, repository add and remove,
-`talyn_revert_setup_step`, `talyn_list_spaces`, and every skill or automation change.
-Their reads are allowed. Sessions, background jobs and wake-ups,
-the merge queue, pull requests, code review, tasks and workspace memory are
-allowed. `talyn_record_setup_step` and `talyn_list_setup_steps` are allowed. A new tool is
-refused until somebody adds it. `talyn_track_pull_request` is allowed, but it
-refuses `add_repository` and another workspace. `talyn_untrack_pull_request`
-is refused, because it undoes what a person chose to watch.
+**What it may call.** Every tool, the same as its owner's token
+(`mcp/sessionScope.ts`). This includes MCP server, account, repository, skill,
+workflow and loop tools. The tools still guard calls on the session itself (see
+below). `talyn_track_pull_request` uses the session's workspace when no
+`workspace_id` is given.
 
 **Calls on its own session.**
 

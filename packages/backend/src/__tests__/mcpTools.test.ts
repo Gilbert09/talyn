@@ -761,13 +761,11 @@ describe('MCP product coverage', () => {
     });
 
     it('is destructive, reaches GitHub and is allowed for a session token', async () => {
-      const { SESSION_TOKEN_TOOLS } = await import('../mcp/sessionScope.js');
       expect(tool('talyn_close_pull_request').annotations).toEqual({
         readOnlyHint: false,
         destructiveHint: true,
         openWorldHint: true,
       });
-      expect(SESSION_TOKEN_TOOLS.has('talyn_close_pull_request')).toBe(true);
     });
 
     it('closes by Talyn id and posts the comment', async () => {

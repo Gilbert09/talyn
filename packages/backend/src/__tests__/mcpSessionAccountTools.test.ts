@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 const OWNER = 'user-test';
@@ -50,11 +49,6 @@ const accounts = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('session account tools', () => {
-  it('are in the session allow-list', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_list_accounts')).toBe(true);
-    expect(SESSION_TOKEN_TOOLS.has('talyn_set_session_account')).toBe(true);
-  });
-
   it('list_accounts shows usage, holds, reauth and each thread session account, with no secrets', async () => {
     mockApi({
       'GET /api/v1/workbenches/thread1': () => wb(),

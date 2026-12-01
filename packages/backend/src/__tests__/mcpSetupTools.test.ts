@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 const OWNER = 'user-test';
@@ -63,9 +62,7 @@ const timing = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('session setup and timing tools', () => {
-  it('are in the session allow-list', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_session_timing')).toBe(true);
-    expect(SESSION_TOKEN_TOOLS.has('talyn_record_setup_step')).toBe(true);
+  it('marks session_timing read-only', () => {
     expect(tool('session_timing').annotations.readOnlyHint).toBe(true);
   });
 
@@ -120,8 +117,7 @@ describe('session setup and timing tools', () => {
       actions: [{ kind: 'resize', label: 'Move to a new size', confirm: null }],
     };
 
-    it('is read-only and in the session allow-list', () => {
-      expect(SESSION_TOKEN_TOOLS.has('talyn_session_sandbox_status')).toBe(true);
+    it('is read-only', () => {
       expect(tool('session_sandbox_status').annotations.readOnlyHint).toBe(true);
     });
 
@@ -337,9 +333,7 @@ describe('session setup and timing tools', () => {
     });
     const SETUP = '/api/v1/repositories/repo1/setup';
 
-    it('are scoped: list for a session token, dismiss for a user token only', () => {
-      expect(SESSION_TOKEN_TOOLS.has('talyn_list_setup_steps')).toBe(true);
-      expect(SESSION_TOKEN_TOOLS.has('talyn_revert_setup_step')).toBe(false);
+    it('mark list read-only and dismiss destructive', () => {
       expect(tool('list_setup_steps').annotations.readOnlyHint).toBe(true);
       expect(tool('revert_setup_step').annotations.destructiveHint).toBe(true);
     });
