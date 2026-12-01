@@ -12,3 +12,24 @@ export const ANTIGRAVITY_SESSIONS_ONLY = 'Antigravity supports sessions only. Se
 export function antigravityAuthenticationRequired(text: string): boolean {
   return /\bAuthentication required\b|\bauthentication failed or timed out\b/i.test(text);
 }
+
+export type AntigravityLoginStage =
+  | 'starting_box' | 'starting_cli' | 'waiting_for_url' | 'ready'
+  | 'saving' | 'connected' | 'failed' | 'canceled';
+
+export interface AntigravityLoginStatus {
+  stage: AntigravityLoginStage;
+  startedAt: number;
+  url?: string;
+  error?: string;
+  accountId?: string;
+}
+
+export interface AntigravityLoginStart {
+  loginId: string;
+  stage: 'starting_box';
+}
+
+export interface AntigravityLoginComplete {
+  stage: 'saving';
+}

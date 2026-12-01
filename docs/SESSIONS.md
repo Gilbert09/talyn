@@ -2,6 +2,26 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Google Antigravity sign-in stages (2026-12-01)
+
+The sign-in service sends Enter once when the official CLI shows its login menu.
+It uses carriage returns for both the menu and the pasted code.
+URL extraction handles terminal controls and OSC 8 links.
+
+Start and complete return before fleet work finishes. Background work runs outside the request's owner scope.
+The stored login holds its stage, URL, error, and final account ID.
+Any replica can serve status or complete a ready login through its saved PTY session.
+Account storage and the final stage share a short database transaction. No fleet calls run inside it.
+Cancellation and expiry prevent later work from storing an account. Cleanup removes the sandbox.
+The store retains replaced box records until expiry, so a restart cannot lose their cleanup addresses.
+Web, desktop, and mobile poll status and show progress, elapsed seconds, errors, and a Cancel button.
+
+The sign-in backend tests, account tests, client test, web tests, and desktop tests passed.
+Backend, web, and desktop typechecks passed. ESLint passed for the changed code.
+Mobile tests passed with a temporary resolver for the missing `expo-share-intent` dependency.
+That missing dependency blocks the normal mobile test and typecheck commands. Live fleet sign-in remains unverified.
+
+
 ## Merge conflicts leave "Needs you" (2026-12-01)
 
 A session whose open pull request has merge conflicts no longer goes in "Needs you". It also no longer counts in the context rail badge.

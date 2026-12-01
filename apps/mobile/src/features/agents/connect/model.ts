@@ -1,5 +1,5 @@
 import type { CloudProviderInfo } from '@talyn/client/native';
-import type { FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn/shared';
+import type { AntigravityLoginStage, FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn/shared';
 
 import type { Tone } from '../../../components/UI';
 
@@ -136,3 +136,9 @@ export function accountErrorMessage(error: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+export const ANTIGRAVITY_STAGE_TEXT: Record<AntigravityLoginStage, string> = {
+  starting_box: 'Starting a secure sandbox…', starting_cli: 'Starting the Antigravity CLI…',
+  waiting_for_url: 'Waiting for the sign-in link…', saving: 'Saving your sign-in…',
+  ready: '', connected: '', failed: '', canceled: '',
+};

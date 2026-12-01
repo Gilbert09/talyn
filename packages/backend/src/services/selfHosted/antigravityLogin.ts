@@ -1,26 +1,27 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ANTIGRAVITY_STATE_PATHS, type GoogleState } from '@talyn/shared';
+import { ANTIGRAVITY_STATE_PATHS, type AntigravityLoginStatus, type AntigravityLoginStart, type AntigravityLoginComplete, type GoogleState } from '@talyn/shared';
+import { runWithoutScope } from '../../db/client.js';
 import { encryptString, decryptString } from '../tokenCrypto.js';
 import { encodePtyFrame, PtyFrameDecoder } from '../workbenches/terminalBridge.js';
+import { wakeCredentialResumes } from '../workbenches/limitResumeState.js';
 import { WorkbenchError } from '../workbenches/errors.js';
 import { addFleetAccount, getFleetAccountWithCredential, updateFleetAccountCredential, updateAntigravityLoginState, type StoredAntigravityLogin } from './accounts.js';
 import { FleetClient, PTY_FRAME } from './client.js';
 import { resolveFleetTarget, fleetApiToken, fleetGatewayToken } from './credentials.js';
-import { claimAntigravityLogin, deleteAntigravityLogin, expiredAntigravityLogins, getAntigravityLogin, saveAntigravityLogin } from './antigravityLoginStore.js';
+import { claimAntigravityLogin, deleteAntigravityLogin, expiredAntigravityLogins, getAntigravityLogin, saveAntigravityLogin, updateAntigravityLogin, finishAntigravityLogin, type PendingAntigravityLogin } from './antigravityLoginStore.js';
 import { requireAntigravity } from './antigravityAccess.js';
 
 const TTL_MS = 10 * 60_000;
 interface Login {
-  workspaceId: string;
-  accountId?: string;
   client: FleetClient;
   box: string;
   stream?: Duplex;
   timer: ReturnType<typeof setTimeout>;
-  completing: boolean;
   canceled: boolean;
+  detached?: boolean;
 }
 const pending = new Map<string, Login>();
 
@@ -51,22 +52,74 @@ export async function captureAntigravityState(workspaceId: string, accountId: st
   return updateAntigravityLoginState(workspaceId, account.id, account.credential as StoredAntigravityLogin, { stateEnc: encryptString(JSON.stringify(next)) });
 }
 
+const terminalStages = new Set(['connected', 'failed', 'canceled']);
+
 async function destroy(loginId: string, login: Login): Promise<void> {
   login.canceled = true;
   clearTimeout(login.timer);
   login.stream?.destroy();
   await login.client.deleteSandbox(login.box);
-  await deleteAntigravityLogin(login.workspaceId, loginId);
   pending.delete(loginId);
 }
 
-export async function cancelAntigravityLogin(workspaceId: string, loginId: string): Promise<void> {
-  const login = await restoreLogin(workspaceId, loginId);
-  if (!login || login.workspaceId !== workspaceId) return;
-  await destroy(loginId, login);
+async function fail(workspaceId: string, loginId: string, message: string): Promise<void> {
+  await updateAntigravityLogin(workspaceId, loginId, { stage: 'failed', error: message, expiresAt: Date.now() + TTL_MS });
 }
 
-export async function startAntigravityLogin(workspaceId: string, accountId?: string): Promise<{ loginId: string; url: string }> {
+function background(work: () => Promise<void>): void {
+  runWithoutScope(() => { void work().catch(() => undefined); });
+}
+
+function attach(stored: PendingAntigravityLogin, client: FleetClient): Login {
+  const login: Login = { box: stored.box, client, canceled: false,
+    timer: setTimeout(() => background(async () => {
+      await fail(stored.workspaceId, stored.loginId, 'This sign-in expired. Start again.');
+      await destroy(stored.loginId, login);
+    }), Math.max(0, stored.expiresAt - Date.now())) };
+  login.timer.unref();
+  pending.set(stored.loginId, login);
+  return login;
+}
+
+async function active(workspaceId: string, loginId: string): Promise<boolean> {
+  const stored = await getAntigravityLogin(workspaceId, loginId);
+  return Boolean(stored && !terminalStages.has(stored.stage) && stored.expiresAt > Date.now());
+}
+
+export async function getAntigravityLoginStatus(workspaceId: string, loginId: string): Promise<AntigravityLoginStatus> {
+  const stored = await getAntigravityLogin(workspaceId, loginId);
+  if (!stored) throw new WorkbenchError('This sign-in is no longer available. Start again.', 404, 'login_expired');
+  if (!terminalStages.has(stored.stage) && stored.expiresAt <= Date.now()) {
+    return { stage: 'failed', error: 'This sign-in expired. Start again.', startedAt: stored.startedAt ?? stored.expiresAt - TTL_MS };
+  }
+  return { stage: stored.stage ?? 'ready', startedAt: stored.startedAt ?? stored.expiresAt - TTL_MS,
+    ...(stored.stage === 'ready' && stored.url ? { url: stored.url } : {}),
+    ...(stored.stage === 'failed' ? { error: stored.error } : {}),
+    ...(stored.stage === 'connected' ? { accountId: stored.accountId } : {}) };
+}
+
+async function cleanupStored(stored: PendingAntigravityLogin): Promise<void> {
+  const local = pending.get(stored.loginId);
+  if (local) return destroy(stored.loginId, local);
+  if (stored.endpoint) {
+    const client = new FleetClient(stored.endpoint, stored.gateway ? fleetGatewayToken() : fleetApiToken());
+    await client.deleteSandbox(stored.box);
+  }
+}
+
+export async function cancelAntigravityLogin(workspaceId: string, loginId: string): Promise<void> {
+  await runWithoutScope(async () => {
+    const stored = await getAntigravityLogin(workspaceId, loginId);
+    if (!stored || terminalStages.has(stored.stage)) return;
+    if (await updateAntigravityLogin(workspaceId, loginId, { stage: 'canceled' })) {
+      const local = pending.get(loginId);
+      if (local) local.canceled = true;
+      background(() => cleanupStored(stored));
+    }
+  });
+}
+
+export async function startAntigravityLogin(workspaceId: string, accountId?: string): Promise<AntigravityLoginStart> {
   await requireAntigravity(workspaceId);
   if (accountId) {
     const account = await getFleetAccountWithCredential(accountId);
@@ -74,116 +127,192 @@ export async function startAntigravityLogin(workspaceId: string, accountId?: str
       throw new WorkbenchError('Antigravity account not found.', 404, 'account_not_found');
     }
   }
-  const previous = await getAntigravityLogin(workspaceId);
-  if (previous) await cancelAntigravityLogin(workspaceId, previous.loginId);
-  const target = await resolveFleetTarget(workspaceId, { login: true });
-  if (!target) throw new Error('The fleet is not available.');
-  const client = new FleetClient(target.endpoint, target.token);
-  const loginId = randomUUID();
-  // The fleet caps a box name at 40 characters; a full UUID after the prefix is 52.
-  const box = `talyn-agy-login-${loginId.replace(/-/g, '').slice(0, 24)}`;
-  const login: Login = { workspaceId, accountId, client, box, completing: false, canceled: false,
-    timer: setTimeout(() => { void destroy(loginId, login).catch(() => {
-      login.timer = setTimeout(() => { void destroy(loginId, login).catch(() => undefined); }, 30_000);
-      login.timer.unref();
-    }); }, TTL_MS) };
-  login.timer.unref();
-  pending.set(loginId, login);
+  return runWithoutScope(async () => {
+    const previous = await getAntigravityLogin(workspaceId);
+    if (previous) {
+      if (terminalStages.has(previous.stage)) background(() => cleanupStored(previous));
+      else await cancelAntigravityLogin(workspaceId, previous.loginId);
+    }
+    const loginId = randomUUID();
+    const stored: PendingAntigravityLogin = { workspaceId, loginId, accountId,
+      box: `talyn-agy-login-${loginId.replace(/-/g, '').slice(0, 24)}`,
+      stage: 'starting_box', startedAt: Date.now(), expiresAt: Date.now() + TTL_MS };
+    await saveAntigravityLogin(stored);
+    background(() => startInBackground(stored));
+    return { loginId, stage: 'starting_box' };
+  });
+}
+
+async function startInBackground(stored: PendingAntigravityLogin): Promise<void> {
+  const { workspaceId, loginId, box } = stored;
+  let login: Login | undefined;
+  let ready = false;
+  let failure = 'The secure sandbox could not start. Try again.';
   try {
-    await saveAntigravityLogin({ workspaceId, loginId, accountId, box, endpoint: target.endpoint, gateway: !target.host, expiresAt: Date.now() + TTL_MS });
+    const target = await resolveFleetTarget(workspaceId, { login: true });
+    if (!target) throw new Error('Fleet unavailable');
+    if (!await updateAntigravityLogin(workspaceId, loginId, { endpoint: target.endpoint, gateway: !target.host })) return;
+    const client = new FleetClient(target.endpoint, target.token);
+    login = attach(stored, client);
     await client.createSandbox({ id: box, workspaceId, provider: 'google', memMib: 4096, milliVcpu: 1000,
       idleTtlSec: 180, policy: { credentials: { github: 'none', anthropic: 'none', openai: 'none', google: 'none' }, egress: { mode: 'proxy' } } });
+    if (login.canceled || !await active(workspaceId, loginId)) return;
+    failure = 'The Antigravity CLI could not start. Try again.';
+    if (!await updateAntigravityLogin(workspaceId, loginId, { stage: 'starting_cli' })) return;
     const stream = await client.openPty(box, { cols: 240, rows: 40, session: loginId });
     login.stream = stream;
-    const url = await new Promise<string>((resolve, reject) => {
-      let text = '';
-      const decoder = new PtyFrameDecoder();
-      const timeout = setTimeout(() => finish(new Error('Antigravity did not show a sign-in URL.')), 60_000);
-      const finish = (error?: Error, foundUrl?: string) => {
-        clearTimeout(timeout);
-        stream.off('data', data);
-        stream.off('error', failed);
-        stream.off('close', closed);
-        if (error) reject(error); else resolve(foundUrl!);
-      };
-      const failed = (error: Error) => finish(error);
-      const closed = () => finish(new Error('The sign-in process stopped.'));
-      const data = (chunk: Buffer) => {
-        try {
-          for (const frame of decoder.push(chunk)) {
-            if (frame.type !== PTY_FRAME.DATA) continue;
-            text = (text + frame.payload.toString('utf8')).slice(-64 * 1024);
-            // The CLI can end the URL with an ANSI escape.
-            // eslint-disable-next-line no-control-regex
-            const match = /https:\/\/accounts\.google\.com\/[^\s\x1b]+(?=[\s\x1b])/.exec(text);
-            if (match) finish(undefined, match[0]);
-          }
-        } catch (error) { finish(error as Error); }
-      };
-      stream.on('data', data).once('error', failed).once('close', closed);
-      stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from('exec env AGY_CLI_DISABLE_AUTO_UPDATE=true agy\n')));
-    });
-    stream.on('error', () => { void destroy(loginId, login).catch(() => undefined); });
-    return { loginId, url };
-  } catch (error) {
-    await destroy(loginId, login).catch(() => undefined);
-    throw error;
+    watchStream(workspaceId, loginId, login);
+    if (stream.destroyed) throw new Error('Sign-in stopped');
+    if (login.canceled || !await active(workspaceId, loginId)) return;
+    failure = 'Antigravity did not show a sign-in link. Try again.';
+    const url = await waitForUrl(stream, () => updateAntigravityLogin(workspaceId, loginId, { stage: 'waiting_for_url' }));
+    if (login.canceled || login.detached) return;
+    ready = await updateAntigravityLogin(workspaceId, loginId, { stage: 'ready', url });
+  } catch {
+    if (!login?.detached) await fail(workspaceId, loginId, failure);
+  } finally {
+    if (login && !ready && !login.detached) await destroy(loginId, login).catch(() => undefined);
   }
 }
 
-export async function completeAntigravityLogin(workspaceId: string, loginId: string, code: string): Promise<string> {
+function watchStream(workspaceId: string, loginId: string, login: Login): void {
+  login.stream!.on('error', () => {
+    if (login.detached) return;
+    background(async () => {
+      await fail(workspaceId, loginId, 'The sign-in process stopped. Start again.');
+      await destroy(loginId, login);
+    });
+  });
+}
+
+function waitForUrl(stream: Duplex, onMenu: () => Promise<boolean>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let text = '';
+    let menuAnswered = false;
+    let menuProgress: Promise<boolean> | undefined;
+    const decoder = new PtyFrameDecoder();
+    const timeout = setTimeout(() => finish(new Error('No sign-in link')), 60_000);
+    const finish = (error?: Error, url?: string) => {
+      clearTimeout(timeout);
+      stream.off('data', data);
+      stream.off('error', failed);
+      stream.off('close', closed);
+      if (error) reject(error); else resolve(url!);
+    };
+    const failed = (error: Error) => finish(error);
+    const closed = () => finish(new Error('Sign-in stopped'));
+    const data = (chunk: Buffer) => {
+      try {
+        for (const frame of decoder.push(chunk)) {
+          if (frame.type !== PTY_FRAME.DATA) continue;
+          text = (text + frame.payload.toString('utf8')).slice(-64 * 1024);
+          if (!menuAnswered && stripVTControlCharacters(text).includes('Select login method')) {
+            menuAnswered = true;
+            menuProgress = onMenu();
+            void menuProgress.then((accepted) => {
+              if (accepted && !stream.destroyed) stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from('\r')));
+              else finish(new Error('Sign-in canceled'));
+            }).catch(failed);
+          }
+          // Escape boundaries stop cursor moves from joining the URL to the next text.
+          const plain = stripVTControlCharacters(text.replaceAll('\x1b', ' \x1b'));
+          // OSC 8 can contain the URL only in its hidden link target.
+          // eslint-disable-next-line no-control-regex
+          const match = /https:\/\/accounts\.google\.com\/[^\s\x1b\x07]+(?=[\s\x1b\x07])/.exec(text)
+            ?? /https:\/\/accounts\.google\.com\/[^\s]+(?=\s)/.exec(plain);
+          if (match) {
+            void (menuProgress ?? Promise.resolve(true)).then((accepted) => {
+              if (accepted) finish(undefined, match[0]);
+              else finish(new Error('Sign-in canceled'));
+            }).catch(failed);
+            return;
+          }
+        }
+      } catch (error) { finish(error as Error); }
+    };
+    stream.on('data', data).once('error', failed).once('close', closed);
+    stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from('exec env AGY_CLI_DISABLE_AUTO_UPDATE=true agy\n')));
+  });
+}
+
+export async function completeAntigravityLogin(
+  workspaceId: string, loginId: string, code: string, onConnected?: () => Promise<void>,
+): Promise<AntigravityLoginComplete> {
   await requireAntigravity(workspaceId);
-  const login = await restoreLogin(workspaceId, loginId);
-  if (!login || login.workspaceId !== workspaceId || login.completing || login.canceled) {
-    throw new WorkbenchError('This sign-in is no longer available. Start again.', 400, 'login_expired');
-  }
   if (!code.trim() || code.length > 4096 || Array.from(code).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
     throw new WorkbenchError('Paste the sign-in code on one line.', 400, 'invalid_code');
   }
-  if (!(await claimAntigravityLogin(workspaceId, loginId))) throw new WorkbenchError('This sign-in is no longer available. Start again.', 400, 'login_expired');
-  login.completing = true;
+  return runWithoutScope(async () => {
+    const stored = await getAntigravityLogin(workspaceId, loginId);
+    if (!stored?.endpoint || !await claimAntigravityLogin(workspaceId, loginId)) {
+      throw new WorkbenchError('This sign-in is no longer available. Start again.', 400, 'login_expired');
+    }
+    background(() => completeInBackground(stored, code.trim(), onConnected));
+    return { stage: 'saving' };
+  });
+}
+
+async function completeInBackground(stored: PendingAntigravityLogin, code: string, onConnected?: () => Promise<void>): Promise<void> {
+  const { workspaceId, loginId } = stored;
+  let login: Login | undefined;
   try {
-    login.stream ??= await login.client.openPty(login.box, { cols: 240, rows: 40, session: loginId });
-    login.stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from(`${code.trim()}\n`)));
+    login = pending.get(loginId) ?? attach(stored,
+      new FleetClient(stored.endpoint!, stored.gateway ? fleetGatewayToken() : fleetApiToken()));
+    if (!login.stream) {
+      login.stream = await login.client.openPty(login.box, { cols: 240, rows: 40, session: loginId });
+      watchStream(workspaceId, loginId, login);
+    }
+    if (login.canceled || !await active(workspaceId, loginId)) return;
+    login.stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from(`${code}\r`)));
     const deadline = Date.now() + 60_000;
     let state: GoogleState | undefined;
-    while (Date.now() < deadline && !login.canceled) {
+    while (Date.now() < deadline && !login.canceled && !login.detached) {
+      if (!await active(workspaceId, loginId)) return;
       try { state = await readAntigravityState(login.client, login.box); break; }
       catch { await delay(500); }
     }
-    if (!state || login.canceled || !(await getAntigravityLogin(workspaceId, loginId))) throw new Error('Antigravity did not complete sign-in. Start again.');
+    if (login.detached) return;
+    if (!state || login.canceled) throw new Error('Sign-in incomplete');
     const credential = { stateEnc: encryptString(JSON.stringify(state)) };
-    if (login.accountId) {
-      const account = await getFleetAccountWithCredential(login.accountId);
-      if (!account || account.workspaceId !== workspaceId || account.kind !== 'antigravity_login') throw new Error('Account not found.');
-      await updateFleetAccountCredential(login.accountId, credential);
-      return login.accountId;
-    }
-    return (await addFleetAccount(workspaceId, { kind: 'antigravity_login', credential })).id;
-  } finally { await destroy(loginId, login); }
-}
-
-async function restoreLogin(workspaceId: string, loginId: string): Promise<Login | null> {
-  const stored = await getAntigravityLogin(workspaceId, loginId);
-  if (!stored) return null;
-  const local = pending.get(loginId);
-  if (local) return local;
-  const login: Login = { workspaceId, accountId: stored.accountId, box: stored.box,
-    client: new FleetClient(stored.endpoint, stored.gateway ? fleetGatewayToken() : fleetApiToken()),
-    completing: Boolean(stored.completing), canceled: false,
-    timer: setTimeout(() => { void destroy(loginId, login).catch(() => undefined); }, Math.max(0, stored.expiresAt - Date.now())) };
-  login.timer.unref();
-  pending.set(loginId, login);
-  return login;
-}
-
-export async function sweepAntigravityLogins(): Promise<void> {
-  for (const stored of await expiredAntigravityLogins()) {
-    await cancelAntigravityLogin(stored.workspaceId, stored.loginId).catch(() => undefined);
+    const connected = await finishAntigravityLogin(workspaceId, loginId, async () => {
+      let id: string;
+      if (stored.accountId) {
+        const account = await getFleetAccountWithCredential(stored.accountId);
+        if (!account || account.workspaceId !== workspaceId || account.kind !== 'antigravity_login') throw new Error('Account not found');
+        await updateFleetAccountCredential(stored.accountId, credential, { wakeResumes: false });
+        id = stored.accountId;
+      } else {
+        id = (await addFleetAccount(workspaceId, { kind: 'antigravity_login', credential }, { wakeResumes: false })).id;
+      }
+      await onConnected?.();
+      return id;
+    });
+    // Resume checks use the pool, so they must follow the account transaction.
+    if (connected) await wakeCredentialResumes(workspaceId, 'antigravity');
+  } catch {
+    if (!login?.detached) await fail(workspaceId, loginId, 'Antigravity did not complete sign-in. Start again.');
+  } finally {
+    if (login && !login.detached) await destroy(loginId, login).catch(() => undefined);
   }
 }
 
+export async function sweepAntigravityLogins(): Promise<void> {
+  await runWithoutScope(async () => {
+    for (const stored of await expiredAntigravityLogins()) {
+      try {
+        await cleanupStored(stored);
+        if (stored.retired || terminalStages.has(stored.stage)) await deleteAntigravityLogin(stored.workspaceId, stored.loginId);
+        else await fail(stored.workspaceId, stored.loginId, 'This sign-in expired. Start again.');
+      } catch { /* Keep the row so the next sweep can retry cleanup. */ }
+    }
+  });
+}
+
 export function detachAntigravityLogins(): void {
-  for (const login of pending.values()) { clearTimeout(login.timer); login.stream?.destroy(); }
+  for (const login of pending.values()) {
+    login.detached = true;
+    clearTimeout(login.timer);
+    login.stream?.destroy();
+  }
   pending.clear();
 }

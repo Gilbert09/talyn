@@ -1,16 +1,38 @@
 import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PendingAntigravityLogin } from '../services/selfHosted/antigravityLoginStore.js';
+import { getScopedDb, runInScopedDb, type Database } from '../db/client.js';
 import { ANTIGRAVITY_STATE_PATHS } from '@talyn/shared';
 
-const savedLogins = vi.hoisted(() => new Map<string, { workspaceId: string; loginId: string; completing?: boolean }>());
+vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) }));
+
+const savedLogins = vi.hoisted(() => new Map<string, PendingAntigravityLogin>());
 vi.mock('../services/selfHosted/antigravityLoginStore.js', () => ({
-  saveAntigravityLogin: async (login: { workspaceId: string; loginId: string }) => { savedLogins.set(login.loginId, login); },
+  saveAntigravityLogin: async (login: PendingAntigravityLogin) => { expect(getScopedDb()).toBeUndefined(); savedLogins.set(login.loginId, { ...login }); },
   getAntigravityLogin: async (workspace: string, id?: string) => [...savedLogins.values()].find((login) => login.workspaceId === workspace && (!id || login.loginId === id)) ?? null,
-  claimAntigravityLogin: async (_workspace: string, id: string) => { const login = savedLogins.get(id); if (!login || login.completing) return false; login.completing = true; return true; },
+  claimAntigravityLogin: async (workspace: string, id: string) => {
+    expect(getScopedDb()).toBeUndefined();
+    const login = savedLogins.get(id);
+    if (!login || login.workspaceId !== workspace || login.stage !== 'ready') return false;
+    login.completing = true; login.stage = 'saving'; return true;
+  },
+  updateAntigravityLogin: async (workspace: string, id: string, patch: Partial<PendingAntigravityLogin>) => {
+    expect(getScopedDb()).toBeUndefined();
+    const login = savedLogins.get(id);
+    if (!login || login.workspaceId !== workspace || ['connected', 'failed', 'canceled'].includes(login.stage)) return false;
+    Object.assign(login, patch); return true;
+  },
+  finishAntigravityLogin: async (_workspace: string, id: string, save: () => Promise<string>) => {
+    expect(getScopedDb()).toBeUndefined();
+    const login = savedLogins.get(id);
+    if (login?.stage !== 'saving') return false;
+    login.accountId = await save(); login.stage = 'connected'; return true;
+  },
   deleteAntigravityLogin: async (_workspace: string, id: string) => { savedLogins.delete(id); },
-  expiredAntigravityLogins: async () => [],
+  expiredAntigravityLogins: async () => [...savedLogins.values()].filter((login) => login.expiresAt <= Date.now()),
 }));
 const mocks = vi.hoisted(() => ({ create: vi.fn(), pty: vi.fn(), read: vi.fn(), destroy: vi.fn(), add: vi.fn(), get: vi.fn(), update: vi.fn(), capture: vi.fn(), gate: vi.fn() }));
+vi.mock('../services/workbenches/limitResumeState.js', () => ({ wakeCredentialResumes: async () => undefined }));
 vi.mock('../services/workbenches/errors.js', () => ({ WorkbenchError: class extends Error { constructor(message: string, readonly status: number, readonly code: string) { super(message); } } }));
 vi.mock('../services/selfHosted/client.js', () => ({ PTY_FRAME: { DATA: 0 }, FleetClient: class {
   createSandbox = mocks.create; openPty = mocks.pty; readFile = mocks.read; deleteSandbox = mocks.destroy;
@@ -22,20 +44,23 @@ vi.mock('../services/workbenches/terminalBridge.js', () => ({
   encodePtyFrame: (_type: number, payload: Buffer) => payload,
   PtyFrameDecoder: class { push(payload: Buffer) { return [{ type: 0, payload }]; } },
 }));
-import { cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin } from '../services/selfHosted/antigravityLogin.js';
+import { getAntigravityLoginStatus, sweepAntigravityLogins, cancelAntigravityLogin, captureAntigravityState, detachAntigravityLogins, completeAntigravityLogin, startAntigravityLogin } from '../services/selfHosted/antigravityLogin.js';
 import { decryptString, encryptString } from '../services/tokenCrypto.js';
 import type { FleetClient } from '../services/selfHosted/client.js';
 
 let stream: Duplex;
 let writes: string[];
+let autoUrl: boolean;
 const logins: string[] = [];
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.clearAllMocks(); savedLogins.clear(); autoUrl = true;
+  mocks.create.mockImplementation(async () => { expect(getScopedDb()).toBeUndefined(); });
+  mocks.destroy.mockResolvedValue(undefined);
   process.env.TALYN_TOKEN_KEY = Buffer.alloc(32, 7).toString('base64');
   writes = [];
   stream = new Duplex({ read() {}, write(chunk, _encoding, done) {
     writes.push(chunk.toString());
-    if (chunk.toString().includes(' agy')) queueMicrotask(() => {
+    if (autoUrl && chunk.toString().includes(' agy')) queueMicrotask(() => {
       stream.push('Authentication required: https://accounts.google.com/o/oauth2/auth?client_id=test&state=');
       stream.push('opaque\n');
     });
@@ -49,19 +74,91 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   for (const id of logins.splice(0)) await cancelAntigravityLogin('workspace', id);
+  detachAntigravityLogins();
   stream.destroy();
   delete process.env.TALYN_TOKEN_KEY;
 });
 
-async function start() { const result = await startAntigravityLogin('workspace'); logins.push(result.loginId); return result; }
+async function start() {
+  const result = await runInScopedDb({} as Database, () => startAntigravityLogin('workspace'));
+  logins.push(result.loginId);
+  await vi.waitFor(() => expect(savedLogins.get(result.loginId)?.stage).toBe('ready'));
+  return { ...result, ...await getAntigravityLoginStatus('workspace', result.loginId) };
+}
+async function complete(loginId: string, code: string) {
+  expect(await runInScopedDb({} as Database, () => completeAntigravityLogin('workspace', loginId, code))).toEqual({ stage: 'saving' });
+  await vi.waitFor(() => expect(savedLogins.get(loginId)?.stage).toBe('connected'));
+  await vi.waitFor(() => expect(mocks.destroy).toHaveBeenCalled());
+  return (await getAntigravityLoginStatus('workspace', loginId)).accountId;
+}
 
 describe('Antigravity login', () => {
+  it('accepts start before the fleet responds and leaves the owner scope', async () => {
+    let release!: () => void;
+    mocks.create.mockImplementation(() => {
+      expect(getScopedDb()).toBeUndefined();
+      return new Promise<void>((resolve) => { release = resolve; });
+    });
+    const login = await runInScopedDb({} as Database, () => startAntigravityLogin('workspace'));
+    logins.push(login.loginId);
+    expect(login.stage).toBe('starting_box');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(await getAntigravityLoginStatus('workspace', login.loginId)).toMatchObject({ stage: 'starting_box', startedAt: expect.any(Number) });
+    release();
+    await vi.waitFor(() => expect(savedLogins.get(login.loginId)?.stage).toBe('ready'));
+  });
+
+  it('answers the captured raw-mode menu once before reading the URL', async () => {
+    autoUrl = false;
+    const login = await startAntigravityLogin('workspace'); logins.push(login.loginId);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    const captured = '\x1b[>q\x1b[c\x1b[?2026$p\x1b[?2027$p\x1b]11;?\x07\x1b]7501;?\x07\x1b[>4m\x1b[?1049h\x1b[?25l\x1b[?5W\x1b[?2004h\x1b[>4;2m\x1b[>5u\x1b[?u\x1b[H\x1b[2J\n' +
+      '...logo lines...\n Welcome to the Antigravity CLI. You are currently not signed in.\r\n Select login method:\r\n > 1. Google OAuth\n' +
+      '\x1b[4G2. Use a Google Cloud project\n\x1b[4G\x1b[1m↑/↓\x1b[m Navigate · \x1b[1menter\x1b[m Select';
+    stream.push(captured.slice(0, 100)); stream.push(captured.slice(100));
+    stream.push(captured);
+    await vi.waitFor(() => expect(writes.filter((value) => value === '\r')).toHaveLength(1));
+    stream.push('\x1b]8;;https://accounts.google.com/auth?state=opaque\x1b\\https://accounts.google.com/auth?state=opaque\x1b]8;;\x1b\\\x1b[4G');
+    await vi.waitFor(() => expect(savedLogins.get(login.loginId)?.stage).toBe('ready'));
+    expect((await getAntigravityLoginStatus('workspace', login.loginId)).url).toBe('https://accounts.google.com/auth?state=opaque');
+    await complete(login.loginId, 'code');
+    expect(writes.at(-1)).toBe('code\r');
+  });
+
+  it('reports a safe failure and destroys the box', async () => {
+    mocks.create.mockRejectedValue(new Error('secret-state-in-fleet-error'));
+    const login = await startAntigravityLogin('workspace'); logins.push(login.loginId);
+    await vi.waitFor(() => expect(savedLogins.get(login.loginId)?.stage).toBe('failed'));
+    expect(await getAntigravityLoginStatus('workspace', login.loginId)).toMatchObject({ error: 'The secure sandbox could not start. Try again.' });
+    await vi.waitFor(() => expect(mocks.destroy).toHaveBeenCalled());
+  });
+
+  it('keeps cancellation when a slow create finishes', async () => {
+    let release!: () => void;
+    mocks.create.mockImplementation(() => new Promise<void>((resolve) => { release = resolve; }));
+    const login = await startAntigravityLogin('workspace'); logins.push(login.loginId);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await cancelAntigravityLogin('workspace', login.loginId);
+    release();
+    await vi.waitFor(() => expect(mocks.destroy).toHaveBeenCalledTimes(2));
+    expect((await getAntigravityLoginStatus('workspace', login.loginId)).stage).toBe('canceled');
+    expect(mocks.pty).not.toHaveBeenCalled();
+  });
+
+  it('cleans up expired stored logins after a restart', async () => {
+    const login = await start(); detachAntigravityLogins();
+    savedLogins.get(login.loginId)!.expiresAt = Date.now() - 1;
+    await sweepAntigravityLogins();
+    expect(savedLogins.get(login.loginId)?.stage).toBe('failed');
+    expect(mocks.destroy).toHaveBeenCalledOnce();
+  });
+
   it('captures the URL, submits the code, encrypts both files, and deletes the box', async () => {
     const login = await start();
     expect(login.url).toBe('https://accounts.google.com/o/oauth2/auth?client_id=test&state=opaque');
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'workspace', provider: 'google', policy: expect.objectContaining({ credentials: { github: 'none', anthropic: 'none', openai: 'none', google: 'none' } }) }));
-    expect(await completeAntigravityLogin('workspace', login.loginId, 'manual-code')).toBe('account');
-    expect(writes.at(-1)).toBe('manual-code\n');
+    expect(await complete(login.loginId, 'manual-code')).toBe('account');
+    expect(writes.at(-1)).toBe('manual-code\r');
     const stored = mocks.add.mock.calls[0][1].credential;
     expect(JSON.stringify(stored)).not.toContain('opaque-token');
     expect(JSON.parse(decryptString(stored.stateEnc))).toEqual({ files: ANTIGRAVITY_STATE_PATHS.map((path, i) => ({ path, contentB64: Buffer.from(i ? 'opaque-scope' : 'opaque-token').toString('base64') })) });
@@ -80,10 +177,67 @@ describe('Antigravity login', () => {
     detachAntigravityLogins();
     const replacement = new Duplex({ read() {}, write(_chunk, _encoding, done) { done(); } });
     mocks.pty.mockResolvedValue(replacement);
-    expect(await completeAntigravityLogin('workspace', login.loginId, 'code')).toBe('account');
+    expect(await complete(login.loginId, 'code')).toBe('account');
     expect(mocks.pty).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ session: login.loginId }));
     replacement.destroy();
   });
+  it.each(['code\rcommand', 'code\ncommand', 'code\x1bcommand', 'code\x00command', 'code\x7fcommand', '', 'x'.repeat(4097)])('refuses invalid code %#', async (code) => {
+    const login = await start();
+    await expect(completeAntigravityLogin('workspace', login.loginId, code)).rejects.toThrow('one line');
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing URL after the deadline and destroys the box', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    autoUrl = false;
+    const login = await startAntigravityLogin('workspace'); logins.push(login.loginId);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await getAntigravityLoginStatus('workspace', login.loginId)).toMatchObject({ stage: 'failed', error: 'Antigravity did not show a sign-in link. Try again.' });
+    expect(mocks.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('reports a file timeout as a failed sign-in', async () => {
+    vi.useFakeTimers();
+    const login = await start();
+    mocks.read.mockRejectedValue(new Error('not ready'));
+    expect(await completeAntigravityLogin('workspace', login.loginId, 'code')).toEqual({ stage: 'saving' });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(await getAntigravityLoginStatus('workspace', login.loginId)).toMatchObject({ stage: 'failed', error: 'Antigravity did not complete sign-in. Start again.' });
+    expect(mocks.add).not.toHaveBeenCalled();
+    expect(mocks.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('does not store an account if cancellation arrives during a file read', async () => {
+    const login = await start();
+    let release!: () => void;
+    mocks.read.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { supported: true, data: { content: 'token' } };
+    });
+    await completeAntigravityLogin('workspace', login.loginId, 'code');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await cancelAntigravityLogin('workspace', login.loginId);
+    release();
+    await vi.waitFor(() => expect(mocks.destroy).toHaveBeenCalledTimes(2));
+    expect((await getAntigravityLoginStatus('workspace', login.loginId)).stage).toBe('canceled');
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  it('handles a PTY error after restoring a login', async () => {
+    const login = await start();
+    detachAntigravityLogins();
+    const replacement = new Duplex({ read() {}, write(_chunk, _encoding, done) {
+      done(); queueMicrotask(() => replacement.destroy(new Error('private transport detail')));
+    } });
+    mocks.pty.mockResolvedValue(replacement);
+    mocks.read.mockRejectedValue(new Error('not ready'));
+    await completeAntigravityLogin('workspace', login.loginId, 'code');
+    await vi.waitFor(() => expect(savedLogins.get(login.loginId)?.stage).toBe('failed'));
+    expect((await getAntigravityLoginStatus('workspace', login.loginId)).error).toBe('The sign-in process stopped. Start again.');
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
   it('refuses another workspace and control characters', async () => {
     const login = await start();
     await expect(completeAntigravityLogin('other', login.loginId, 'code')).rejects.toThrow('no longer available');

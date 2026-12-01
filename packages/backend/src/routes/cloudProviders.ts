@@ -1,4 +1,4 @@
-import { startAntigravityLogin, completeAntigravityLogin, cancelAntigravityLogin } from '../services/selfHosted/antigravityLogin.js';
+import { startAntigravityLogin, completeAntigravityLogin, cancelAntigravityLogin, getAntigravityLoginStatus } from '../services/selfHosted/antigravityLogin.js';
 import { WorkbenchError } from '../services/workbenches/errors.js';
 import { Router, type Request, type Response } from 'express';
 import { DEFAULT_FLEET_SWITCH_AT_PERCENT, cloudProviderRank, type CloudProviderType, type ApiResponse, type FleetAgent, type FleetAccountView, type FleetAccountsResponse } from '@talyn/shared';
@@ -419,9 +419,9 @@ export function cloudProviderRoutes(): Router {
    * redirect forces its authorize leg into the desktop main process — there is
    * nothing here that a browser cannot do.
    */
-  for (const action of ['start', 'complete', 'cancel'] as const) {
-    router.post(`/selfhosted/antigravity/${action}`, async (req, res) => {
-      const { workspaceId, accountId, loginId, code } = req.body;
+  for (const action of ['start', 'complete', 'cancel', 'status'] as const) {
+    router[action === 'status' ? 'get' : 'post'](`/selfhosted/antigravity/${action}`, async (req, res) => {
+      const { workspaceId, accountId, loginId, code } = action === 'status' ? req.query : req.body;
       if (typeof workspaceId !== 'string' || (accountId !== undefined && typeof accountId !== 'string') ||
           (action !== 'start' && typeof loginId !== 'string') || (action === 'complete' && typeof code !== 'string')) {
         return res.status(400).json({ success: false, error: 'Invalid sign-in request.' });
@@ -433,6 +433,9 @@ export function cloudProviderRoutes(): Router {
         return res.status(403).json({ success: false, error: 'Antigravity is not enabled for this workspace.' });
       }
       try {
+        if (action === 'status') {
+          return res.json({ success: true, data: await getAntigravityLoginStatus(workspaceId, loginId) });
+        }
         if (action === 'cancel') {
           await cancelAntigravityLogin(workspaceId, loginId);
           return res.json({ success: true });
@@ -443,9 +446,9 @@ export function cloudProviderRoutes(): Router {
           }
           return res.json({ success: true, data: await startAntigravityLogin(workspaceId, accountId) });
         }
-        const id = await completeAntigravityLogin(workspaceId, loginId, code);
-        await ensureCloudEnvironment(assertUser(req).id, 'selfhosted');
-        return res.json({ success: true, data: { accountId: id } });
+        const userId = assertUser(req).id;
+        const result = await completeAntigravityLogin(workspaceId, loginId, code, () => ensureCloudEnvironment(userId, 'selfhosted'));
+        return res.json({ success: true, data: result });
       } catch (error) {
         return res.status(error instanceof WorkbenchError ? error.status : 400).json({ success: false,
           error: error instanceof Error ? error.message : 'Sign-in failed.' });

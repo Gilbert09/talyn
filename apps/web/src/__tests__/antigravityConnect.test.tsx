@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { FleetAccountView } from '@talyn/shared';
 import { FleetAccountsList } from '../components/settings/FleetAccountsList';
 
-const mockApi = vi.hoisted(() => ({ start: vi.fn(), complete: vi.fn(), cancel: vi.fn(), add: vi.fn(), open: vi.fn(),
+const mockApi = vi.hoisted(() => ({ start: vi.fn(), status: vi.fn(), complete: vi.fn(), cancel: vi.fn(), add: vi.fn(), open: vi.fn(),
   reorder: vi.fn(), remove: vi.fn(), rename: vi.fn(), enabled: true }));
 vi.mock('../stores/workspace', () => ({ useWorkspaceStore: (select: (state: unknown) => unknown) => select({ features: { antigravity: mockApi.enabled } }) }));
 vi.mock('../lib/api', () => ({ ApiError: class extends Error {}, api: { cloudProviders: {
+  antigravitySignInStatus: (...args: unknown[]) => mockApi.status(...args),
   startAntigravitySignIn: mockApi.start, completeAntigravitySignIn: mockApi.complete, cancelAntigravitySignIn: mockApi.cancel,
   fleetAccounts: { add: mockApi.add, reorder: mockApi.reorder, remove: mockApi.remove, rename: mockApi.rename },
 } } }));
@@ -27,14 +28,54 @@ const openFlow = (accounts: FleetAccountView[] = []) => {
 
 beforeEach(() => {
   vi.clearAllMocks(); mockApi.enabled = true;
-  mockApi.start.mockResolvedValue({ loginId: 'login', url: 'https://accounts.google.com/test' });
-  mockApi.complete.mockResolvedValue({ accountId: 'account' });
+  mockApi.start.mockResolvedValue({ loginId: 'login', stage: 'starting_box' });
+  mockApi.status.mockResolvedValue({ stage: 'ready', url: 'https://accounts.google.com/test', startedAt: Date.now() });
+  mockApi.complete.mockImplementation(async () => {
+    mockApi.status.mockResolvedValue({ stage: 'connected', accountId: 'account', startedAt: Date.now() });
+    return { stage: 'saving' };
+  });
   mockApi.cancel.mockResolvedValue(undefined); mockApi.add.mockResolvedValue({ id: 'account' });
   mockApi.reorder.mockResolvedValue(undefined); mockApi.remove.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
 describe('Google Antigravity accounts', () => {
+  it.each([
+    ['starting_box', 'Starting a secure sandbox…'],
+    ['starting_cli', 'Starting the Antigravity CLI…'],
+    ['waiting_for_url', 'Waiting for the sign-in link…'],
+    ['saving', 'Saving your sign-in…'],
+  ])('shows the %s stage and elapsed time', async (stage, label) => {
+    mockApi.status.mockResolvedValue({ stage, startedAt: Date.now() - 5000 });
+    openFlow();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain(label));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/[5-9]s/));
+    expect(screen.getByRole('button', { name: stage === 'saving' ? 'Saving…' : 'Starting…' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    await waitFor(() => expect(mockApi.cancel).toHaveBeenCalledWith('workspace', 'login'));
+  });
+
+  it('polls a pending stage until the link is ready', async () => {
+    mockApi.status.mockResolvedValueOnce({ stage: 'starting_box', startedAt: Date.now() });
+    openFlow();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Starting a secure sandbox…'));
+    expect(await screen.findByLabelText('Code from Google', {}, { timeout: 3000 })).toBeTruthy();
+    expect(mockApi.status).toHaveBeenCalledWith('workspace', 'login');
+  });
+
+  it('shows a background failure inside the flow', async () => {
+    mockApi.status.mockResolvedValue({ stage: 'failed', error: 'The sandbox could not start.', startedAt: Date.now() });
+    openFlow();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google (subscription)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('The sandbox could not start.');
+    expect(screen.getByRole('button', { name: 'Sign in to Google Antigravity' }).hasAttribute('disabled')).toBe(false);
+  });
+
   it('shows the section and both account kinds with account actions', async () => {
     renderList([account('Subscription', 'antigravity_login', true), account('Key', 'gemini_key')]);
     expect(screen.getByText('Google Antigravity')).toBeTruthy();

@@ -505,6 +505,7 @@ export function nextAccountLabel(agent: FleetAgent, existing: readonly string[])
 export async function addFleetAccount(
   workspaceId: string,
   input: { kind: FleetAccountKind; credential: FleetAccountCredential; label?: string },
+  options: { wakeResumes?: boolean } = {},
 ): Promise<FleetAccount> {
   // Adopt first, so a legacy key waiting on the row lands ahead of the new one.
   await prepareWorkspace(workspaceId);
@@ -535,7 +536,7 @@ export async function addFleetAccount(
     })
     .returning(FLEET_ACCOUNT_STATUS_COLUMNS);
   await mirrorLegacyKeys(workspaceId, agent);
-  await wakeCredentialResumes(workspaceId, agent);
+  if (options.wakeResumes !== false) await wakeCredentialResumes(workspaceId, agent);
   return toAccount(rows[0]!);
 }
 
@@ -605,6 +606,7 @@ export async function upsertPrimaryFleetAccount(
 export async function updateFleetAccountCredential(
   accountId: string,
   credential: FleetAccountCredential,
+  options: { wakeResumes?: boolean } = {},
 ): Promise<void> {
   const rows = await getDbClient()
     .update(fleetAccounts)
@@ -612,7 +614,9 @@ export async function updateFleetAccountCredential(
     .where(eq(fleetAccounts.id, accountId))
     .returning(TOUCHED_COLUMNS);
   await mirrorTouched(rows);
-  for (const row of rows) await wakeCredentialResumes(row.workspaceId, row.agent as FleetAgent);
+  if (options.wakeResumes !== false) {
+    for (const row of rows) await wakeCredentialResumes(row.workspaceId, row.agent as FleetAgent);
+  }
 }
 
 export async function updateAntigravityLoginState(

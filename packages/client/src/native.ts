@@ -1,4 +1,7 @@
 import type {
+  AntigravityLoginStatus,
+  AntigravityLoginStart,
+  AntigravityLoginComplete,
   ContextAttentionCounts,
   PutRepositoryInstructionsInput,
   RepositoryInstructions,
@@ -748,9 +751,11 @@ export const cloudProviders = {
    * page it hosts rather than to a loopback, so nothing has to listen on a port.
    */
   startAntigravitySignIn: (workspaceId: string, accountId?: string) =>
-    request<{ loginId: string; url: string }>('POST', '/cloud-providers/selfhosted/antigravity/start', { workspaceId, accountId }),
+    request<AntigravityLoginStart>('POST', '/cloud-providers/selfhosted/antigravity/start', { workspaceId, accountId }),
   completeAntigravitySignIn: (workspaceId: string, loginId: string, code: string) =>
-    request<{ accountId: string }>('POST', '/cloud-providers/selfhosted/antigravity/complete', { workspaceId, loginId, code }),
+    request<AntigravityLoginComplete>('POST', '/cloud-providers/selfhosted/antigravity/complete', { workspaceId, loginId, code }),
+  antigravitySignInStatus: (workspaceId: string, loginId: string) =>
+    request<AntigravityLoginStatus>('GET', `/cloud-providers/selfhosted/antigravity/status?workspaceId=${enc(workspaceId)}&loginId=${enc(loginId)}`),
   cancelAntigravitySignIn: (workspaceId: string, loginId: string) =>
     request<void>('POST', '/cloud-providers/selfhosted/antigravity/cancel', { workspaceId, loginId }),
 
