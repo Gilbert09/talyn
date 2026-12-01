@@ -321,6 +321,9 @@ export function ReviewsPanel() {
     search.trim().length > 0 ||
     requestedFilter !== 'all' ||
     activeFilterIds.length > 0;
+  // The search box has its own clear button, so a search term alone does not
+  // show Clear. Clear still empties the search box with the other filters.
+  const showClear = repoFilter !== 'all' || requestedFilter !== 'all' || activeFilterIds.length > 0;
 
   const clearFilters = () => {
     setRepoFilter('all');
@@ -368,7 +371,7 @@ export function ReviewsPanel() {
               onNew={() => setFilterModal({ open: true, editing: null })}
               onEdit={(f) => setFilterModal({ open: true, editing: f })}
             />
-            <ClearFiltersButton active={anyFilterActive} onClear={clearFilters} />
+            <ClearFiltersButton active={showClear} onClear={clearFilters} />
             {offerPriority && features?.reviewRankingExport === true && workspaceId && (
               <ReviewRankingExportButton key={workspaceId} workspaceId={workspaceId} />
             )}
