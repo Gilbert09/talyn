@@ -60,6 +60,10 @@ describe('createCloudTask', () => {
     return id;
   }
 
+  it('refuses Antigravity before saving a task', async () => {
+    await expect(createCloudTask({ workspaceId: 'ws1', type: 'code_writing', title: 'Work', model: 'gemini-4-hydrogen-low' })).rejects.toThrow('sessions only');
+  });
+
   it('inserts a queued task with defaults and returns the row', async () => {
     const row = await createCloudTask({
       workspaceId: 'ws1',

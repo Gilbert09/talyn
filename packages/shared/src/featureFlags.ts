@@ -304,6 +304,15 @@ export const FEATURE_FLAGS = {
    * Fails OPEN, like `workflows`: it is released to everyone, and it gates only
    * the ADDING of a second account. Existing accounts always keep working.
    */
+  antigravity: {
+    posthogKey: 'antigravity',
+    envOverride: 'ANTIGRAVITY_ENABLED',
+    fallback: false,
+    description: 'Google Antigravity sessions',
+    availability: 'gated',
+    releaseScopes: [],
+  },
+
   fleetMultiAccount: {
     posthogKey: 'fleet-multi-account',
     envOverride: 'FLEET_MULTI_ACCOUNT_ENABLED',
@@ -727,6 +736,7 @@ export function gateForScope(scope: string | null | undefined): FeatureFlagKey |
  * cannot act on a workspace the gate refuses.
  */
 export const ACCOUNT_FEATURE_FLAGS = [
+  'antigravity',
   'sessionSubagents',
   'workflows',
   'loops',

@@ -278,10 +278,13 @@ export function stackLabel(row: PRRow) {
 export function canCompose(item: Workbench | undefined, chat: WorkbenchChat | undefined) {
   return Boolean(item && chat && item.status === 'ready' && !item.archivedAt && ['idle', 'running', 'awaiting_input', 'error'].includes(chat.status));
 }
-export function alternateChatAgent(item: Workbench, chat: WorkbenchChat | undefined): WorkbenchAgent | undefined {
-  if (!chat || !canCompose(item, chat) || item.runtime !== 'sandbox' || !item.sandboxId) return;
-  const alternate = chat.agent === 'claude' ? 'codex' : 'claude';
+export function alternateChatAgents(item: Workbench, chat: WorkbenchChat | undefined, connected?: WorkbenchAgent[]): WorkbenchAgent[] {
+  if (!chat || !canCompose(item, chat) || item.runtime !== 'sandbox' || !item.sandboxId) return [];
   const agents = (item.settings as { sandboxAgents?: Record<string, WorkbenchAgent[]> } | null)?.sandboxAgents;
   const installed = agents?.[item.sandboxId] ?? [item.agent];
-  return installed.includes(alternate) ? alternate : undefined;
+  return (item.kind === 'thread' ? installed : connected ?? installed).filter((agent) => agent !== chat.agent);
+}
+
+export function alternateChatAgent(item: Workbench, chat: WorkbenchChat | undefined): WorkbenchAgent | undefined {
+  return alternateChatAgents(item, chat)[0];
 }

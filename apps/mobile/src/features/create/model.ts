@@ -5,8 +5,8 @@ import { defaultFleetModelForAgent, FLEET_MODELS, storedFleetModelForAgent, type
 import { modelLabel as labelForModel } from '../../lib/models';
 
 export type NewWorkMode = 'session' | 'thread';
-export const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex'];
-export const AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
+export const AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 export interface Choice {
   available: boolean;
@@ -23,6 +23,7 @@ export function agentChoice(sandbox: Sandbox | null | undefined, agent: Workbenc
   if (!sandbox) return { available: false, reason: 'Checking cloud availability' };
   if (!sandbox.ok) return { available: false, reason: sandbox.reasons[0]?.message ?? 'Cloud sessions are unavailable' };
   const entry = sandbox.agents?.[agent];
+  if (agent === 'antigravity' && !entry) return { available: false, reason: 'Antigravity is not available.' };
   if (entry && !entry.ok) {
     const connect = entry.reason ? CONNECT_CODES[entry.reason.code] : undefined;
     return { available: false, reason: entry.reason?.message ?? `${AGENT_NAMES[agent]} is not connected`, ...(connect ? { connect } : {}) };
@@ -47,7 +48,7 @@ export function modelFor(settings: WorkspaceSettings | null | undefined, agent: 
   return storedFleetModelForAgent(settings, agent) ?? defaultFleetModelForAgent(agent);
 }
 export function modelsFor(agent: WorkbenchAgent) {
-  return FLEET_MODELS.filter((model) => model.provider === (agent === 'codex' ? 'openai' : 'anthropic'));
+  return FLEET_MODELS.filter((model) => model.provider === (agent === 'antigravity' ? 'google' : agent === 'codex' ? 'openai' : 'anthropic'));
 }
 
 interface RepositoryStorage { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> }
@@ -183,7 +184,7 @@ export const PLACEHOLDER: Record<NewWorkMode, string> = {
   thread: 'What do you want to get done?',
 };
 const MODE_LABEL: Record<NewWorkMode, string> = { session: 'Session', thread: 'Thread' };
-const AGENT_SHORT: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_SHORT: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 /** The branch the session starts from: the typed one, else the repository's default. */
 export function effectiveBranch(baseBranch: string, repository: Pick<WatchedRepo, 'defaultBranch'> | null | undefined): string {
@@ -255,7 +256,7 @@ export function sendState(blocked: string | null, busy: boolean, workspaceId: st
 export function agentForModel(modelId: string): WorkbenchAgent | null {
   const model = FLEET_MODELS.find((item) => item.id === modelId);
   if (!model) return null;
-  return model.provider === 'openai' ? 'codex' : 'claude';
+  return model.provider === 'google' ? 'antigravity' : model.provider === 'openai' ? 'codex' : 'claude';
 }
 
 export interface ModelSection {
@@ -302,7 +303,7 @@ export function connectNotice(sandbox: Sandbox | null | undefined, agent: Workbe
   if (choice.connect === 'reauth') {
     return { agent, kind: 'reauth', message: `The ${name} sign-in has expired. Sign in again to start.`, action: 'Sign in' };
   }
-  const subscription = agent === 'codex' ? 'ChatGPT' : 'Claude';
+  const subscription = agent === 'antigravity' ? 'Google Antigravity' : agent === 'codex' ? 'ChatGPT' : 'Claude';
   return { agent, kind: 'connect', message: `${name} is not connected. Connect your ${subscription} subscription to start.`, action: 'Connect' };
 }
 

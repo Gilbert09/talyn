@@ -328,3 +328,10 @@ describe('utcDays', () => {
     expect(utcDays(new Date(from), new Date(to))).toEqual(expected);
   });
 });
+
+it('keeps Antigravity token usage without a cost estimate', () => {
+  const [row] = buildTurnUsageRows({ ...claudeChat, agent: 'antigravity', model: 'gemini-4-hydrogen-low' }, facts([result({
+    usage: { input_tokens: 2049, output_tokens: 1, cache_read_input_tokens: 8525 },
+  })]));
+  expect(row).toMatchObject({ agent: 'antigravity', model: 'gemini-4-hydrogen-low', inputTokens: 2049, outputTokens: 1, cacheReadTokens: 8525, costEstimateMicros: null });
+});

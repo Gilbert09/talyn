@@ -218,7 +218,7 @@ const SELF_RETRY = 'This is your own session, and it is running. There is nothin
 const SELF_ARCHIVE_DEFERRED =
   'This session will be archived when this reply ends. Finish the reply now, and do not start more work.';
 
-const ACCOUNT_AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const;
+const ACCOUNT_AGENT_LABEL = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' } as const;
 
 const RESIZE_SIZES = Object.keys(SANDBOX_SIZES) as SandboxSize[];
 const RESIZE_SIZES_TEXT = RESIZE_SIZES.map((size) => `${size}: ${SANDBOX_SIZES[size].memMib / 1024} GB`).join(', ') + '.';
@@ -272,7 +272,7 @@ function continueAsThreadText(sessionId: string, thread: Workbench, self: boolea
 function accountUsageText(account: FleetAccountView): string {
   const parts: string[] = [];
   if (account.needsReauth) parts.push('needs to be signed in again');
-  if (account.held) parts.push(`rate limited or out of usage until ${account.held.until ?? 'unknown'}`);
+  if (account.held) parts.push(account.held.until ? `limit reached, resets at ${account.held.until}` : 'limit reached');
   if (account.usage && 'windows' in account.usage) {
     for (const w of account.usage.windows) parts.push(`${w.label} ${Math.round(w.usedPercent)}%`);
   } else if (!account.needsReauth && !account.held) {
@@ -794,7 +794,7 @@ export const SESSIONS = [
   ),
   defineTool(
     'list_accounts',
-    "List the workspace's Claude and Codex subscriptions: label, usage, and whether one is rate limited. Also shows which account this session, or each session of this thread, runs on. Never shows secrets.",
+    "List the workspace's Claude, Codex, and Antigravity accounts: label, usage, and whether one is rate limited. Also shows which account this session, or each session of this thread, runs on. Never shows secrets.",
     {
       workspace_id: { type: 'string', description: 'The workspace. Default: the only workspace.' },
       session_id: { type: 'string', description: 'Show this session and, for a thread, its sessions. Default: the calling session.' },
@@ -810,7 +810,7 @@ export const SESSIONS = [
         `/cloud-providers/selfhosted/accounts?workspaceId=${encodeURIComponent(workspaceId)}`
       );
       const lines: string[] = [];
-      for (const agent of ['claude', 'codex'] as const) {
+      for (const agent of ['claude', 'codex', 'antigravity'] as const) {
         const accounts = data.accounts.filter((a) => a.agent === agent);
         if (accounts.length === 0) continue;
         lines.push(`${ACCOUNT_AGENT_LABEL[agent]} accounts (Talyn tries them in this order):`);
@@ -818,7 +818,7 @@ export const SESSIONS = [
           lines.push(`  ${a.id}  "${a.label}"  ${a.over ? '[not usable now]' : '[usable]'}  ${accountUsageText(a)}`);
         }
       }
-      if (lines.length === 0) return 'No Claude or Codex accounts are connected.';
+      if (lines.length === 0) return 'No fleet accounts are connected.';
       if (sessions.length > 0) {
         lines.push('', 'Sessions:');
         for (const wb of sessions) {
@@ -834,7 +834,7 @@ export const SESSIONS = [
   ),
   defineTool(
     'set_session_account',
-    "Choose the Claude or Codex account a session uses from its NEXT turn. It does not stop a running turn. Talyn still moves to another account at turn start when the chosen one is rate limited.",
+    "Choose the Claude, Codex, or Antigravity account a session uses from its NEXT turn. It does not stop a running turn. Talyn still moves to another account at turn start when the chosen one is rate limited.",
     {
       session_id: { type: 'string', description: 'The session. Default: the calling session.' },
       account_id: { type: 'string', description: 'An account id from talyn_list_accounts. It must be an account of the session\'s agent.' },

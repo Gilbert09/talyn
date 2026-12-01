@@ -245,7 +245,7 @@ export const defaultPromptDeps: PromptDeps = {
   canPushRepo: canUserPushRepo,
 };
 
-const AGENT_LABEL: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex (ChatGPT)' };
+const AGENT_LABEL: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex (ChatGPT)', antigravity: 'Antigravity' };
 
 /**
  * Whether the user may send a message to this session. The owner always may,

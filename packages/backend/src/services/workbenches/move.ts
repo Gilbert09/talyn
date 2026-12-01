@@ -1,3 +1,4 @@
+import type { FleetAgent } from '@talyn/shared';
 import { hasPrebakedCheckout, isSandboxSize, SANDBOX_SIZES, shellQuote, WORKBENCH_IMPORT_MAX_BYTES, type SandboxSize } from '@talyn/shared';
 import { runWithoutScope } from '../../db/client.js';
 import { FleetHttpError, FleetRunNotFoundError, type FleetClient, type FleetSandbox } from '../selfHosted/client.js';
@@ -94,6 +95,7 @@ export type MoveResult =
   | { moved: false; reason: 'not_applicable' | 'busy' | 'blocked' | 'failed'; message?: string };
 
 export interface MoveOptions {
+  agent?: FleetAgent;
   /** The chat whose turn asked for the move. It is running, and is not a reason to refuse. */
   ownerChatId?: string;
   /** Called with true once the claim is held, or false when the move will not happen. */
@@ -115,6 +117,12 @@ export const MOVE_SETTINGS_KEYS = [
   'resizeReason',
   'restartRequestedAt',
   'restartReason',
+  'sandboxCredential',
+  'sandboxAgents',
+  'claudeFleetAccountId',
+  'codexFleetAccountId',
+  'antigravityFleetAccountId',
+  'payerFleetAccounts',
 ] as const;
 
 // ============================================================================
@@ -828,7 +836,7 @@ async function runMove(row: WorkbenchRow, reason: MoveReason, opts: MoveOptions)
     recordWorkbenchEvent(claimed, 'move_start', `${reason}: ${from} → ${targetId}`);
     chats = await listChats(row.id);
     const sessions: MoveSession[] = chats
-      .filter((c) => c.agentSessionId)
+      .filter((c) => c.agentSessionId && c.agent !== 'antigravity')
       .map((c) => ({ agent: c.agent === 'codex' ? 'codex' : 'claude', sessionId: c.agentSessionId! }));
 
     step = 'stop';
@@ -845,7 +853,7 @@ async function runMove(row: WorkbenchRow, reason: MoveReason, opts: MoveOptions)
     // A resize wants exactly its size: a refusal fails the move rather than make a standard box.
     // A disk move must not land on the same default disk, or the setup fills it again.
     const diskMib = reason === 'low_disk' || reason === 'disk_full' ? await diskForMove(claimed) : undefined;
-    const made = await createWorkbenchSandbox(claimed, targetId, { strictSize: reason === 'resize', ...(diskMib ? { diskMib } : {}) });
+    const made = await createWorkbenchSandbox(claimed, targetId, { agent: opts.agent, strictSize: reason === 'resize', ...(diskMib ? { diskMib } : {}) });
     if (!made.ok) throw new Error(made.error);
     const boxReadyMs = Date.now() - createStartedAt;
     created = made;

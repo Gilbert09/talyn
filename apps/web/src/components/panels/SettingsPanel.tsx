@@ -1229,6 +1229,7 @@ export function ProviderConnectCards() {
  * every settings visit.
  */
 function SelfHostedFleetCard() {
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
   const modelCatalog = useFleetModelCatalog();
   const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -1319,6 +1320,9 @@ function SelfHostedFleetCard() {
               }}
             />
         )}
+        {antigravity && currentWorkspaceId && fleetAccounts && <FleetAccountsList agent="antigravity" workspaceId={currentWorkspaceId}
+          accounts={fleetAccounts.accounts.filter((a) => a.agent === 'antigravity')} activeId={fleetAccounts.active.antigravity}
+          switchAtPercent={fleetAccounts.switchAtPercent} onChanged={refreshAccounts} />}
         {!accountsError && !fleetAccounts && (['claude', 'codex'] as const).map((agent) => <div key={agent} role="status" aria-label={`Loading ${agent} accounts`} className="flex items-center gap-2 py-1.5 animate-pulse"><div className="h-4 w-4 rounded bg-muted" /><div className="h-3 w-16 rounded bg-muted" /><div className="h-3 w-24 rounded bg-muted" /></div>)}
       </div>
 

@@ -419,7 +419,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
       onChange={(value) => { setBaseBranch(value); setPullRequest(null); }} rows={prRows} loading={prsOn && openPrs.status === 'loading'} pullRequests={prsOn}
       pullRequest={startFrom} onPickPullRequest={(row) => { setPullRequest(pullRequestSource(row)); setBaseBranch(''); closeSheet(); }} />
 
-    <PickerSheet visible={sheet === 'model'} title="Model" onClose={closeSheet} sections={modelSections(sandbox, agent).map((section): PickerSection => ({
+    <PickerSheet visible={sheet === 'model'} title="Model" onClose={closeSheet} sections={modelSections(sandbox, agent).filter((section) => section.agent !== 'antigravity' || features?.antigravity === true).map((section): PickerSection => ({
       key: section.agent, title: section.title, note: section.note,
       action: section.connect ? { label: CONNECT_ACTION[section.connect], onPress: () => {
         closeSheet();

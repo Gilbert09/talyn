@@ -1,3 +1,5 @@
+import type { GoogleState } from '@talyn/shared';
+import type { FleetSandboxPolicy } from './client.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { ACTIVE_TASK_STATUSES, readCloudTaskMeta, type Task } from '@talyn/shared';
 import { getDbClient } from '../../db/client.js';
@@ -42,6 +44,9 @@ import { mcpIntegrationSecrets } from '../mcpServers/dispatch.js';
  */
 
 export interface FleetRunCredentials {
+  googleState?: GoogleState;
+  googleKey?: string;
+  policy?: FleetSandboxPolicy;
   githubToken: string;
   anthropicKey?: string;
   openaiKey?: string;
@@ -165,6 +170,7 @@ export async function resolveRunCredentials(
   // And the ACCOUNT the run was dispatched on (or hot-swapped to), so a host
   // that lost its credentials gets back the one it was holding. Only a deleted
   // account, or one that needs a reconnect, is chosen again.
+  if (extra.llm === 'google') return { ok: false, reason: 'credentials_unavailable' };
   const openai = extra.llm === 'openai';
   const agentKey = (
     await resolveRunCredential(row.workspaceId, openai ? 'codex' : 'claude', {
@@ -205,6 +211,7 @@ export async function resolveRunCredentials(
     ok: true,
     credentials: {
       githubToken,
+      policy: { credentials: openai ? { anthropic: 'none', google: 'none' } : { openai: 'none', google: 'none' } },
       ...(openai ? { openaiKey: agentKey } : { anthropicKey: agentKey }),
       ...(extra.repo ? { repo: extra.repo } : {}),
       ...(Object.keys(integrations).length > 0 ? { integrations } : {}),

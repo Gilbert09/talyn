@@ -339,7 +339,7 @@ async function repositoryPool(repositoryId: string): Promise<WarmPoolConfig | nu
  * and the `ready -> claimed` update lets exactly one of them have it.
  */
 export async function claimWarmBox(row: WorkbenchRow): Promise<WarmClaim | null> {
-  if (row.kind === 'thread' || row.runtime !== 'sandbox' || !row.repositoryId || row.memoryRestorePending
+  if (row.agent === 'antigravity' || row.kind === 'thread' || row.runtime !== 'sandbox' || !row.repositoryId || row.memoryRestorePending
     || row.sandboxState !== 'creating' || row.sandboxId !== sandboxIdFor(row.id)) return null;
   const repositoryId = row.repositoryId;
   try {

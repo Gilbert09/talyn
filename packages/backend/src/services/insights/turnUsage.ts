@@ -108,7 +108,7 @@ export function parseTurnFacts(row: TurnFactsRow): TurnFacts | null {
     startedAt,
     endedAt,
     initModel: row.init_model || null,
-    initAgent: row.init_agent === 'codex' || row.init_agent === 'claude' ? row.init_agent : null,
+    initAgent: row.init_agent === 'antigravity' || row.init_agent === 'codex' || row.init_agent === 'claude' ? row.init_agent : null,
     // '' is a stamped "agent default"; absent is an older turn with no stamp.
     turnModel: row.turn_model === null || row.turn_model === undefined ? undefined : row.turn_model || null,
     sentAt: toDate(row.sent_at),

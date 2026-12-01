@@ -1,3 +1,4 @@
+import { fleetProviderForModel, ANTIGRAVITY_SESSIONS_ONLY } from '@talyn/shared';
 import { v4 as uuid } from 'uuid';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
@@ -146,6 +147,7 @@ export class TaskReferenceError extends Error {}
 export async function createCloudTask(
   input: CreateCloudTaskInput
 ): Promise<typeof tasksTable.$inferSelect> {
+  if (fleetProviderForModel(input.model) === 'google') throw new TaskReferenceError(ANTIGRAVITY_SESSIONS_ONLY);
   const db = getDbClient();
 
   // The box gate. Every creation path (routes AND the merge-queue / auto-keep

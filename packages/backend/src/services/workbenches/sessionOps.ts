@@ -1,3 +1,4 @@
+import { requireAntigravity } from '../selfHosted/antigravityAccess.js';
 import type {
   WorkbenchChanges,
   WorkbenchAgent,
@@ -28,8 +29,8 @@ import { storedChanges, storedConfig, storedFile, storedFileList, storedPatch, s
 import { FleetRunNotFoundError } from '../selfHosted/client.js';
 import { emitWorkbenchChat, emitWorkbenchEvents, emitWorkbenchUpdated } from './emit.js';
 import { localRuntimeError, notReadyError, refuseThread, WorkbenchError } from './errors.js';
-import { assertSandboxAgent, validateAgentModel } from './credentialPolicy.js';
-import { startStaleGoldenMove } from './move.js';
+import { sandboxAgents, validateAgentModel } from './credentialPolicy.js';
+import { moveWorkbenchToFreshSandbox, startStaleGoldenMove } from './move.js';
 import { chooseReadSource, type StoredReadReason } from './sandboxReadSource.js';
 import { publicWorkbench } from './prLink.js';
 import { recoverLostSandbox } from './recovery.js';
@@ -322,7 +323,7 @@ export async function switchChatAgent(
   if (workbench.runtime === 'local') {
     throw new WorkbenchError('Agent switching is available for sandbox sessions.', 409, 'local_runtime');
   }
-  if (workbench.runtime === 'sandbox') assertSandboxAgent(workbench, agent);
+  if (agent === 'antigravity') await requireAntigravity(workbench.workspaceId);
 
   const deadline = Date.now() + AGENT_SWITCH_WAIT_MS;
   for (;;) {
@@ -334,15 +335,21 @@ export async function switchChatAgent(
     if (current.agent === agent && current.status !== 'running') return current;
     if (current.status === 'running') await cancelTurn(current.id);
 
+    if (current.status !== 'running' && !sandboxAgents(workbench).includes(agent)) {
+      const moved = await moveWorkbenchToFreshSandbox(workbench, 'restart', { agent });
+      if (!moved.moved) throw new WorkbenchError(moved.message ?? 'The sandbox cannot switch agents while other work runs.', 409, 'sandbox_wrong_agent');
+      workbench = moved.row;
+    }
+
     const currentModel = current.model
       ?? (current.agent === workbench.agent ? workbench.model : null)
-      ?? defaultFleetModelForAgent(current.agent === 'codex' ? 'codex' : 'claude');
+      ?? defaultFleetModelForAgent(current.agent === 'antigravity' ? 'antigravity' : current.agent === 'codex' ? 'codex' : 'claude');
     const switchedModel = model ?? fleetModelForAgentSwitch(currentModel, agent);
     const switched = await switchChatAgentIfIdle(current.id, agent, switchedModel, automatic?.resumeVersion);
     if (switched) {
       if (switched.turnCount > 0 && !automatic) {
-        const from = current.agent === 'codex' ? 'Codex' : 'Claude';
-        const to = agent === 'codex' ? 'Codex' : 'Claude';
+        const from = current.agent === 'antigravity' ? 'Antigravity' : current.agent === 'codex' ? 'Codex' : 'Claude';
+        const to = agent === 'antigravity' ? 'Antigravity' : agent === 'codex' ? 'Codex' : 'Claude';
         const events = await appendEvents(switched.id, [{
           turn: switched.turnCount,
           event: {

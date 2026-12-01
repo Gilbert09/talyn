@@ -119,6 +119,7 @@ export async function verifyBackupChunk(data: Buffer, length: number, sha256: st
 async function backupSession(chatId: string): Promise<boolean> {
   const chat = await getChat(chatId);
   const wb = chat ? await getWorkbench(chat.workbenchId) : null;
+  if (chat?.agent === 'antigravity') return true;
   if (!chat?.agentSessionId || !wb?.sandboxId || wb.runtime !== 'sandbox' || wb.status !== 'ready') return false;
   const db = getPoolDbClient();
   const sessionId = chat.agentSessionId;
@@ -185,7 +186,7 @@ async function backupSession(chatId: string): Promise<boolean> {
 
 /** Restore one chat at a time. Only this path fetches compressed bytes. */
 export async function restoreAgentSession(wb: WorkbenchRow, chat: ChatRow): Promise<boolean> {
-  if (!chat.agentSessionId) return false;
+  if (chat.agent === 'antigravity' || !chat.agentSessionId) return false;
   const db = getPoolDbClient();
   const [state] = await db.select({ backup: chats.agentBackup }).from(chats).where(eq(chats.id, chat.id));
   const metadata = state?.backup;

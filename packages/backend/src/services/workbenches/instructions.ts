@@ -293,6 +293,7 @@ function shellQuoteRaw(value: string): string {
  * remove files that were disabled or deleted. Unchanged files need no sync exec.
  */
 export async function syncInstructionFiles(row: WorkbenchRow, agent: WorkbenchAgent = row.agent as WorkbenchAgent): Promise<void> {
+  if (agent === 'antigravity') return;
   // A thread has no repository: only the user-wide files and the memory index apply.
   const thread = row.kind === 'thread';
   const [repo, rows, memory] = await Promise.all([

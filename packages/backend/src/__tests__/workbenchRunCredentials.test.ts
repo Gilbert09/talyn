@@ -125,21 +125,25 @@ describe('session credentials during lifecycle operations', () => {
     expect(fleet.scripts).toEqual([]);
   });
 
-  it.each([
-    ['both', 'claude-key', 'codex-key'],
-    ['Claude only', 'claude-key', undefined],
-    ['Codex only', undefined, 'codex-key'],
-  ] as const)('sends %s on a host pull and resume', async (_name, anthropicKey, openaiKey) => {
-    vi.mocked(resolveRunCredential).mockImplementation(async (_workspace, agent) => {
-      const token = agent === 'claude' ? anthropicKey : openaiKey;
-      return token ? { token } : null;
-    });
+  it.each(['claude', 'codex', 'antigravity'] as const)('sends only %s on create-equivalent push, pull, and resume', async (agent) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+    await updateWorkbench(ID, { agent, settings: { sandboxAgents: { [BOX]: [agent] } } } as Patch);
+    vi.mocked(resolveRunCredential).mockImplementation(async (_workspace, selected) => selected === 'antigravity'
+      ? { googleState: { files: [{ path: '.gemini/antigravity-cli/antigravity-oauth-token', contentB64: 'dG9rZW4=' }, { path: '.config/antigravity/credential-user-scope', contentB64: 'c2NvcGU=' }] }, accountId: 'google-account' }
+      : { token: `${selected}-key` });
+    const selected = await resolveRunCredential('ws', agent);
+    vi.mocked(resolveRunCredential).mockClear();
     const expected = {
       githubToken: 'github-token', repo: 'a/b', integrations: { linear: 'tool-token' },
-      ...(anthropicKey ? { anthropicKey } : {}), ...(openaiKey ? { openaiKey } : {}),
+      ...(agent === 'antigravity' ? { googleState: selected?.googleState } : agent === 'codex' ? { openaiKey: 'codex-key' } : { anthropicKey: 'claude-key' }),
+      policy: { credentials: agent === 'antigravity' ? { anthropic: 'none', openai: 'none' }
+        : agent === 'codex' ? { anthropic: 'none', google: 'none' } : { openai: 'none', google: 'none' } },
     };
+    await refreshSandboxCredentials(await row(), { agent });
+    expect(fleet.credentialPushes.at(-1)?.creds).toEqual(expected);
     expect(await credentials()).toEqual({ status: 200, body: expected });
     expect(await resumeCredentialsFor(await row())).toEqual(expected);
+    expect(vi.mocked(resolveRunCredential).mock.calls.every((call) => call[1] === agent)).toBe(true);
   });
 
   it('refuses a Codex turn in an old Claude box before pushing credentials', async () => {
@@ -150,13 +154,22 @@ describe('session credentials during lifecycle operations', () => {
     expect(fleet.credentialPushes).toEqual([]);
   });
 
-  it('uses the chat agent and sends both keys on a retry', async () => {
+  it('uses the chat agent and suppresses other vendors on a retry', async () => {
     await updateWorkbench(ID, { settings: { sandboxAgents: { [BOX]: ['claude', 'codex'] } } } as Patch);
     vi.mocked(resolveRunCredential).mockImplementation(async (_workspace, agent) => ({ token: `${agent}-key` }));
     await refreshSandboxCredentials(await row(), { agent: 'codex', model: 'gpt-6.1-terra', avoidAccountIds: ['failed'] });
-    expect(fleet.credentialPushes.at(-1)?.creds).toMatchObject({ anthropicKey: 'claude-key', openaiKey: 'codex-key' });
+    expect(fleet.credentialPushes.at(-1)?.creds).toMatchObject({ openaiKey: 'codex-key', policy: { credentials: { anthropic: 'none', google: 'none' } } });
+    expect(fleet.credentialPushes.at(-1)?.creds.anthropicKey).toBeUndefined();
+    expect((await credentials()).body).toMatchObject({ openaiKey: 'codex-key' });
     expect(resolveRunCredential).toHaveBeenCalledWith('ws', 'codex', expect.objectContaining({ model: 'gpt-6.1-terra', avoidAccountIds: ['failed'] }));
-    expect(resolveRunCredential).toHaveBeenCalledWith('ws', 'claude', expect.objectContaining({ model: undefined, avoidAccountIds: [] }));
+    expect(resolveRunCredential).not.toHaveBeenCalledWith('ws', 'claude', expect.anything());
+  });
+
+  it('keeps the active vendor while another agent turn runs', async () => {
+    await updateWorkbench(ID, { settings: { sandboxAgents: { [BOX]: ['claude', 'codex'] } } } as Patch);
+    await insertChat({ id: 'busy', workbenchId: ID, workspaceId: 'ws', title: 'Busy', agent: 'claude', status: 'running' });
+    await expect(refreshSandboxCredentials(await row(), { agent: 'codex' })).rejects.toThrow('Another agent is running');
+    expect(fleet.credentialPushes).toHaveLength(0);
   });
 
   it('refuses a turn when its key is missing, even if the other key is available', async () => {
@@ -186,6 +199,7 @@ describe('session credentials during lifecycle operations', () => {
     await updateWorkbench(ID, patch);
     expect(await credentials(box, host)).toEqual({ status: 200, body: {
       githubToken: 'github-token', anthropicKey: 'agent-token', repo: 'a/b', integrations: { linear: 'tool-token' },
+      policy: { credentials: { openai: 'none', google: 'none' } },
     } });
     expect(githubService.getVerifiedAccessToken).toHaveBeenCalledWith('ws');
     expect(resolveRunCredential).toHaveBeenCalledWith('ws', 'claude', expect.any(Object));

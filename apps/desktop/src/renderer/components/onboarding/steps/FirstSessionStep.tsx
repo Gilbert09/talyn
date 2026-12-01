@@ -40,7 +40,7 @@ export function FirstSessionStep({ local = null, onCreated, onSkip, onBusyChange
     ? local.agent
     : connectedAgents.includes(defaults.agent)
       ? defaults.agent
-      : connectedAgents.includes('codex') ? 'codex' : 'claude';
+      : connectedAgents.includes('codex') ? 'codex' : connectedAgents.includes('antigravity') ? 'antigravity' : 'claude';
   const model = storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
   const repoPath = local ? localPathFor(repoPaths.paths, repo?.fullName) : null;
   const freeHours = PLAN_LIMITS.free?.includedBoxHours;

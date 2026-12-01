@@ -46,7 +46,7 @@ export function credentialFailure(
 ): WorkbenchError {
   const now = opts.now ?? new Date();
   const own = accounts.filter((a) => a.agent === agent);
-  const name = agent === 'claude' ? 'Claude' : 'Codex';
+  const name = agent === 'antigravity' ? 'Antigravity' : agent === 'claude' ? 'Claude' : 'Codex';
   const workspace = opts.payer ? 'Your workspace' : 'This workspace';
   const reauth = own.filter((a) => a.reauthRequiredAt);
   const limited = own.filter((a) => ['usage', 'held'].includes(accountOverVerdict(a, opts.threshold, opts.model, now).reason ?? ''));

@@ -1,3 +1,4 @@
+import { requireAntigravity } from '../selfHosted/antigravityAccess.js';
 import { workspaceFlagSubject, workspaceHasFeature } from '../featureFlags.js';
 import { validateAgentModel } from './credentialPolicy.js';
 import { v4 as uuid } from 'uuid';
@@ -95,8 +96,10 @@ export interface CreateWorkbenchServiceInput extends CreateWorkbenchInput {
 export async function createWorkbench(body: CreateWorkbenchServiceInput, actor: ReadinessUser, sentAt = new Date().toISOString()): Promise<Workbench> {
   const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : '';
   if (body.runtime !== 'sandbox' && body.runtime !== 'local') throw refuse(400, 'runtime must be "sandbox" or "local"');
-  if (body.agent !== 'claude' && body.agent !== 'codex') throw refuse(400, 'agent must be "claude" or "codex"');
+  if (body.agent !== 'claude' && body.agent !== 'codex' && body.agent !== 'antigravity') throw refuse(400, 'agent must be "claude", "codex", or "antigravity"');
+  if (body.agent === 'antigravity' && body.runtime !== 'sandbox') throw refuse(400, 'Antigravity requires a cloud session.');
   validateAgentModel(body.agent, body.model);
+  if (body.agent === 'antigravity') await requireAntigravity(workspaceId);
   if (body.internetAccess !== undefined && typeof body.internetAccess !== 'boolean') {
     throw refuse(400, 'internetAccess must be a boolean');
   }

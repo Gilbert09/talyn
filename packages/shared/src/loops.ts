@@ -1,3 +1,4 @@
+import { fleetProviderForModel, ANTIGRAVITY_SESSIONS_ONLY } from './index.js';
 /**
  * Loops — recurring prompts on a cron schedule.
  *
@@ -128,6 +129,7 @@ export type LoopRunTrigger = 'schedule' | 'manual';
  * a red dot. Every one of these is a state the user can act on.
  */
 export type LoopRunFailureCode =
+  | 'sessions_only'
   | 'overlap'
   /** Old rows only: the active-task cap that the concurrent-box cap replaced. */
   | 'task_limit_reached'
@@ -150,6 +152,7 @@ export type LoopRunFailureCode =
   | 'dispatch_failed';
 
 export const LOOP_RUN_FAILURE_LABELS: Record<LoopRunFailureCode, string> = {
+  sessions_only: 'Antigravity supports sessions only',
   overlap: 'The previous run was still going',
   task_limit_reached: 'The plan’s task limit was full',
   usage_exhausted: 'Waiting for box-hours or credits',
@@ -620,7 +623,7 @@ function plainInt(raw: string): number | null {
 export function modelsForLoopProvider(
   provider: LoopProvider
 ): readonly { id: string; label: string; blurb: string }[] {
-  return provider === 'selfhosted' ? FLEET_MODELS : POSTHOG_CODE_MODELS;
+  return provider === 'selfhosted' ? FLEET_MODELS.filter((model) => model.provider !== 'google') : POSTHOG_CODE_MODELS;
 }
 
 export function defaultModelForLoopProvider(provider: LoopProvider): string {
@@ -637,6 +640,7 @@ export function defaultModelForLoopProvider(provider: LoopProvider): string {
  * next ten minutes.
  */
 function validateProviderModel(provider: LoopProvider, model: string): void {
+  if (fleetProviderForModel(model) === 'google') fail(ANTIGRAVITY_SESSIONS_ONLY);
   if (provider === 'posthog_code') {
     if (isStoredPostHogCodeModelId(model)) return;
     if (isStoredFleetModelId(model)) {

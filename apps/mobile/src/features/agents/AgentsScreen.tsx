@@ -133,7 +133,8 @@ function FleetAccounts({ accounts, status, fleet, busy, offline, retry, onConnec
       trailing={<AppText variant="meta" tone="primary" onPress={retry} accessibilityRole="button">Try again</AppText>} /></Group>;
     return status === 'loading' ? <Loading label="Loading accounts" /> : null;
   }
-  return <>{FLEET_AGENTS.map((agent) => {
+  const antigravity = useFeatures()?.antigravity === true;
+  return <>{FLEET_AGENTS.filter((agent) => agent !== 'antigravity' || antigravity).map((agent) => {
     const name = agentLabel(agent);
     // An older backend has no account list: say whether the agent is connected, and offer the one sign-in.
     if (accounts === null) {

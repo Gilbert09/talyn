@@ -27,7 +27,7 @@ import type { WorkbenchStartProgress } from './workbenchStartProgress.js';
 export type WorkbenchRuntimeKind = 'sandbox' | 'local';
 
 /** Which coding-agent CLI drives a chat. */
-export type WorkbenchAgent = 'claude' | 'codex';
+export type WorkbenchAgent = 'claude' | 'codex' | 'antigravity';
 
 /**
  * A session works on one repository. A thread is a long conversation with no
@@ -926,7 +926,7 @@ export interface WorkbenchReadiness {
   sandbox: {
     ok: boolean;
     reasons: WorkbenchReadinessReason[];
-    agents: Record<WorkbenchAgent, WorkbenchAgentReadiness>;
+    agents: Record<'claude' | 'codex', WorkbenchAgentReadiness> & Partial<Record<'antigravity', WorkbenchAgentReadiness>>;
     /** Default to this agent when the other has exhausted its usage. */
     usageFallback?: WorkbenchAgent;
   };

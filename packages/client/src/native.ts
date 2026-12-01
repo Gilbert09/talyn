@@ -747,6 +747,13 @@ export const cloudProviders = {
    * Works on BOTH front ends, unlike the Codex flow: Anthropic redirects to a
    * page it hosts rather than to a loopback, so nothing has to listen on a port.
    */
+  startAntigravitySignIn: (workspaceId: string, accountId?: string) =>
+    request<{ loginId: string; url: string }>('POST', '/cloud-providers/selfhosted/antigravity/start', { workspaceId, accountId }),
+  completeAntigravitySignIn: (workspaceId: string, loginId: string, code: string) =>
+    request<{ accountId: string }>('POST', '/cloud-providers/selfhosted/antigravity/complete', { workspaceId, loginId, code }),
+  cancelAntigravitySignIn: (workspaceId: string, loginId: string) =>
+    request<void>('POST', '/cloud-providers/selfhosted/antigravity/cancel', { workspaceId, loginId }),
+
   startClaudeSignIn: (workspaceId: string, options?: ClaudeSignInTarget) =>
     request<{ url: string }>('POST', '/cloud-providers/selfhosted/claude/authorize', {
       workspaceId,
@@ -767,7 +774,7 @@ export const cloudProviders = {
   fleetAccounts: {
     list: (workspaceId: string) =>
       request<FleetAccountsResponse>('GET', `/cloud-providers/selfhosted/accounts?workspaceId=${encodeURIComponent(workspaceId)}`),
-    add: (workspaceId: string, agent: FleetAgent, kind: 'anthropic_key' | 'openai_key', key: string, label?: string) =>
+    add: (workspaceId: string, agent: FleetAgent, kind: 'anthropic_key' | 'openai_key' | 'gemini_key', key: string, label?: string) =>
       request<FleetAccountView>('POST', '/cloud-providers/selfhosted/accounts', { workspaceId, agent, kind, key, label }),
     rename: (id: string, label: string) =>
       request<void>('PATCH', `/cloud-providers/selfhosted/accounts/${encodeURIComponent(id)}`, { label }),

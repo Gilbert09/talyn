@@ -8237,3 +8237,9 @@ If the request fails, Talyn returns to the composer, keeps the draft and attachm
 Validation covered delayed requests, successful navigation, and draft recovery after creation failed.
 The targeted suites passed on web (313 tests), desktop (225), and mobile (144).
 Type checks and lint passed for the changed code.
+
+## 2026-12-01 — Antigravity fleet agent
+
+Added the Google vendor contract, encrypted CLI sign-in, session runtime, and connect controls across all three clients.
+Antigravity remains behind a flag and supports sessions only. No database migration is needed.
+The YAS integration, quota wording, API key routing, and model availability need live verification.

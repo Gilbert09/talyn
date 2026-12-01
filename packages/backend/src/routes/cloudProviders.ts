@@ -1,3 +1,5 @@
+import { startAntigravityLogin, completeAntigravityLogin, cancelAntigravityLogin } from '../services/selfHosted/antigravityLogin.js';
+import { WorkbenchError } from '../services/workbenches/errors.js';
 import { Router, type Request, type Response } from 'express';
 import { DEFAULT_FLEET_SWITCH_AT_PERCENT, cloudProviderRank, type CloudProviderType, type ApiResponse, type FleetAgent, type FleetAccountView, type FleetAccountsResponse } from '@talyn/shared';
 import { randomBytes } from 'crypto';
@@ -75,7 +77,7 @@ async function accountForCaller(req: Request, res: Response): Promise<FleetAccou
 
 function toFleetAccountView(account: FleetAccount, threshold: number): FleetAccountView {
   const held = account.quotaExhausted && isHeldBack(account.quotaExhausted)
-    ? { until: new Date(probeAfter(account.quotaExhausted)).toISOString() }
+    ? { until: account.agent === 'antigravity' ? account.quotaExhausted.resetsAt ?? null : new Date(probeAfter(account.quotaExhausted)).toISOString() }
     : null;
   const usage = account.usage && 'windows' in account.usage
     ? { fetchedAt: account.usage.fetchedAt, windows: account.usage.windows.map(({ key, label, usedPercent, resetsAt }) => ({ key, label, usedPercent, resetsAt })) }
@@ -139,13 +141,14 @@ export function cloudProviderReadRoutes(): Router {
     const [row] = await getDbClient().select({ threshold: sql<number | null>`(${workspacesTable.settings} ->> 'fleetSwitchAtPercent')::int` })
       .from(workspacesTable).where(eq(workspacesTable.id, workspaceId)).limit(1);
     const threshold = row?.threshold ?? DEFAULT_FLEET_SWITCH_AT_PERCENT;
-    const accounts = await listFleetAccounts(workspaceId);
+    const googleEnabled = (await workspaceHasFeature('antigravity', workspaceId)).enabled;
+    const accounts = (await listFleetAccounts(workspaceId)).filter((account) => account.agent !== 'antigravity' || googleEnabled);
     const refreshed = await Promise.all(accounts.map(async (account) => ({
       ...account,
       usage: await refreshFleetAccountUsage(account).catch(() => account.usage),
     })));
     const views = refreshed.map((account) => toFleetAccountView(account, threshold));
-    const active: FleetAccountsResponse['active'] = { claude: null, codex: null };
+    const active: FleetAccountsResponse['active'] = { claude: null, codex: null, antigravity: null };
     for (const account of views) {
       if (!account.over && !active[account.agent]) active[account.agent] = account.id;
     }
@@ -166,11 +169,11 @@ export function cloudProviderRoutes(): Router {
 
   router.post('/selfhosted/accounts', async (req, res) => {
     const { workspaceId, agent, kind, key, label } = req.body as {
-      workspaceId?: string; agent?: FleetAgent; kind?: 'anthropic_key' | 'openai_key'; key?: string; label?: string;
+      workspaceId?: string; agent?: FleetAgent; kind?: 'anthropic_key' | 'openai_key' | 'gemini_key'; key?: string; label?: string;
     };
-    if (!workspaceId || (agent !== 'claude' && agent !== 'codex') ||
-        (kind !== 'anthropic_key' && kind !== 'openai_key') ||
-        (agent === 'claude' ? kind !== 'anthropic_key' : kind !== 'openai_key') ||
+    if (!workspaceId || (agent !== 'claude' && agent !== 'codex' && agent !== 'antigravity') ||
+        (kind !== 'anthropic_key' && kind !== 'openai_key' && kind !== 'gemini_key') ||
+        (agent === 'antigravity' ? kind !== 'gemini_key' : agent === 'claude' ? kind !== 'anthropic_key' : kind !== 'openai_key') ||
         typeof key !== 'string' || (label !== undefined && typeof label !== 'string')) {
       return res.status(400).json({ success: false, error: 'Invalid account' });
     }
@@ -178,6 +181,9 @@ export function cloudProviderRoutes(): Router {
     catch (err) { return handleAccessError(err, res); }
     if (!(await workspaceMayUseFleet(workspaceId))) {
       return res.status(403).json({ success: false, error: fleetRefusalReason() });
+    }
+    if (agent === 'antigravity' && !(await workspaceHasFeature('antigravity', workspaceId)).enabled) {
+      return res.status(403).json({ success: false, error: 'Antigravity is not enabled for this workspace.' });
     }
     const keyError = fleetApiKeyError(kind, key);
     if (keyError) return res.status(400).json({ success: false, error: keyError });
@@ -191,7 +197,7 @@ export function cloudProviderRoutes(): Router {
 
   router.put('/selfhosted/accounts/order', async (req, res) => {
     const { workspaceId, agent, ids } = req.body as { workspaceId?: string; agent?: FleetAgent; ids?: string[] };
-    if (!workspaceId || (agent !== 'claude' && agent !== 'codex') || !Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+    if (!workspaceId || (agent !== 'claude' && agent !== 'codex' && agent !== 'antigravity') || !Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
       return res.status(400).json({ success: false, error: 'Invalid account order' });
     }
     try { await requireWorkspaceAccess(req, workspaceId); }
@@ -258,6 +264,7 @@ export function cloudProviderRoutes(): Router {
     // dispatch and at credential-write below, because a filtered list is not a
     // permission check: the CLI, the MCP server and curl never render it.
     const mayUseFleet = await workspaceMayUseFleet(workspaceId);
+    const googleEnabled = (await workspaceHasFeature('antigravity', workspaceId)).enabled;
     // Retired PostHog Code is listed only for a workspace that still has it.
     const hidePostHogCode = await refusesNewPostHogCodeConnection(assertUser(req), workspaceId);
     // Sorted by Talyn's own preference, NOT by the order the providers happened
@@ -274,17 +281,23 @@ export function cloudProviderRoutes(): Router {
           const posthogCredentials = p.type === 'posthog_code'
             ? await getPostHogCodeCredentials(workspaceId)
             : null;
+          const fleetStatus = p.type === 'selfhosted' ? await fleetAgentStatus(workspaceId) : null;
+          if (fleetStatus && !googleEnabled) {
+            fleetStatus.connectedAgents = fleetStatus.connectedAgents.filter((agent) => agent !== 'antigravity');
+            fleetStatus.reauthAgents = fleetStatus.reauthAgents.filter((agent) => agent !== 'antigravity');
+            fleetStatus.reauthAccounts = fleetStatus.reauthAccounts?.filter((account) => account.agent !== 'antigravity');
+          }
           return {
             type: p.type,
             displayName: p.displayName,
             capabilities: p.capabilities,
             connected: p.type === 'posthog_code'
               ? Boolean(posthogCredentials)
-              : await p.hasCredentials(workspaceId),
+              : fleetStatus ? fleetStatus.connectedAgents.length > 0 : await p.hasCredentials(workspaceId),
             ...(p.type === 'posthog_code'
               ? { needsReconnect: posthogCredentials?.reauthRequired ?? false }
               : {}),
-            ...(p.type === 'selfhosted' ? await fleetAgentStatus(workspaceId) : {}),
+            ...(fleetStatus ?? {}),
           };
         }),
     );
@@ -406,6 +419,40 @@ export function cloudProviderRoutes(): Router {
    * redirect forces its authorize leg into the desktop main process — there is
    * nothing here that a browser cannot do.
    */
+  for (const action of ['start', 'complete', 'cancel'] as const) {
+    router.post(`/selfhosted/antigravity/${action}`, async (req, res) => {
+      const { workspaceId, accountId, loginId, code } = req.body;
+      if (typeof workspaceId !== 'string' || (accountId !== undefined && typeof accountId !== 'string') ||
+          (action !== 'start' && typeof loginId !== 'string') || (action === 'complete' && typeof code !== 'string')) {
+        return res.status(400).json({ success: false, error: 'Invalid sign-in request.' });
+      }
+      try { await requireWorkspaceAccess(req, workspaceId); }
+      catch (error) { return handleAccessError(error, res); }
+      if (!(await workspaceMayUseFleet(workspaceId))) return res.status(403).json({ success: false, error: fleetRefusalReason() });
+      if (!(await workspaceHasFeature('antigravity', workspaceId)).enabled) {
+        return res.status(403).json({ success: false, error: 'Antigravity is not enabled for this workspace.' });
+      }
+      try {
+        if (action === 'cancel') {
+          await cancelAntigravityLogin(workspaceId, loginId);
+          return res.json({ success: true });
+        }
+        if (action === 'start') {
+          if (!accountId && !(await mayAddAccount(workspaceId, 'antigravity'))) {
+            return res.status(403).json({ success: false, error: 'Multiple accounts are disabled.' });
+          }
+          return res.json({ success: true, data: await startAntigravityLogin(workspaceId, accountId) });
+        }
+        const id = await completeAntigravityLogin(workspaceId, loginId, code);
+        await ensureCloudEnvironment(assertUser(req).id, 'selfhosted');
+        return res.json({ success: true, data: { accountId: id } });
+      } catch (error) {
+        return res.status(error instanceof WorkbenchError ? error.status : 400).json({ success: false,
+          error: error instanceof Error ? error.message : 'Sign-in failed.' });
+      }
+    });
+  }
+
   router.post('/selfhosted/claude/authorize', async (req, res) => {
     const { workspaceId, accountId, label, newAccount } = req.body as { workspaceId?: string; accountId?: string; label?: string; newAccount?: boolean };
     if (!workspaceId) {

@@ -1,3 +1,4 @@
+import type { GoogleState } from '@talyn/shared';
 /**
  * Client for the Talyn Fleet API — the `selfhosted` provider's remote.
  *
@@ -331,7 +332,7 @@ export interface FleetPrivateRoute extends PrivateRoute {
 
 export interface FleetSandboxPolicy {
   version?: 2;
-  credentials?: { github?: 'none'; anthropic?: 'none'; openai?: 'none' };
+  credentials?: { github?: 'none'; anthropic?: 'none'; openai?: 'none'; google?: 'none' };
   github?: { readAllRepos?: boolean };
   egress?: { mode?: 'proxy' | 'filtered' | 'open' };
   privateRoutes?: FleetPrivateRoute[];
@@ -360,7 +361,7 @@ export interface CreateSandboxInput {
    * here. When both are sent the fleet refuses a disagreement, so a caller
    * sets one or the other.
    */
-  provider?: 'anthropic' | 'openai';
+  provider?: 'anthropic' | 'openai' | 'google';
   /**
    * `owner/name`: the repository a BARE sandbox's GitHub token is scoped to,
    * as `task.repo.slug` scopes a dispatch. The fleet proxy's verified-commit,
@@ -406,6 +407,8 @@ export interface CreateSandboxInput {
    */
   anthropicKey?: string;
   openaiKey?: string;
+  googleState?: GoogleState;
+  googleKey?: string;
   /**
    * The sandbox's privacy posture. Talyn suppresses the unused LLM vendor.
    * Session boxes can also read repositories visible to their GitHub token.
@@ -507,9 +510,12 @@ export function fleetInstant(value: string | null | undefined): Date | null {
  * and the optional `credentials` of a resume.
  */
 export interface FleetSandboxCredentials {
+  policy?: FleetSandboxPolicy;
   githubToken: string;
   anthropicKey?: string;
   openaiKey?: string;
+  googleState?: GoogleState;
+  googleKey?: string;
   repo?: string;
   /**
    * One credential per integration, keyed by NAME — which for us means one

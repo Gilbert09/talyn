@@ -260,7 +260,7 @@ export async function inlineInstructionImports(
 // ============================================================================
 
 /** Which agents a repository's instructions go to. */
-export type RepositoryInstructionAgents = WorkbenchAgent | 'both';
+export type RepositoryInstructionAgents = Exclude<WorkbenchAgent, 'antigravity'> | 'both';
 
 export const REPOSITORY_INSTRUCTION_AGENTS: readonly RepositoryInstructionAgents[] = ['claude', 'codex', 'both'];
 

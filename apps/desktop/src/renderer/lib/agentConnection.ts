@@ -13,5 +13,5 @@ export function sessionAgentConnected(
   const fleet = cloudProviders?.find((provider) => provider.type === 'selfhosted');
   if (!fleet) return posthogConnected;
   const agents = fleet.connectedAgents ?? [];
-  return agents.includes('claude') || agents.includes('codex');
+  return agents.includes('claude') || agents.includes('codex') || agents.includes('antigravity');
 }

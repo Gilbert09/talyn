@@ -1,3 +1,4 @@
+import { workspaceHasFeature } from '../featureFlags.js';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { defaultFleetModelForAgent, fleetModelForAgentSwitch, type FleetAgent } from '@talyn/shared';
 import { getDbClient } from '../../db/client.js';
@@ -57,7 +58,7 @@ export async function handleChatLimit(chat: ChatRow, text: string, retry = false
   if (credentialReason && !retry && chat.limitCount >= MAX_CREDENTIAL_RETRIES) return;
   // An API outage waits on its own ladder, with the box suspended.
   if (!credentialReason && outageAgentFrom(text)) return handleChatOutage(chat, text, retry);
-  const agent = credentialReason && (chat.agent === 'claude' || chat.agent === 'codex') ? chat.agent : retry && (exhaustedAgentFrom(text) || rateLimitedAgentFrom(text))
+  const agent = credentialReason && (chat.agent === 'claude' || chat.agent === 'codex' || chat.agent === 'antigravity') ? chat.agent : retry && (exhaustedAgentFrom(text) || rateLimitedAgentFrom(text))
     ? chat.agent as FleetAgent : chatLimitAgent(chat, text);
   const payer = chat.payerUserId && chat.payerWorkspaceId
     ? { userId: chat.payerUserId, workspaceId: chat.payerWorkspaceId }
@@ -95,12 +96,14 @@ export async function handleChatLimit(chat: ChatRow, text: string, retry = false
   const [listed, settings] = await Promise.all([
     listFleetAccounts(workspaceId), fleetSwitchSettings(workspaceId),
   ]);
-  const supported = sandboxAgents(wb);
+  const googleEnabled = (await workspaceHasFeature('antigravity', workspaceId)).enabled;
+  const supported = wb.kind === 'thread' || payer ? sandboxAgents(wb)
+    : [...new Set(listed.map((account) => account.agent))].filter((candidate) => candidate !== 'antigravity' || googleEnabled);
   const threshold = settings.useFullQuotaWhenAllOver ? 100 : settings.threshold;
   const model = chat.model ?? (agent === wb.agent ? wb.model : null) ?? defaultFleetModelForAgent(agent);
   const modelFor = (candidate: FleetAgent) => candidate === agent ? model : fleetModelForAgentSwitch(model, candidate);
-  const other = agent === 'claude' ? 'codex' : 'claude';
-  const candidates: FleetAgent[] = credentialReason === 'reauth' ? (retry ? [agent] : []) : retry ? [agent, other] : [other];
+  const others = [...new Set(listed.map((account) => account.agent))].filter((candidate) => candidate !== agent);
+  const candidates: FleetAgent[] = credentialReason === 'reauth' ? (retry ? [agent] : []) : retry ? [agent, ...others] : others;
   const staleUsage = (a: FleetAccount) => (a.kind === 'claude_oauth' || a.kind === 'codex_oauth')
     && usageIsStale(a.usage, USAGE_MAX_AGE_MS);
   const needsRefresh = (a: FleetAccount) => !a.reauthRequiredAt

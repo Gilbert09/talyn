@@ -159,7 +159,7 @@ describe('a fleet dispatch never lets the gateway supply the agent key', () => {
     // Never both: the run has exactly one upstream, so the second key is a
     // credential it could not use and should not be handed.
     expect(body).not.toHaveProperty('openaiKey');
-    expect(body.policy).toEqual({ credentials: { openai: 'none' } });
+    expect(body.policy).toEqual({ credentials: { openai: 'none', google: 'none' } });
     expect(body.policy).not.toHaveProperty('github');
   });
 
@@ -175,7 +175,7 @@ describe('a fleet dispatch never lets the gateway supply the agent key', () => {
     const body = createSandbox.mock.calls[0][0] as Record<string, unknown>;
     expect(body.openaiKey).toBe('ey.codex.token');
     expect(body).not.toHaveProperty('anthropicKey');
-    expect(body.policy).toEqual({ credentials: { anthropic: 'none' } });
+    expect(body.policy).toEqual({ credentials: { anthropic: 'none', google: 'none' } });
     expect((body.task as { provider?: string }).provider).toBe('openai');
   });
 
@@ -197,7 +197,7 @@ describe('a fleet dispatch never lets the gateway supply the agent key', () => {
       );
       const body = createSandbox.mock.calls[0][0] as { policy?: Record<string, unknown> };
       expect(body.policy).toEqual({
-        credentials: { openai: 'none' },
+        credentials: { openai: 'none', google: 'none' },
         egress: { mode: 'open' },
       });
     });
@@ -230,7 +230,7 @@ describe('a fleet dispatch never lets the gateway supply the agent key', () => {
       createSandbox.mockClear();
       await dispatchTaskToFleet(task({ metadata: { model } }), env);
       const policy = (createSandbox.mock.calls[0][0] as { policy: { credentials: object } }).policy;
-      expect(Object.keys(policy.credentials)).toHaveLength(1);
+      expect(Object.keys(policy.credentials)).toHaveLength(2);
       expect(policy.credentials).not.toHaveProperty('github');
     }
   });

@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace';
 import React, { useState } from 'react';
 import { CheckCircle2, ChevronDown, Circle, ListTodo, Loader2, NotebookPen } from 'lucide-react';
 import {
@@ -17,7 +18,7 @@ import { formatTokens } from '../../lib/workbenchFormat';
 
 /** The models the workbench's agent can run: the fleet catalogue, filtered by vendor. */
 export function modelsForAgent(agent: WorkbenchAgent): Array<{ id: string; label: string }> {
-  return FLEET_MODELS.filter((m) => (agent === 'codex' ? m.provider === 'openai' : m.provider === 'anthropic')).map(
+  return FLEET_MODELS.filter((m) => (agent === 'antigravity' ? m.provider === 'google' : agent === 'codex' ? m.provider === 'openai' : m.provider === 'anthropic')).map(
     (m) => ({ id: m.id, label: m.label })
   );
 }
@@ -60,6 +61,7 @@ export function AgentPicker({
   onChange: (agent: WorkbenchAgent) => void;
   disabled?: boolean;
 }) {
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
   return (
     <PickerSelect
       value={value}
@@ -71,11 +73,12 @@ export function AgentPicker({
     >
       <option value="claude">Claude</option>
       <option value="codex">Codex</option>
+      {antigravity && <option value="antigravity">Antigravity</option>}
     </PickerSelect>
   );
 }
 
-const AGENT_NAME: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_NAME: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 export function ModelPicker({
   agent,

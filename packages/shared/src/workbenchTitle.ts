@@ -32,9 +32,10 @@ const PROMPT_MESSAGE_MAX = 2000;
  * one. Codex uses the catalogue's cheapest entry, so that id fails the build
  * if it leaves the catalogue.
  */
-export const WORKBENCH_TITLE_MODELS: Readonly<{ claude: 'haiku'; codex: FleetModelId }> = {
+export const WORKBENCH_TITLE_MODELS: Readonly<{ claude: 'haiku'; codex: FleetModelId; antigravity: FleetModelId }> = {
   claude: 'haiku',
   codex: 'gpt-6-luna',
+  antigravity: 'gemini-4-hydrogen-low',
 };
 
 export function workbenchTitlePrompt(firstMessage: string): string {
@@ -61,6 +62,7 @@ export function buildWorkbenchTitleArgv(
   opts: { binary?: string; model?: string } = {}
 ): string[] {
   const model = opts.model ?? WORKBENCH_TITLE_MODELS[agent];
+  if (agent === 'antigravity') return [opts.binary ?? 'agy', '-p', prompt, '--model', model, '--mode', 'plan'];
   if (agent === 'codex') {
     return [
       opts.binary ?? 'codex',

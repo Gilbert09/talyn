@@ -1,3 +1,4 @@
+import { antigravityQuotaExhausted } from '../services/selfHosted/exhaustedQuota.js';
 import { describe, it, expect } from 'vitest';
 import {
   exhaustedAgentFrom,
@@ -232,4 +233,8 @@ describe('what the refusal says', () => {
     expect(reason).not.toContain('17:00:00');
     expect(reason).toContain('Claude');
   });
+});
+
+it.each([['Antigravity quota exhausted', true], ['Gemini daily quota exceeded', true], ['Antigravity weekly limit reached', true], ['Tool output mentions quota', false], ['HTTP 429', false], ['Gemini authentication failed or timed out', false]])('detects Google quota cautiously: %s', (text, exhausted) => {
+  expect(antigravityQuotaExhausted(text as string)).toBe(exhausted);
 });

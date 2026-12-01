@@ -60,7 +60,7 @@ export async function startTitleFromQueue(row: WorkbenchRow, opts: CheapAgentOpt
       .map((message) => ({ text: message.text.trim(), agent: chat.agent })))
     .find((message) => message.text);
   if (!first) return;
-  await startTitleGeneration(row, first.text, { agent: first.agent === 'codex' ? 'codex' : 'claude', ...opts });
+  await startTitleGeneration(row, first.text, { agent: first.agent === 'antigravity' ? 'antigravity' : first.agent === 'codex' ? 'codex' : 'claude', ...opts });
 }
 
 /** Test hook: forget the failure counts. */

@@ -34,6 +34,7 @@ const CONNECT_CODES: Record<string, Choice['connect']> = {
 };
 
 const AGENT_NAMES: Record<WorkbenchAgent, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude Code',
   codex: 'Codex',
 };
@@ -45,6 +46,7 @@ function localAgentChoice(
   if (!local)
     return { available: false, reason: 'Local tools are only available in the desktop app' };
   if (!local.git.ok) return { available: false, reason: 'Git is not installed on this machine' };
+  if (agent === 'antigravity') return { available: false, reason: 'Antigravity requires a cloud session.' };
   if (!local[agent].ok)
     return {
       available: false,
@@ -69,6 +71,7 @@ export function agentChoice(
   if (!sandbox.ok)
     return { available: false, reason: sandbox.reasons[0]?.message ?? 'Cloud sessions are unavailable' };
   const entry = sandbox.agents?.[agent];
+  if (agent === 'antigravity' && !entry) return { available: false, reason: 'Antigravity is not available.' };
   if (entry && !entry.ok)
     return {
       available: false,

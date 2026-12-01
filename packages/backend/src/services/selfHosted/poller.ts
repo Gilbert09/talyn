@@ -535,6 +535,7 @@ class SelfHostedPoller {
       // A row with no `llm` predates the field. Those are all Anthropic runs
       // (nothing could dispatch an OpenAI model before it existed), so that is
       // a fact rather than a default.
+      if (extra.llm === 'google') return;
       const openai = extra.llm === 'openai';
       const agent = openai ? 'codex' : 'claude';
       // And the ACCOUNT it was on. Chosen again only when that account was
@@ -577,6 +578,7 @@ class SelfHostedPoller {
       await client.setSandboxCredentials(runId, {
         githubToken,
         ...(openai ? { openaiKey: agentKey } : { anthropicKey: agentKey }),
+        policy: { credentials: openai ? { anthropic: 'none', google: 'none' } : { openai: 'none', google: 'none' } },
         ...(extra.repo ? { repo: extra.repo } : {}),
         ...(Object.keys(mcpSecrets).length > 0 ? { integrations: mcpSecrets } : {}),
       });
@@ -614,6 +616,7 @@ class SelfHostedPoller {
         model?: string;
         accountId?: string;
       };
+      if (extra.llm === 'google') return;
       const openai = extra.llm === 'openai';
       const decision = await findHotSwap({
         key: row.id,

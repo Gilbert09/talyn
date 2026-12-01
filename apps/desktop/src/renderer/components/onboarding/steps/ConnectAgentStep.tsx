@@ -1,3 +1,5 @@
+import { AntigravityConnect } from '../../settings/AntigravityConnect';
+import { api } from '../../../lib/api';
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, Laptop } from 'lucide-react';
 import type { WorkbenchAgent, WorkbenchLocalReadiness } from '@talyn/shared';
@@ -16,12 +18,12 @@ import { Card } from '../../ui/card';
 import { usePostHogCodeOffered } from '../../widgets/PostHogCodeRetirement';
 import { LocalAgentStatus } from './LocalAgentStatus';
 
-type AgentChoice = 'claude' | 'codex' | 'posthog' | 'local';
+type AgentChoice = 'antigravity' | 'claude' | 'codex' | 'posthog' | 'local';
 
 /** Where the first session runs: a connected subscription on the fleet, or the CLI on this computer. */
 export type AgentMode = 'cloud' | 'local';
 
-const LOCAL_AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
+const LOCAL_AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 interface ConnectAgentStepProps {
   /** The `onboardingLocalAgent` flag: offer the agent CLI on this computer. */
@@ -49,6 +51,9 @@ export function ConnectAgentStep({
   // wizard is done.
   useAgentConnections();
 
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const setProviders = useWorkspaceStore((s) => s.setCloudProviders);
   const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
   const posthogConnected = useWorkspaceStore((s) => s.posthogStatus?.connected === true);
   const [choice, setChoice] = useState<AgentChoice | null>(localOffered && mode === 'local' ? 'local' : null);
@@ -84,6 +89,9 @@ export function ConnectAgentStep({
       </ChosenAgent>
     );
   }
+  if (choice === 'antigravity' && antigravity && workspaceId) return <ChosenAgent onBack={() => setChoice(null)}>
+    <AntigravityConnect workspaceId={workspaceId} onChanged={async () => setProviders(await api.cloudProviders.list(workspaceId))} />
+  </ChosenAgent>;
   if (choice === 'claude' || choice === 'codex') {
     return (
       <ChosenAgent onBack={chooseAgain}>
@@ -112,6 +120,7 @@ export function ConnectAgentStep({
     connected: boolean;
     icon: ReactNode;
   }> = [
+    ...(fleetOffered && antigravity ? [{ id: 'antigravity' as const, name: 'Google Antigravity (subscription)', detail: 'Sign in to Google, or connect a Gemini API key.', connected: connectedAgents.includes('antigravity'), icon: <span>G</span> }] : []),
     ...(fleetOffered
       ? [
           {

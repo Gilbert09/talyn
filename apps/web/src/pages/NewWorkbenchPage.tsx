@@ -41,7 +41,7 @@ import { MarkdownTextarea } from '../components/workbench/MarkdownTextarea';
 
 const PLACEHOLDER = 'Describe a task. @ references files. Enter creates and starts the session. ⇧Enter adds a line.';
 const THREAD_PLACEHOLDER = 'What do you want to get done? A thread can work across repositories.';
-const AGENTS: WorkbenchAgent[] = ['claude', 'codex'];
+const AGENTS: WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
 
 /**
  * Home, once the workspace has repositories: one composer. Enter creates a

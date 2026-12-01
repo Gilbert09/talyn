@@ -1,3 +1,4 @@
+import { workspaceHasFeature } from '../featureFlags.js';
 import type {
   WorkbenchAgent,
   WorkbenchAgentReadiness,
@@ -23,7 +24,7 @@ import { fleetDeploymentGap, fleetNotDeployedMessage, WorkbenchError } from './e
  * only the fleet knows (no capacity) still fails on the workbench, visibly.
  */
 
-const AGENT_LABEL: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_LABEL: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 export interface ReadinessUser {
   id: string;
@@ -82,6 +83,8 @@ export async function workbenchReadiness(
   const agents: Record<WorkbenchAgent, WorkbenchAgentReadiness> = {
     claude: agentReadiness('claude'),
     codex: agentReadiness('codex'),
+    antigravity: (await workspaceHasFeature('antigravity', workspaceId)).enabled ? agentReadiness('antigravity')
+      : { ok: false, reason: { code: 'flag_off', message: 'Antigravity is not enabled for this workspace.' } },
   };
   const usageFallback = accounts && await subscriptionUsageFallback(accounts, (agent) => workspaceAgentModel(workspaceId, agent));
 
@@ -119,5 +122,5 @@ export function sandboxRefusal(readiness: WorkbenchReadiness, agent: WorkbenchAg
 /** A session can start with either vendor. A turn still needs its own agent's key. */
 export function sessionSandboxRefusal(readiness: WorkbenchReadiness, agent: WorkbenchAgent): WorkbenchError | null {
   const refusal = sandboxRefusal(readiness, agent);
-  return refusal && sandboxRefusal(readiness, agent === 'claude' ? 'codex' : 'claude') ? refusal : null;
+  return refusal;
 }

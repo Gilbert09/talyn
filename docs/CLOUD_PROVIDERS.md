@@ -9,9 +9,9 @@
 > | Codex Cloud | `codex_cloud` | Deferred — OpenAI exposes no server-to-server cloud-task API. Note this is a different thing from running **Codex on the fleet**, which works today. |
 > | ~~Claude Code~~ | ~~`claude_code`~~ | **Removed** (migration `0050`, commit `9c5689f37c`, 2026-09-05; `services/claudeCode/` is gone). Anthropic Managed Agents billed metered API credits with no subscription option — the opposite of what the fleet offers — and the fleet runs Claude on the user's own subscription instead. |
 >
-> ### The fleet's two agents
+> ### The fleet's agents
 >
-> One provider, two independently connectable credentials, and the **model
+> One provider, three independently connectable agents, and the **model
 > carries the vendor**: `fleetProviderForModel` reads the model id and the fleet
 > builds the microVM's egress route table from it, so a run dispatched at a
 > Codex model has no route to `api.anthropic.com` at all. Picking an agent per
@@ -631,3 +631,50 @@ local-daemon path is the pragmatic fallback for Codex.
 After Phases 1–2, each new provider is a self-contained ~5–6 file module
 (`client` + `credentials` + `converter` + `transcriptSource` + `provider`
 + tests) with **no changes to the core**.
+
+## Google Antigravity contract
+
+The fleet remains one provider. Its third agent is `antigravity`; its model vendor is `google`.
+The `antigravity` flag defaults to false. `ANTIGRAVITY_ENABLED` overrides it.
+This release supports sessions only. Save and dispatch checks refuse tasks, schedules, automations, and code review.
+
+The fleet account kinds are `antigravity_login` and `gemini_key`. Existing text columns need no migration.
+`hasCredentials` reads stored account status. It does not call Google.
+
+The YAS create, credential push, and run-credentials contracts use these fields:
+
+- `googleState` contains `files`, each with `path` and opaque `contentB64`.
+- `googleKey` carries a Gemini API key to the host proxy. The key never enters the guest.
+- `policy.credentials.google: 'none'` suppresses both Google fields for Claude and Codex runs.
+- Google runs suppress `anthropic` and `openai`. Missing credentials cause refusal.
+
+Only these login paths are allowed:
+
+- `.gemini/antigravity-cli/antigravity-oauth-token`
+- `.config/antigravity/credential-user-scope`
+
+Each file is limited to 64 KiB. YAS writes files with mode 600 and parent directories with mode 700.
+Talyn reads the files through `/file`, compares their hash, and encrypts changed state.
+Talyn never parses the file contents or refreshes the token.
+
+Sign-in uses a temporary Google box and the existing framed `/pty` API.
+The client opens the printed URL and returns the pasted code. No mobile redirect is required.
+`POST /cloud-providers/selfhosted/antigravity/start` returns `{ loginId, url }`.
+`complete` accepts `{ workspaceId, loginId, code }`; `cancel` accepts `{ workspaceId, loginId }`.
+The service deletes the box after success, cancellation, or timeout.
+
+YAS owns the pinned CLI installation and egress routes. Pin `agy` 1.5.21 and disable automatic updates.
+Subscription traffic uses CONNECT to `cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com`,
+`oauth2.googleapis.com`, `accounts.google.com`, `www.googleapis.com`, and `antigravity.google`.
+The API key path adds `generativelanguage.googleapis.com` through the host proxy.
+Do not add an updater route. Existing open internet mode is unchanged.
+
+Live verification remains necessary for quota wording, available models, and Gemini API key routing.
+The initial model catalog uses Hydrogen tiers plus Neon/Carbon.
+
+Pending sign-in metadata is stored without secrets. Another backend instance can attach to the same named PTY session.
+A completion claim prevents duplicate submissions. Maintenance deletes expired login boxes after a backend restart.
+
+A vendor switch moves the session to a new box with the target vendor and its egress policy.
+The move keeps the repository work and supplies a transcript recap.
+Antigravity does not yet support native conversation backups or uploaded instruction files.

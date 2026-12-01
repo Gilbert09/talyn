@@ -1,3 +1,5 @@
+import { recordSandboxCredential, sandboxCredentialAgent, setWorkbenchFleetAccount } from './sandboxRuntime.js';
+import { defaultFleetModelForAgent, type FleetAgent } from '@talyn/shared';
 import { cancelLimitResume } from './limitResume.js';
 import { initWorkbenchMaintenance, stopWorkbenchMaintenance } from './maintenance.js';
 import { sweepMergeArchives } from './autoArchive.js';
@@ -237,7 +239,7 @@ function failedBootReason(created: CreatedWorkbenchSandbox | null, err: unknown)
 }
 
 /** The fleet's record, with what it says about the box's image layers. */
-type FleetRecord = Pick<FleetSandbox, 'status' | 'phase' | 'error' | (typeof LAYER_FIELDS)[number]> & { credentialAgents?: ('claude' | 'codex')[] };
+type FleetRecord = Pick<FleetSandbox, 'status' | 'phase' | 'error' | (typeof LAYER_FIELDS)[number]> & { credentialAgents?: ('claude' | 'codex' | 'antigravity')[] };
 const LAYER_FIELDS = [
   'layer', 'goldenLayer', 'repoCommit', 'appliedStepIds', 'userLayerPending', 'repoLayerPending',
   'repoSetupOk', 'prebakedCheckout', 'layerStepResults',
@@ -414,20 +416,17 @@ export type CreatedWorkbenchSandbox =
   }
   | { ok: false; error: string };
 
-/** Create a box with all valid vendor keys, including accounts with temporary quota holds. */
+/** Create a box with its selected vendor credential. */
 export async function createWorkbenchSandbox(
   row: WorkbenchRow,
   sandboxId: string,
-  opts: { strictSize?: boolean; queueWhenFull?: boolean; diskMib?: number; warm?: boolean } = {},
+  opts: { strictSize?: boolean; queueWhenFull?: boolean; diskMib?: number; warm?: boolean; agent?: FleetAgent } = {},
 ): Promise<CreatedWorkbenchSandbox> {
-  const resolved = await resolveBoxCredentials(row.workspaceId);
+  const agent = opts.agent ?? sandboxCredentialAgent(row);
+  const resolved = await resolveBoxCredentials(row.workspaceId, agent);
   if (!resolved.ok) return { ok: false, error: resolved.error };
-  const credentials = {
-    claude: resolved.creds.claudeToken ? { token: resolved.creds.claudeToken } : null,
-    codex: resolved.creds.openaiKey ? { token: resolved.creds.openaiKey } : null,
-  };
-  const agents = (['claude', 'codex'] as const).filter((agent) => credentials[agent]?.token);
-  const provider = providerForAgent(credentials[row.agent === 'codex' ? 'codex' : 'claude']?.token ? row.agent : agents[0]);
+  const agents: ('claude' | 'codex' | 'antigravity')[] = [agent];
+  const provider = providerForAgent(agent);
   // Best effort: without it the box boots the base image and the clone script
   // clones as it always did. A thread has no repository.
   const repositoryId = row.repositoryId;
@@ -443,8 +442,8 @@ export async function createWorkbenchSandbox(
     id: sandboxId,
     workspaceId: row.workspaceId,
     provider,
-    model: row.model ?? (provider === 'openai' ? 'Codex' : 'Claude'),
-    creds: { claudeToken: credentials.claude?.token, openaiKey: credentials.codex?.token },
+    model: agent === row.agent && row.model ? row.model : defaultFleetModelForAgent(agent),
+    creds: resolved.creds,
     githubToken: resolved.githubToken,
     mcpServerIds: null,
     repositoryId: isThread(row) ? null : repositoryId,
@@ -459,19 +458,6 @@ export async function createWorkbenchSandbox(
     ...(repository ? { baseBranch: repository.defaultBranch } : {}),
   });
   if (!built.ok) return { ok: false, error: built.error };
-  built.body.anthropicKey = credentials.claude?.token;
-  built.body.openaiKey = credentials.codex?.token;
-  // Recompute only the two agent vendors. Keep every other suppression the
-  // builder set (github: 'none'): the fleet fills an absent one from custody.
-  const { anthropic: _anthropic, openai: _openai, ...otherCredentials } = built.body.policy?.credentials ?? {};
-  built.body.policy = {
-    ...built.body.policy,
-    credentials: {
-      ...otherCredentials,
-      ...(!credentials.claude?.token ? { anthropic: 'none' as const } : {}),
-      ...(!credentials.codex?.token ? { openai: 'none' as const } : {}),
-    },
-  };
   // The image layers of the Setup list (`layers`), and the legacy `bake`
   // beside them for a host that predates layers. A changed spec is what makes
   // the fleet build the user layer again. Best effort: a box without them
@@ -534,7 +520,12 @@ export async function createWorkbenchSandbox(
     size = 'standard';
     created = await createSized(size);
   }
-  if (!opts.warm) await recordSandboxAgents(row, sandboxId, agents);
+  if (!opts.warm) {
+    await recordSandboxAgents(row, sandboxId, agents);
+    const accountId = agent === 'antigravity' ? resolved.creds.antigravityAccountId : agent === 'codex' ? resolved.creds.codexAccountId : resolved.creds.claudeAccountId;
+    if (accountId) await setWorkbenchFleetAccount(row, accountId, agent);
+    await recordSandboxCredential(row, sandboxId, agent, built.body, accountId);
+  }
   const fleetSandboxId =
     typeof created.sandbox?.id === 'string' && created.sandbox.id && created.sandbox.id !== sandboxId
       ? created.sandbox.id

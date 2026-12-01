@@ -233,8 +233,8 @@ A local session runs in the desktop app. Tools that act on one answer: "This ses
 | `talyn_list_thread_sessions` | List thread members or the children of a normal session, with status and pull request. `thread_id` defaults to the caller. Read-only. |
 | `talyn_send_session_message` | Send a message to a chat. With only `session_id`, it uses the first open chat. If a turn runs, the message waits in the queue. From a thread's token to a session of that thread, the session shows the message as sent by the thread. |
 | `talyn_ask_user` | Ask the person 1 to 4 `questions`, each with `options` (none, or 2 to 6, each a `label` and an optional `description`), an optional `header` and `multi_select`. Talyn writes the questions in the calling turn's transcript. The turn then ends as `awaiting_input`: the person gets a notification, the apps show the questions as a card with the options, and a session in a thread wakes the thread with the questions. The next message in the chat is the answer. The agent must end its turn after the call. Only for a session token: a user token does not see this tool. |
-| `talyn_list_accounts` | List the workspace's Claude and Codex subscriptions, in the order Talyn tries them: label, usage, and if the account is usable now. It also shows the account of a session, or of each session in a thread. It never shows secrets. Read-only. |
-| `talyn_set_session_account` | Choose the Claude or Codex account that a session uses from its next turn. Use an account id from `talyn_list_accounts`, for the session's agent. A running turn does not stop. When the chosen account is rate limited at turn start, Talyn still moves to another account. From a session token: the session itself, or a session in its thread. |
+| `talyn_list_accounts` | List the workspace's Claude, Codex, and Antigravity accounts, in the order Talyn tries them: label, usage, and if the account is usable now. It also shows the account of a session, or of each session in a thread. It never shows secrets. Read-only. |
+| `talyn_set_session_account` | Choose the Claude, Codex, or Antigravity account that a session uses from its next turn. Use an account id from `talyn_list_accounts`, for the session's agent. A running turn does not stop. When the chosen account is rate limited at turn start, Talyn still moves to another account. From a session token: the session itself, or a session in its thread. |
 | `talyn_get_session_transcript` | Read a chat as text. Output is capped. Pass the returned `cursor` for the next page. |
 | `talyn_cancel_session_turn` | Stop the running turn of a chat. |
 | `talyn_resize_session` | Move a session to a sandbox of another `size` after its running turn. `continue_with` sends a message that starts the next turn on the new sandbox. `remember_for_repository` also sets the repository's size. From a session token: the session itself, or a session in its thread. |
@@ -420,3 +420,9 @@ Its optional `thread_id` can name a parent session. Thread callers still get the
 A parent can read timing and sandbox state, resize, and restart its own children.
 These additions require `session-subagents`, evaluated for the workspace owner.
 Each child spends box-hours and counts against the concurrent box limit.
+
+### Antigravity accounts
+
+`talyn_list_accounts` includes `antigravity_login` and `gemini_key` accounts for the workspace.
+The agent name is `antigravity`. The vendor is `google`.
+The tool shows no credentials or Antigravity usage bars. Reset times come only from CLI errors.

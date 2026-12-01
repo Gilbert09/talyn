@@ -16,8 +16,8 @@ const run = promisify(execFile);
  * replaced or removed.
  */
 
-const FILE: Record<WorkbenchAgent, string> = { claude: 'CLAUDE.local.md', codex: 'AGENTS.override.md' };
-const STAMP: Record<WorkbenchAgent, string> = { claude: 'talyn-claude-local', codex: 'talyn-agents-override' };
+const FILE: Record<Exclude<WorkbenchAgent, 'antigravity'>, string> = { claude: 'CLAUDE.local.md', codex: 'AGENTS.override.md' };
+const STAMP: Record<Exclude<WorkbenchAgent, 'antigravity'>, string> = { claude: 'talyn-claude-local', codex: 'talyn-agents-override' };
 
 async function gitPath(cwd: string, name: string): Promise<string> {
   const { stdout } = await run('git', ['rev-parse', '--git-path', name], { cwd, env: await processEnv() });
@@ -60,6 +60,7 @@ export async function applyRepositoryInstructions(
   agent: WorkbenchAgent,
   text: string | null,
 ): Promise<void> {
+  if (agent === 'antigravity') throw new Error('Antigravity requires a cloud session.');
   const file = path.join(worktree, FILE[agent]);
   const stamp = await gitPath(worktree, STAMP[agent]);
   const ours = await exists(stamp);
