@@ -10,7 +10,7 @@ const { api, navigate } = vi.hoisted(() => ({
 }));
 vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn(), captureAnalyticsException: vi.fn() }));
 vi.mock('../lib/api', () => ({ api }));
-vi.mock('../stores/navigation', () => ({ useNavigationStore: { getState: () => ({ navigate }) } }));
+vi.mock('../stores/navigation', () => ({ useNavigationStore: { getState: () => ({ navigate }), setState: vi.fn() } }));
 vi.mock('../stores/billing', () => ({ maybeHandleBillingLimit: vi.fn(() => false) }));
 vi.mock('../stores/toast', () => ({ toast: { error: vi.fn() } }));
 
