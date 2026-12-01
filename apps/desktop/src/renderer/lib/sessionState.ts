@@ -140,6 +140,11 @@ export function codeReviewPhaseText(phase: string): string {
   return (CODE_REVIEW_PHASE_LABELS[phase as keyof typeof CODE_REVIEW_PHASE_LABELS] ?? 'in progress').toLowerCase();
 }
 
+/** The state in words, with the unread reply that the corner dot shows. */
+export function sessionStateText(state: SessionState): string {
+  return state.unread ? `${state.label}. New reply` : state.label;
+}
+
 /** True when a session belongs in the sidebar's active group. */
 export function isActiveSessionState(state: SessionState): boolean {
   if (state.unread) return true;

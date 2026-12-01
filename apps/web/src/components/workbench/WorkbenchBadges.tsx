@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
-import type { SessionState } from '../../lib/sessionState';
+import { sessionStateText, type SessionState } from '../../lib/sessionState';
 
 export type ChatTone = 'running' | 'error' | 'unread' | 'idle';
 
@@ -73,7 +73,7 @@ export function PrPill({ number, state, draft }: { number: number; state: string
 export function SessionStateIcon({ state }: { state: SessionState }) {
   if (!state.unread) return <StateMark state={state} />;
   return (
-    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" role="img" aria-label={`${state.label}. New reply`}>
+    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" role="img" aria-label={sessionStateText(state)}>
       <span className="inline-flex" aria-hidden>
         <StateMark state={state} />
       </span>

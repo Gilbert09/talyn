@@ -18,7 +18,7 @@ import { cn } from '../../lib/utils';
 import { useAttentionReason } from '../../lib/contextRail';
 import type { PRRow } from '../../lib/api';
 import { relativeTimeLabel, useRelativeNow } from '../../lib/relativeTime';
-import { codeReviewPhaseText, type SessionState } from '../../lib/sessionState';
+import { codeReviewPhaseText, sessionStateText, type SessionState } from '../../lib/sessionState';
 import { usePullRequestStore } from '../../stores/pullRequests';
 import { useWorkbenchStore } from '../../stores/workbenches';
 import { useBackground } from '../../stores/sessionBackground';
@@ -40,7 +40,7 @@ function useNeedsYouText(id: string, state: SessionState, prNumber: number | nul
 }
 
 function cardLabel(title: string, state: SessionState, needsYou: string | null): string {
-  return needsYou ? `${title}. ${state.label}. Needs you: ${needsYou}` : `${title}. ${state.label}.`;
+  return needsYou ? `${title}. ${sessionStateText(state)}. Needs you: ${needsYou}` : `${title}. ${sessionStateText(state)}.`;
 }
 
 /**
@@ -249,7 +249,7 @@ function GlanceLayout({
         </span>
         <div className="min-w-0 flex-1">
           <div className="break-words text-[13px] font-medium text-foreground">{title}</div>
-          <div className="text-muted-foreground" data-attr="session-glance-state">{state.label}</div>
+          <div className="text-muted-foreground" data-attr="session-glance-state">{sessionStateText(state)}</div>
         </div>
         {shortcut && (
           <kbd className="shrink-0 rounded border border-border bg-muted px-1 font-sans text-[10px] text-muted-foreground">

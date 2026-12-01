@@ -179,9 +179,14 @@ function ThreadRow({
         : { kind: 'idle' as const, label: 'Idle' },
     attention,
   );
-  // A resting thread whose sessions work is working too. Its own reply, question or failure still wins.
-  const state = sessionsRunning > 0 && (own.kind === 'idle' || own.kind === 'wakeup')
-    ? { kind: 'working' as const, label: sessionsRunning === 1 ? '1 session working' : `${sessionsRunning} sessions working` }
+  // A resting thread whose sessions work is working too. Its own question or failure still wins,
+  // and its unread reply keeps the corner dot.
+  const state: SessionState = sessionsRunning > 0 && (own.kind === 'idle' || own.kind === 'wakeup')
+    ? {
+        kind: 'working',
+        label: sessionsRunning === 1 ? '1 session working' : `${sessionsRunning} sessions working`,
+        ...(own.unread ? { unread: true } : {}),
+      }
     : own;
   const name = itemName(item);
   const [confirming, setConfirming] = useState(false);
