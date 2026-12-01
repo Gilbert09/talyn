@@ -166,6 +166,12 @@ describe('spaceSidebarModel', () => {
     expect(model.groups[0].active).toBe(true);
   });
 
+  it('shows conflicts from the row, without the rail counting them', () => {
+    const pullRequest = { number: 7, state: 'open', url: 'u', mergeable: 'CONFLICTING' };
+    const model = spaceSidebarModel(input({ rows: [mine('a', { pullRequest })] }));
+    expect(model.states.get('a')).toEqual({ kind: 'pr_attention', label: '#7 has conflicts' });
+  });
+
   it('leaves out a loaded session that the store has archived', () => {
     const model = spaceSidebarModel(input({ rows: [mine('a')], workbenches: { a: wb('a', { archivedAt: '2026-11-02T00:00:00Z' }) } }));
     expect(model.groups).toEqual([]);

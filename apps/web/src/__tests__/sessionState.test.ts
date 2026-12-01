@@ -138,6 +138,8 @@ describe('spaceSessionState', () => {
     ['an open pull request', { pullRequest: { number: 7, state: 'open', url: 'https://github.com/a/b/pull/7' } }, 'pr_waiting'],
     ['a merged pull request', { pullRequest: { number: 7, state: 'merged', url: 'https://github.com/a/b/pull/7' } }, 'merged'],
     ['a closed pull request', { pullRequest: { number: 7, state: 'closed', url: 'https://github.com/a/b/pull/7' } }, 'closed'],
+    ['a pull request with conflicts', { pullRequest: { number: 7, state: 'open', url: 'https://github.com/a/b/pull/7', mergeable: 'CONFLICTING' } }, 'pr_attention'],
+    ['a mergeable pull request', { pullRequest: { number: 7, state: 'open', url: 'https://github.com/a/b/pull/7', mergeable: 'MERGEABLE' } }, 'pr_waiting'],
   ] as [string, Partial<typeof SPACE_SESSION>, SessionStateKind][])('%s', (_name, patch, kind) => {
     expect(spaceSessionState({ ...SPACE_SESSION, ...patch }).kind).toBe(kind);
   });

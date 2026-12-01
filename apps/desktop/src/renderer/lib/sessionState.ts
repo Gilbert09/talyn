@@ -88,7 +88,7 @@ export function spaceSessionState(
               : ('open' as const),
         summary: {
           url: workbench.pullRequest.url,
-          mergeable: 'UNKNOWN' as const,
+          mergeable: workbench.pullRequest.mergeable === 'CONFLICTING' ? ('CONFLICTING' as const) : ('UNKNOWN' as const),
           ciStatus: 'none' as const,
         },
       }

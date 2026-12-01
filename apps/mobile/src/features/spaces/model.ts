@@ -94,7 +94,7 @@ export function spaceSessionState(row: Pick<SpaceSessionRow, 'id' | 'kind' | 'st
   return sessionState(
     { status: row.status, sandboxState: row.sandboxState, diffStat: null, committedStats: null, archivedAt: row.archivedAt, kind: row.kind },
     row.running ? [{ id: row.id, status: 'running' }] : [],
-    pr ? { number: pr.number, state: pr.state === 'merged' ? 'merged' : pr.state === 'closed' ? 'closed' : 'open', summary: { mergeable: 'UNKNOWN', ciStatus: 'none' } } : null,
+    pr ? { number: pr.number, state: pr.state === 'merged' ? 'merged' : pr.state === 'closed' ? 'closed' : 'open', summary: { mergeable: pr.mergeable === 'CONFLICTING' ? 'CONFLICTING' : 'UNKNOWN', ciStatus: 'none' } } : null,
   );
 }
 

@@ -2,6 +2,17 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Merge conflicts leave "Needs you" (2026-12-01)
+
+A session whose open pull request has merge conflicts no longer goes in "Needs you". It also no longer counts in the context rail badge.
+The agent can resolve conflicts, so they are not a decision for the person.
+`sessionAttentionKey` no longer reads the pull request, and the attention query no longer joins `pull_requests`.
+The `conflict` reason is gone from `ContextAttentionReason`. A client that gets it from an older server keeps the row's own state.
+The row still shows "#N has conflicts". A space row has no PR summary, so `SpaceSessionRow.pullRequest` now carries `mergeable` (`last_summary ->> 'mergeable'`).
+Web, desktop and mobile map `CONFLICTING` to that label.
+
+The targeted tests passed: backend `contextAttention`; web and desktop `contextRail`, `sessionState`, `sessionHoverCard`; web `spaceSidebar`; mobile `navModel` and `p2Features`.
+
 ## Slack DMs from a session (2026-11-30)
 
 A session can now send its owner a Slack DM as the Talyn bot, with the `talyn_slack_dm` MCP tool.
