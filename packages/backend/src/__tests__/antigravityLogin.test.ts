@@ -161,9 +161,23 @@ describe('Antigravity login', () => {
     expect(writes.at(-1)).toBe('manual-code\r');
     const stored = mocks.add.mock.calls[0][1].credential;
     expect(JSON.stringify(stored)).not.toContain('opaque-token');
-    expect(mocks.read.mock.calls.map(([, path]) => path)).toEqual(ANTIGRAVITY_STATE_PATHS.map((path) => `/home/fleet/${path}`));
+    expect(mocks.read.mock.calls.map(([, path, opts]) => [path, opts])).toEqual(ANTIGRAVITY_STATE_PATHS.map((path) => [path, { cwd: '/home/fleet' }]));
     expect(JSON.parse(decryptString(stored.stateEnc))).toEqual({ files: ANTIGRAVITY_STATE_PATHS.map((path, i) => ({ path, contentB64: Buffer.from(i ? 'opaque-scope' : 'opaque-token').toString('base64') })) });
     expect(mocks.destroy).toHaveBeenCalledOnce();
+  });
+  it('answers the first-run colour scheme picker after the code', async () => {
+    const login = await start();
+    let answered = false;
+    mocks.read.mockImplementation(async (_box, path: string) => {
+      if (!answered) throw new Error('not written yet');
+      return { supported: true, data: { content: path.includes('oauth-token') ? 'opaque-token' : 'opaque-scope' } };
+    });
+    const done = complete(login.loginId, 'manual-code');
+    await vi.waitFor(() => expect(writes).toContain('manual-code\r'));
+    stream.push('Welcome to Antigravity CLI ! Choose your color scheme:\n');
+    await vi.waitFor(() => expect(writes.at(-1)).toBe('\r'));
+    answered = true;
+    expect(await done).toBe('account');
   });
   it('names the login box within the fleet name rules', async () => {
     await start();

@@ -29,7 +29,8 @@ export async function readAntigravityState(client: FleetClient, box: string): Pr
   const files: GoogleState['files'] = [];
   for (const path of ANTIGRAVITY_STATE_PATHS) {
     // The CLI runs as the guest user `fleet`, and fleet-init restores the files under its home.
-    const result = await client.readFile(box, `/home/fleet/${path}`);
+    // The fleet's file API takes a path relative to cwd, never an absolute one.
+    const result = await client.readFile(box, path, { cwd: '/home/fleet' });
     if (!result.supported || !result.data) throw new Error('The fleet cannot read Antigravity login files.');
     if (result.data.tooLarge || !result.data.content || Buffer.byteLength(result.data.content) > 64 * 1024) {
       throw new Error('The Antigravity login file is missing or too large.');
@@ -286,7 +287,17 @@ async function completeInBackground(stored: PendingAntigravityLogin, code: strin
         }
       } catch { /* Diagnostics only. */ }
     };
-    login.stream.on('data', collect);
+    let schemeAnswered = false;
+    const pty = login.stream;
+    const onboarding = (chunk: Buffer) => {
+      collect(chunk);
+      // A first sign-in goes on to a colour scheme picker; Enter keeps the default.
+      if (!schemeAnswered && stripVTControlCharacters(after).includes('Choose your color scheme')) {
+        schemeAnswered = true;
+        if (!pty.destroyed) pty.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from('\r')));
+      }
+    };
+    login.stream.on('data', onboarding);
     login.stream.write(encodePtyFrame(PTY_FRAME.DATA, Buffer.from(`${code}\r`)));
     const deadline = Date.now() + 60_000;
     let state: GoogleState | undefined;
@@ -298,7 +309,7 @@ async function completeInBackground(stored: PendingAntigravityLogin, code: strin
         catch (err) { readError = err instanceof Error ? err.message : String(err); await delay(500); }
       }
     } finally {
-      login.stream.off('data', collect);
+      login.stream.off('data', onboarding);
     }
     if (login.detached) return;
     if (!state || login.canceled) {
