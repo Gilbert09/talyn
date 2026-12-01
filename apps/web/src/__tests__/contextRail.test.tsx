@@ -381,6 +381,16 @@ describe('the sessions the rail counts', () => {
     expect(sessions.result.current).toEqual({});
   });
 
+  it('leaves out a reason this client does not know, such as an older server\'s conflict', async () => {
+    setup({
+      workspaces: [ws('ws1', 'Mine'), ws('ws2', 'Side')],
+      counts: { workspaces: { ws1: 2 }, spaces: {}, sessions: { a: 'reply', b: 'conflict' as never } },
+    });
+    const sessions = renderHook(() => useAttentionSessions());
+    render(<ContextRail />);
+    await waitFor(() => expect(sessions.result.current).toEqual({ a: 'reply' }));
+  });
+
   it('forgets the counted sessions when the rail hides', async () => {
     useContextAttentionStore.setState({ counts });
     setup({ workspaces: [ws('ws1', 'Mine')] });

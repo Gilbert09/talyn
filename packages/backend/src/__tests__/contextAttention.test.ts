@@ -7,6 +7,8 @@ import {
   sessionAttentionKey,
   sessionNeedsAttention,
   type AttentionSessionInput,
+  withKnownAttentionReasons,
+  type ContextAttentionCounts,
   type ContextAttentionReason,
 } from '@talyn/shared';
 import { createTestDb, seedUser } from './helpers/testDb.js';
@@ -157,6 +159,25 @@ describe('attentionReasonText', () => {
     ['plan', /wrote a plan\. Open the session to approve it/],
   ])('%s', (reason, expected) => {
     expect(attentionReasonText(reason)).toMatch(expected);
+  });
+});
+
+describe('withKnownAttentionReasons', () => {
+  const base = { workspaces: { ws1: 2 }, spaces: {} };
+
+  it.each<[string, Record<string, string> | undefined, Record<string, string> | undefined]>([
+    ['no sessions from an older server', undefined, undefined],
+    ['only known reasons', { a: 'reply', b: 'plan', c: 'failed' }, { a: 'reply', b: 'plan', c: 'failed' }],
+    ["an older server's conflict", { a: 'reply', b: 'conflict' }, { a: 'reply' }],
+    ['a reason from a newer server', { a: 'later' }, {}],
+  ])('%s', (_label, sessions, expected) => {
+    const counts = { ...base, sessions: sessions as ContextAttentionCounts['sessions'] };
+    expect(withKnownAttentionReasons(counts)).toEqual({ ...base, sessions: expected });
+  });
+
+  it('answers the same object when every reason is known', () => {
+    const counts = { ...base, sessions: { a: 'reply' as const } };
+    expect(withKnownAttentionReasons(counts)).toBe(counts);
   });
 });
 

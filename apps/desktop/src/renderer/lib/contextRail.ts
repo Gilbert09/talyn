@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import {
   sessionAttentionKey,
+  withKnownAttentionReasons,
   type ContextAttentionCounts,
   type ContextAttentionReason,
   type SpacesTeam,
@@ -168,7 +169,7 @@ export function useContextAttention(enabled: boolean, refreshKey: string): Conte
       Promise.resolve()
         .then(() => api.workspaces.attention())
         .then((next) => {
-          if (!cancelled) useContextAttentionStore.setState({ counts: next });
+          if (!cancelled) useContextAttentionStore.setState({ counts: withKnownAttentionReasons(next) });
         })
         .catch(() => {
           // A failed ask keeps the last badges. The next tick tries again.

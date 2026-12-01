@@ -31,6 +31,20 @@ export interface ContextAttentionCounts {
 /** What a counted session waits on me for. */
 export type ContextAttentionReason = 'failed' | 'reply' | 'plan';
 
+const KNOWN_REASONS: ReadonlySet<string> = new Set<ContextAttentionReason>(['failed', 'reply', 'plan']);
+
+/**
+ * The server's answer without the sessions whose reason this client does not
+ * know. An older server sends `conflict`, and a newer one can add reasons. A
+ * session with an unknown reason must not show in "Needs you" with no text.
+ */
+export function withKnownAttentionReasons<T extends ContextAttentionCounts>(counts: T): T {
+  if (!counts.sessions) return counts;
+  const entries = Object.entries(counts.sessions);
+  const known = entries.filter(([, reason]) => KNOWN_REASONS.has(reason));
+  return known.length === entries.length ? counts : { ...counts, sessions: Object.fromEntries(known) };
+}
+
 export interface AttentionSessionInput {
   kind: WorkbenchKind | string;
   status: WorkbenchStatus | string;

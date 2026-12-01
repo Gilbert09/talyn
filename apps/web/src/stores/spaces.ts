@@ -259,6 +259,11 @@ export const useSpacesStore = create<SpacesState>((set, get) => ({
     }),
 }));
 
+/** A workbench's lower-case mergeable state in GitHub's word, as the space list sends it. */
+function githubMergeable(mergeable: NonNullable<Workbench['pr']>['mergeable']): string {
+  return mergeable === 'conflicting' ? 'CONFLICTING' : mergeable === 'mergeable' ? 'MERGEABLE' : 'UNKNOWN';
+}
+
 function patchSessionRow(row: SpaceSessionRow, wb: Workbench): SpaceSessionRow {
   const running = wb.chats ? wb.chats.some((c) => c.status === 'running') : row.running;
   return {
@@ -272,7 +277,9 @@ function patchSessionRow(row: SpaceSessionRow, wb: Workbench): SpaceSessionRow {
     branch: wb.branch,
     baseBranch: wb.baseBranch,
     running,
-    pullRequest: wb.pr ? { number: wb.pr.number, state: wb.pr.state, url: wb.pr.url } : row.pullRequest,
+    pullRequest: wb.pr
+      ? { number: wb.pr.number, state: wb.pr.state, url: wb.pr.url, mergeable: githubMergeable(wb.pr.mergeable) }
+      : row.pullRequest,
     archivedAt: wb.archivedAt,
     updatedAt: wb.updatedAt,
   };
