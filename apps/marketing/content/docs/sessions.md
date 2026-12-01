@@ -113,9 +113,9 @@ In the mobile app, open **Changes** from **Session actions**, then open a file. 
 
 ## Switch agents in a session
 
-In the web or desktop composer, use **Agent** to switch between Claude and Codex.
-On mobile, open the session menu and select **Switch to Claude** or **Switch to Codex**.
-The sandbox must support both connected agents.
+In the web or desktop composer, use **Agent** to switch between connected agents.
+On mobile, open the session menu and select **Switch to** for the target agent.
+If the sandbox does not support that vendor, Talyn transfers the session to a new sandbox.
 A switch stops any running turn. The next agent receives a recap of the conversation.
 
 Talyn selects an equivalent model when you switch:
@@ -226,9 +226,9 @@ With automatic resume enabled, a waiting session continues by itself when usage 
 
 If all accounts for the current agent reach their usage limit, Talyn switches to the other available agent.
 This also applies when Talyn detects the limit before a turn starts.
-The sandbox must support both agents, and the other agent must have an account with available usage.
+The target agent must have a connected account with available usage. Talyn moves the session if its vendor changes.
 The next turn uses a conversation recap and a model from the same capability tier.
-If neither agent can run, the session waits for usage to return.
+If no agent can run, the session waits for usage to return.
 
 To turn this off, open **Settings > Sessions** and turn off **Continue when an agent hits its limit**. That setting also covers usage limits. See [The model API is failing](/docs/troubleshooting#the-model-api-is-failing).
 
@@ -323,10 +323,10 @@ Each running sandbox counts against your plan. See [Plans, usage and billing](/d
 
 ### Add an agent to an older sandbox
 
-A new sandbox includes connected Claude and Codex accounts, even when a temporary usage limit applies.
-Accounts that need sign-in are excluded. Each turn still selects its account again.
+A new sandbox receives credentials for its selected vendor only. Each turn selects its account again.
+Accounts that need sign-in are excluded.
 
-An older sandbox can run only one agent. When you have connected the other agent, select **Restart sandbox** beside the chat input to add it.
+To change vendors, select the target agent. Talyn transfers the session to a new sandbox when required.
 The restart keeps your branch and uncommitted changes. It starts after all running turns end.
 Running processes stop. Large ignored files may not transfer.
 If the transfer fails, the session keeps its old sandbox.
@@ -348,3 +348,12 @@ Set `notify_parent: true` on `talyn_create_session` to wake a normal parent when
 The default adds cards without a wake. Thread notifications keep their existing behavior.
 Use `talyn_list_thread_sessions` to follow children from a normal session.
 The `talyn-delegate` skill explains these choices and costs.
+
+## Antigravity sessions
+
+When Antigravity is enabled, connect Google Antigravity or a Gemini API key in Settings.
+Select Antigravity and a Gemini model in the session picker.
+Follow-up turns continue the CLI conversation. Tokens appear in turn usage, without a cost estimate.
+The initial catalog includes Hydrogen tiers and Neon/Carbon. Model availability still needs live verification.
+
+Antigravity continues from a transcript recap after a sandbox move. Native CLI conversation backups are not yet supported.

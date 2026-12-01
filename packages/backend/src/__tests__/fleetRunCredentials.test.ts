@@ -100,6 +100,7 @@ describe('resolveRunCredentials', () => {
     expect(res).toEqual({
       ok: true,
       credentials: {
+        policy: { credentials: { openai: 'none', google: 'none' } },
         githubToken: GH_TOKEN,
         anthropicKey: CLAUDE_TOKEN,
         repo: 'PostHog/posthog',

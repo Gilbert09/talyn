@@ -7,7 +7,7 @@ import { CONNECT_ACTION, connectNotice } from '../features/create/model';
 const account = (patch: Partial<FleetAccountView> = {}): FleetAccountView => ({
   id: 'a1', agent: 'claude', kind: 'claude_oauth', label: 'Claude 1', priority: 0, needsReauth: false, held: null, usage: null, over: false, ...patch,
 });
-const response = (accounts: FleetAccountView[]): FleetAccountsResponse => ({ accounts, switchAtPercent: 90, active: { claude: null, codex: null } });
+const response = (accounts: FleetAccountView[]): FleetAccountsResponse => ({ accounts, switchAtPercent: 90, active: { claude: null, codex: null, antigravity: null } });
 
 describe('Claude code detection', () => {
   const state = '0123456789abcdef0123456789abcdef';

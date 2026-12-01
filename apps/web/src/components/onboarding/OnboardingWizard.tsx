@@ -73,7 +73,7 @@ export function OnboardingWizard() {
   const claudeConnected = fleet?.connectedAgents?.includes('claude') ?? false;
   const codexConnected = fleet?.connectedAgents?.includes('codex') ?? false;
   const posthogConnected = posthogStatus?.connected === true;
-  const agentConnected = claudeConnected || codexConnected || posthogConnected;
+  const agentConnected = claudeConnected || codexConnected || posthogConnected || fleet?.connectedAgents?.includes('antigravity') === true;
   const canStartSessions = sessionAgentConnected(cloudProviders, posthogConnected);
 
   useEffect(() => {

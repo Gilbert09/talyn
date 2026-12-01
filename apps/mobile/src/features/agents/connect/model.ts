@@ -3,10 +3,10 @@ import type { FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn
 
 import type { Tone } from '../../../components/UI';
 
-export const FLEET_AGENTS: readonly FleetAgent[] = ['claude', 'codex'];
-export const AGENT_SHORT: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex' };
+export const FLEET_AGENTS: readonly FleetAgent[] = ['claude', 'codex', 'antigravity'];
+export const AGENT_SHORT: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 /** The subscription each agent runs on, by the name people pay for it under. */
-export const SUBSCRIPTION: Record<FleetAgent, string> = { claude: 'Claude', codex: 'ChatGPT' };
+export const SUBSCRIPTION: Record<FleetAgent, string> = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Google Antigravity' };
 
 /** Where the Codex sign-in is finished. It needs `codex login` on a computer. */
 export const CODEX_SETTINGS_PATH = '/settings/integrations';
@@ -18,6 +18,7 @@ export const CODEX_STEPS: readonly string[] = [
 
 /** Web's sentences for a saved sign-in the vendor no longer accepts. */
 export const REAUTH_DETAIL: Record<FleetAgent, string> = {
+  antigravity: 'Reconnect needed. Sign in to Google Antigravity again.',
   claude: 'Anthropic no longer accepts the saved sign-in, so tasks on Claude cannot run. This happens when the sign-in is revoked or expires, or when the account has no Claude subscription. Sign in to Claude again.',
   codex: 'OpenAI no longer accepts the saved sign-in, so tasks on Codex cannot run. This happens when the sign-in is revoked or expires. Sign in to ChatGPT again.',
 };
@@ -32,10 +33,10 @@ export function looksLikeClaudeCode(text: string | null | undefined): boolean {
   return /^[A-Za-z0-9._~-]{16,}#[A-Za-z0-9._~-]{16,}$/.test(text.trim());
 }
 
-export type ApiKeyKind = 'anthropic_key' | 'openai_key';
-export const API_KEY_KIND: Record<FleetAgent, ApiKeyKind> = { claude: 'anthropic_key', codex: 'openai_key' };
-export const API_KEY_LABEL: Record<FleetAgent, string> = { claude: 'Anthropic API key', codex: 'OpenAI API key' };
-export const API_KEY_PLACEHOLDER: Record<FleetAgent, string> = { claude: 'sk-ant-…', codex: 'sk-…' };
+export type ApiKeyKind = 'anthropic_key' | 'openai_key' | 'gemini_key';
+export const API_KEY_KIND: Record<FleetAgent, ApiKeyKind> = { claude: 'anthropic_key', codex: 'openai_key', antigravity: 'gemini_key' };
+export const API_KEY_LABEL: Record<FleetAgent, string> = { claude: 'Anthropic API key', codex: 'OpenAI API key', antigravity: 'Gemini API key' };
+export const API_KEY_PLACEHOLDER: Record<FleetAgent, string> = { claude: 'sk-ant-…', codex: 'sk-…', antigravity: 'Gemini API key' };
 
 /** Why a pasted key is refused, or null. Mirrors the server's `fleetApiKeyError`, so the user hears it before sending. */
 export function apiKeyError(agent: FleetAgent, key: string): string | null {
@@ -56,7 +57,7 @@ export function agentAccounts(accounts: readonly FleetAccountView[], agent: Flee
   return accounts.filter((account) => account.agent === agent).sort((a, b) => a.priority - b.priority);
 }
 
-const OAUTH_KIND: Record<FleetAgent, FleetAccountView['kind']> = { claude: 'claude_oauth', codex: 'codex_oauth' };
+const OAUTH_KIND: Record<FleetAgent, FleetAccountView['kind']> = { claude: 'claude_oauth', codex: 'codex_oauth', antigravity: 'antigravity_login' };
 
 /**
  * The target of a sign-in. A named account wins. Otherwise a subscription
@@ -97,7 +98,7 @@ export type AccountAction = 'reconnect' | 'refresh' | 'up' | 'down' | 'rename' |
 export function accountActions(account: Pick<FleetAccountView, 'kind' | 'needsReauth'>, index: number, count: number): AccountAction[] {
   const oauth = account.kind === 'claude_oauth' || account.kind === 'codex_oauth';
   return [
-    ...(account.needsReauth && oauth ? ['reconnect' as const] : []),
+    ...(account.needsReauth && (oauth || account.kind === 'antigravity_login') ? ['reconnect' as const] : []),
     ...(oauth ? ['refresh' as const] : []),
     ...(index > 0 ? ['up' as const] : []),
     ...(index < count - 1 ? ['down' as const] : []),

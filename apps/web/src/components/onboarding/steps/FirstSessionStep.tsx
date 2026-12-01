@@ -25,7 +25,7 @@ export function FirstSessionStep({ onCreated, onSkip, onBusyChange }: FirstSessi
   const connectedAgents = cloudProviders?.find((provider) => provider.type === 'selfhosted')?.connectedAgents ?? [];
   const agent = connectedAgents.includes(defaults.agent)
     ? defaults.agent
-    : connectedAgents.includes('codex') ? 'codex' : 'claude';
+    : connectedAgents.includes('codex') ? 'codex' : connectedAgents.includes('antigravity') ? 'antigravity' : 'claude';
   const model = storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
   const freeHours = PLAN_LIMITS.free?.includedBoxHours;
 

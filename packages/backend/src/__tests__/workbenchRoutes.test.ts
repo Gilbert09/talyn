@@ -365,7 +365,7 @@ describe('workbench routes', () => {
         const body = fleet.created[0];
         expect(body).toMatchObject({ id: `${sandboxIdFor(wb.id)}`, workspaceId: 'ws-a', provider, githubToken: 'gh-token', anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex' });
         expect(body.policy).toEqual({
-          credentials: {},
+          credentials: { google: 'none' },
           egress: { mode: 'open' },
           github: { readAllRepos: true },
         });
@@ -684,7 +684,7 @@ describe('workbench routes', () => {
       const order = fleet.scripts.map((s) => (s.includes('git commit-tree') ? 'checkpoint' : isAgentTurn(s) ? 'agent' : ''));
       // A fresh box skips the turn-start checkpoint, so none runs before the agent.
       expect(order.slice(0, order.indexOf('agent'))).not.toContain('checkpoint');
-      expect(fleet.credentialPushes[0].creds).toEqual({ githubToken: 'gh-token', anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex', repo: 'acme/app' });
+      expect(fleet.credentialPushes[0].creds).toEqual({ githubToken: 'gh-token', anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex', repo: 'acme/app', policy: { credentials: { google: 'none' } } });
       const cps = await call('GET', `/workbenches/chats/${chatId}/checkpoints`);
       expect(cps.body.data).toEqual([]);
 
@@ -1269,13 +1269,14 @@ describe('workbench routes', () => {
   });
 
   describe('readiness', () => {
+    const ANTIGRAVITY_OFF = { code: 'flag_off', message: 'Antigravity is not enabled for this workspace.' };
     const readiness = async (user = 'owner-a') => call('GET', '/workbenches/readiness?workspaceId=ws-a', undefined, user);
 
     it('answers ready with both agents when everything is in place', async () => {
       const res = await readiness();
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({
-        sandbox: { ok: true, reasons: [], agents: { claude: { ok: true }, codex: { ok: true } } },
+        sandbox: { ok: true, reasons: [], agents: { claude: { ok: true }, codex: { ok: true }, antigravity: { ok: false, reason: ANTIGRAVITY_OFF } } },
       });
     });
 
@@ -1292,7 +1293,7 @@ describe('workbench routes', () => {
       const res = await readiness();
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({
-        sandbox: { ok: true, reasons: [], agents: { claude: { ok: true }, codex: { ok: true } }, usageFallback: 'codex' },
+        sandbox: { ok: true, reasons: [], agents: { claude: { ok: true }, codex: { ok: true }, antigravity: { ok: false, reason: ANTIGRAVITY_OFF } }, usageFallback: 'codex' },
       });
     });
 
@@ -2720,7 +2721,7 @@ describe('workbench routes', () => {
       const result = await resolveRunCredentials(host, runId(wb.id));
       expect(result).toMatchObject(expected);
       if (result.ok) {
-        expect(result.credentials).toEqual({ githubToken: 'gh-token', anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex', repo: 'acme/app' });
+        expect(result.credentials).toEqual({ githubToken: 'gh-token', anthropicKey: 'sk-ant-oat-claude', openaiKey: 'oa-codex', repo: 'acme/app', policy: { credentials: { google: 'none' } } });
       }
     });
 

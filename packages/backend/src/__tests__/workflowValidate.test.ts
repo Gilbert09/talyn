@@ -68,6 +68,9 @@ describe('validateWorkflow — the happy path', () => {
 });
 
 describe('validateWorkflow — refusals', () => {
+  it.each(['start_session', 'run_skill'])('refuses Antigravity for %s', (type) => {
+    expect(() => validateWorkflow({ ...input() as object, actions: [{ type, repositoryId: 'repo1', model: 'gemini-4-hydrogen-low', skillKey: 'workspace:test', prompt: 'work' }] })).toThrow('sessions only');
+  });
   it.each<[string, unknown, RegExp]>([
     ['not an object', 'nope', /must be an object/],
     ['no name', { ...(input() as object), name: '   ' }, /name must be a non-empty string/],

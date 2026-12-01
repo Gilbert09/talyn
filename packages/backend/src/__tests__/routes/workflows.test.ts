@@ -313,6 +313,7 @@ describe('workflow routes', () => {
         issueRules: false,
         posthogInboxRules: false,
         onboardingLocalAgent: false,
+        antigravity: false,
       });
     });
 
@@ -350,6 +351,7 @@ describe('workflow routes', () => {
         issueRules: false,
         posthogInboxRules: false,
         onboardingLocalAgent: false,
+        antigravity: false,
       });
     });
   });

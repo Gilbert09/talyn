@@ -65,7 +65,7 @@ export interface CloudAgentChoice {
   models: readonly { id: string; label: string; blurb: string }[];
 }
 
-const AGENT_LABELS: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_LABELS: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 /**
  * One fleet agent, as the product says it out loud.
@@ -103,7 +103,7 @@ export function cloudAgentChoices(
         ];
       }
       const agents = (p.connectedAgents ?? []) as FleetAgent[];
-      return agents.map((agent): CloudAgentChoice => ({
+      return agents.filter((agent) => agent !== 'antigravity').map((agent): CloudAgentChoice => ({
         type: p.type,
         displayName: `${p.displayName} · ${AGENT_LABELS[agent] ?? agent}`,
         agent,

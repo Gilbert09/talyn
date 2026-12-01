@@ -1,3 +1,5 @@
+import { AntigravityConnect } from '../../settings/AntigravityConnect';
+import { api } from '../../../lib/api';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check } from 'lucide-react';
 import { POSTHOG_LOGO } from '../../../assets/providers/logos';
@@ -14,12 +16,15 @@ import {
 import { Card } from '../../ui/card';
 import { usePostHogCodeOffered } from '../../widgets/PostHogCodeRetirement';
 
-type AgentChoice = 'claude' | 'codex' | 'posthog';
+type AgentChoice = 'antigravity' | 'claude' | 'codex' | 'posthog';
 
 const DESKTOP_DOWNLOAD_URL = 'https://talyn.dev/download';
 
 /** Connect a subscription (or PostHog Code, where it is still offered) before starting a session. */
 export function ConnectAgentStep() {
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const setProviders = useWorkspaceStore((s) => s.setCloudProviders);
   // The cards read the store, and nothing else fills it during onboarding:
   // `useSystemStatus` mounts in `MainLayout`, which renders only once the
   // wizard is done.
@@ -50,6 +55,9 @@ export function ConnectAgentStep() {
   const connectedAgents = fleet?.connectedAgents ?? [];
   const reauthAgents = fleet?.reauthAgents ?? [];
 
+  if (choice === 'antigravity' && antigravity && workspaceId) return <ChosenAgent onBack={() => setChoice(null)}>
+    <AntigravityConnect workspaceId={workspaceId} onChanged={async () => setProviders(await api.cloudProviders.list(workspaceId))} />
+  </ChosenAgent>;
   if (choice === 'claude' || choice === 'codex') {
     return (
       <ChosenAgent onBack={() => setChoice(null)}>
@@ -78,6 +86,7 @@ export function ConnectAgentStep() {
     connected: boolean;
     icon: ReactNode;
   }> = [
+    ...(fleetOffered && antigravity ? [{ id: 'antigravity' as const, name: 'Google Antigravity (subscription)', detail: 'Sign in to Google, or connect a Gemini API key.', connected: connectedAgents.includes('antigravity'), icon: <span>G</span> }] : []),
     ...(fleetOffered
       ? [
           {

@@ -82,3 +82,12 @@ The Windows installer is not code-signed yet. In the SmartScreen window, select 
 **Does Talyn push to my branches?** Only when you ask: when an agent fixes a pull request, when you open a pull request from a session, or when you turn on keep green for a pull request. Talyn saves a session's unpushed work to its own storage, not to GitHub.
 
 **Something else?** Open an issue on [GitHub](https://github.com/Gilbert09/talyn/issues).
+
+## Antigravity needs a reconnect
+
+If the CLI rejects its saved sign-in, Talyn stops the turn and shows **Reconnect needed**.
+Reconnect the account in Settings. Transient network errors do not require a new sign-in.
+
+If a sign-in expires, start it again. Talyn deletes the temporary sign-in box after completion, cancellation, or timeout.
+Antigravity has no usage bars. A quota error shows a reset time only when the CLI supplies it.
+Quota patterns and the Gemini API key path still need live verification.

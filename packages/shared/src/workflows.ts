@@ -1,3 +1,4 @@
+import { fleetProviderForModel, ANTIGRAVITY_SESSIONS_ONLY } from './index.js';
 import { isCodeReviewPreset, type CodeReviewPreset } from './codeReview.js';
 // Workflows — the user's own automations over PR lifecycle events and, since
 // rules became per integration, over Slack channel messages.
@@ -2893,6 +2894,7 @@ function validateAction(
             'automations on the server. Use a repository skill or one saved to the workspace.'
         );
       }
+      if (typeof a.model === 'string' && fleetProviderForModel(a.model.trim()) === 'google') fail(ANTIGRAVITY_SESSIONS_ONLY);
       const model = typeof a.model === 'string' && a.model.trim() ? a.model.trim() : undefined;
       return { type: 'run_skill', skillKey, ...(model ? { model } : {}) };
     }
@@ -2944,6 +2946,7 @@ function validateAction(
       if (a.internetAccess !== undefined && typeof a.internetAccess !== 'boolean') {
         fail(`${at}.internetAccess must be a boolean`);
       }
+      if (typeof a.model === 'string' && fleetProviderForModel(a.model.trim()) === 'google') fail(ANTIGRAVITY_SESSIONS_ONLY);
       const model = typeof a.model === 'string' && a.model.trim() ? a.model.trim() : undefined;
       if (a.spaceId !== undefined && a.spaceId !== null && typeof a.spaceId !== 'string') {
         fail(`${at}.spaceId must be a string or null`);

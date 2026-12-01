@@ -1,6 +1,6 @@
 import type { FleetAgent } from './index.js';
 
-export type FleetAccountKind = 'claude_oauth' | 'anthropic_key' | 'codex_oauth' | 'openai_key';
+export type FleetAccountKind = 'claude_oauth' | 'anthropic_key' | 'codex_oauth' | 'openai_key' | 'antigravity_login' | 'gemini_key';
 
 export interface FleetAccountView {
   id: string;

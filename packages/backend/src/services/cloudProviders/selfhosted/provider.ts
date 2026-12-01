@@ -48,7 +48,8 @@ interface SelfHostedCredInput {
   clearCodex?: boolean;
 }
 
-export function fleetApiKeyError(kind: 'anthropic_key' | 'openai_key', key: string): string | null {
+export function fleetApiKeyError(kind: 'anthropic_key' | 'openai_key' | 'gemini_key', key: string): string | null {
+  if (kind === 'gemini_key' && (!key.trim() || /\s/.test(key) || key.length > 4096)) return 'Paste a valid Gemini API key.';
   if (kind === 'anthropic_key' && !/^sk-ant-\S+$/.test(key)) {
     return 'That does not look like a Claude credential. Expected an OAuth token (sk-ant-oat…) from a Claude subscription, or a Console API key (sk-ant-api…).';
   }

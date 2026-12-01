@@ -20,7 +20,7 @@ export interface LimitedAgentFact {
   resetsAt: Date | null;
 }
 
-const OTHER: Record<FleetAgent, FleetAgent> = { claude: 'codex', codex: 'claude' };
+const OTHER: Record<FleetAgent, FleetAgent> = { claude: 'codex', codex: 'claude', antigravity: 'claude' };
 
 /**
  * A wait as a person says it: "about 5 days".

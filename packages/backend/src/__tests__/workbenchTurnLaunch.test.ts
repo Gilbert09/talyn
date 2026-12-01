@@ -22,7 +22,7 @@ const instructions = await import('../services/workbenches/instructions.js');
 const skills = await import('../services/workbenches/skillPack.js');
 const sandboxFiles = await import('../services/workbenches/sandboxFiles.js');
 const { FleetRunNotFoundError } = await import('../services/selfHosted/client.js');
-const { addFleetAccount, setFleetAccountUsage } = await import('../services/selfHosted/accounts.js');
+const { addFleetAccount, setFleetAccountUsage, getFleetAccount } = await import('../services/selfHosted/accounts.js');
 const { encryptString } = await import('../services/tokenCrypto.js');
 const { setWorkbenchFleetClientForTests } = await import('../services/workbenches/sandboxRuntime.js');
 const store = await import('../services/workbenches/store.js');
@@ -176,6 +176,24 @@ describe('workbench turn launch', () => {
     await sendMessage('chat', { text: 'go' });
     await settled('idle');
     expect(warn).toHaveBeenCalledWith('[turns] could not record stopped subagents', expect.objectContaining({ chatId: 'chat', turn: 1 }));
+  });
+
+  it.each(['stderr', 'result'] as const)('records Antigravity rejection from %s and stops the turn', async (channel) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+    const account = await addFleetAccount('ws', { kind: 'gemini_key', credential: { keyEnc: encryptString('google-key') } });
+    await testDb.db.update(workbenches).set({ agent: 'antigravity', model: 'gemini-4-hydrogen-low', settings: { autoCreatePr: false } }).where(eq(workbenches.id, 'wb'));
+    await testDb.db.update(workbenchChats).set({ agent: 'antigravity', model: 'gemini-4-hydrogen-low' }).where(eq(workbenchChats.id, 'chat'));
+    const normal = fleet.handler;
+    fleet.handler = (script) => script.startsWith('agy ')
+      ? channel === 'stderr' ? { stderr: 'Authentication required. Please visit the URL to log in:', exitCode: 1 }
+        : { stdout: [JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'authentication failed or timed out' } })], exitCode: 1 }
+      : normal!(script);
+    await sendMessage('chat', { text: 'Continue' });
+    await settled('error');
+    expect((await getFleetAccount(account.id))?.reauthRequiredAt).toBeTruthy();
+    const chat = await store.getChat('chat');
+    expect([chat?.statusMessage, chat?.resumeReason].join(' ')).toContain('Reconnect needed');
+    expect(fleet.execs.some((entry) => entry.script.startsWith('agy ') && entry.script.includes('--dangerously-skip-permissions'))).toBe(true);
   });
 
   it('parks a turn when Claude returns the reported 429', async () => {

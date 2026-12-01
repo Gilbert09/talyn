@@ -481,6 +481,7 @@ describe('featuresForUser', () => {
     // to DRAW, which is a question about the person at the screen — every route
     // gates again on the workspace owner.
     expect(Object.keys(features).sort()).toEqual([
+      'antigravity',
       'issueRules',
       'loops',
       'mcpServers',
@@ -508,7 +509,7 @@ describe('featuresForUser', () => {
   it('reflects the kill switch, so the UI stops drawing what the routes refuse', async () => {
     process.env.WORKFLOWS_ENABLED = 'false';
     expect(await featuresForUser(SUBJECT)).toEqual({
-      sessionSubagents: true,
+      antigravity: false,      sessionSubagents: true,
       workflows: false,
       loops: false,
       mcpServers: false,
@@ -541,7 +542,7 @@ describe('featuresForUser', () => {
     // Teams stays OFF because it offers a checkout. posthogCodeRetired stays
     // ON, so an outage never offers a retired provider again.
     expect(await featuresForUser(SUBJECT)).toEqual({
-      sessionSubagents: true,
+      antigravity: false,      sessionSubagents: true,
       workflows: true,
       loops: false,
       mcpServers: false,

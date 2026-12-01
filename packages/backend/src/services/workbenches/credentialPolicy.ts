@@ -7,7 +7,7 @@ import type { WorkbenchRow } from './store.js';
 
 export function validateAgentModel(agent: string, model: unknown): void {
   if (typeof model !== 'string' || !model.trim()) return;
-  if (fleetProviderForModel(model.trim()) !== (agent === 'codex' ? 'openai' : 'anthropic')) {
+  if (fleetProviderForModel(model.trim()) !== (agent === 'antigravity' ? 'google' : agent === 'codex' ? 'openai' : 'anthropic')) {
     throw new WorkbenchError('The model must match this chat\'s agent.', 400, 'model_wrong_agent');
   }
 }
@@ -25,14 +25,14 @@ export async function recordSandboxAgents(row: WorkbenchRow, sandboxId: string, 
 
 export function sandboxAgents(row: WorkbenchRow, sandboxId = row.sandboxId): FleetAgent[] {
   const saved = (row.settings as Record<string, unknown> | null)?.sandboxAgents as Record<string, FleetAgent[]> | undefined;
-  return (sandboxId && saved?.[sandboxId]) || [row.agent === 'codex' ? 'codex' : 'claude'];
+  return (sandboxId && saved?.[sandboxId]) || [row.agent === 'antigravity' ? 'antigravity' : row.agent === 'codex' ? 'codex' : 'claude'];
 }
 
 export function assertSandboxAgent(row: WorkbenchRow, agent: FleetAgent): void {
   const allowed = sandboxAgents(row);
   if (allowed.includes(agent)) return;
-  const original = allowed.includes('codex') ? 'Codex' : 'Claude';
-  const requested = agent === 'codex' ? 'Codex' : 'Claude';
+  const original = allowed.includes('antigravity') ? 'Antigravity' : allowed.includes('codex') ? 'Codex' : 'Claude';
+  const requested = agent === 'antigravity' ? 'Antigravity' : agent === 'codex' ? 'Codex' : 'Claude';
   throw new WorkbenchError(
     row.kind === 'thread'
       ? `This thread's sandbox runs only ${original}. Start a new thread to use ${requested}, or switch back to ${original}.`

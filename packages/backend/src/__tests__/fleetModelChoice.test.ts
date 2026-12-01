@@ -85,7 +85,7 @@ describe('fleet model choice', () => {
   it('pins every offered model to its vendor', () => {
     for (const m of FLEET_MODELS) {
       expect(fleetProviderForModel(m.id)).toBe(m.provider);
-      expect(fleetAgentForModel(m.id)).toBe(m.provider === 'openai' ? 'codex' : 'claude');
+      expect(fleetAgentForModel(m.id)).toBe(m.provider === 'google' ? 'antigravity' : m.provider === 'openai' ? 'codex' : 'claude');
     }
     expect(fleetProviderForModel('gpt-5.1-codex')).toBe('openai');
     // An id this build has never heard of answers Anthropic — the back-compat

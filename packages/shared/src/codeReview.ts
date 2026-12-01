@@ -1,3 +1,4 @@
+import { fleetProviderForModel, ANTIGRAVITY_SESSIONS_ONLY } from './index.js';
 import { parseSkillKey } from './skills.js';
 import type { WorkbenchStatus } from './workbench.js';
 
@@ -1770,6 +1771,9 @@ export class CodeReviewRequestError extends Error {}
  */
 export function validateCodeReviewStart(input: unknown): CodeReviewStartInput {
   const raw = (input ?? {}) as Record<string, unknown>;
+  if (raw.agent === 'antigravity' || (typeof raw.model === 'string' && fleetProviderForModel(raw.model) === 'google')) {
+    throw new CodeReviewRequestError(ANTIGRAVITY_SESSIONS_ONLY);
+  }
   if (raw.preset !== undefined && !isCodeReviewPreset(raw.preset)) {
     throw new CodeReviewRequestError(
       `"${String(raw.preset)}" is not a review depth. Pick one of: ${CODE_REVIEW_PRESETS.join(', ')}.`

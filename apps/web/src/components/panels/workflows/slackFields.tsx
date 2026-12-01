@@ -225,7 +225,7 @@ export function StartSessionInput({ action, onChange, integration }: {
       <Select className="mt-1 block" value={action.model ?? ''} onChange={(e) => onChange({ ...action, model: e.target.value || undefined })}>
         <option value="">Workspace default</option>
         {action.model && !FLEET_MODELS.some((model) => model.id === action.model) && <option value={action.model}>{action.model}</option>}
-        {FLEET_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+        {FLEET_MODELS.filter((model) => model.provider !== 'google').map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
       </Select>
     </label>
     {action.type === 'start_session' && <RuleSpaceSelect action={action} onChange={onChange} />}

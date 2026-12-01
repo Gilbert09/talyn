@@ -580,6 +580,7 @@ describe('fleet accounts on a running run', () => {
         anthropicKey: 'tok-B',
         repo: 'acme/widgets',
         integrations: { linear: 'mcp-secret' },
+        policy: { credentials: { google: 'none' } },
       });
       const stored = (await getWorkbench('wb1'))!;
       // Only the one key is written: the user's own settings stay.
@@ -597,6 +598,7 @@ describe('fleet accounts on a running run', () => {
         openaiKey: 'tok-D',
         repo: 'acme/widgets',
         integrations: { linear: 'mcp-secret' },
+        policy: { credentials: { google: 'none' } },
       });
       expect(runtime.workbenchFleetAccountId(row)).toBe(d.id);
       expect(runtime.workbenchFleetAccountId((await getWorkbench('wb1'))!)).toBe(d.id);

@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   BUNDLED_FLEET_MODELS,
   DEFAULT_FLEET_CODEX_MODEL_ID,
+  DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID,
   DEFAULT_FLEET_MODEL_ID,
   FLEET_MODELS,
   RETIRED_FLEET_MODELS,
@@ -39,7 +40,7 @@ const served = (): FleetModelCatalog => ({
     model({ id: 'gpt-7-nova', label: 'GPT-7 Nova', provider: 'openai', tier: 'flagship' }),
     model({ id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', provider: 'openai', tier: 'fast' }),
   ],
-  defaults: { claude: 'claude-sonnet-5-5', codex: 'gpt-6.1-terra' },
+  defaults: { claude: 'claude-sonnet-5-5', codex: 'gpt-6.1-terra', antigravity: DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID },
   retired: { 'gpt-6-astra': 'gpt-7-nova' },
 });
 
@@ -54,7 +55,7 @@ describe('parseFleetModelCatalog', () => {
     ['no models', { defaults: {} }],
     ['models not an array', { models: {} }],
     ['an empty list', { models: [] }],
-    ['only bad entries', { models: [{ id: 'x' }, null, 3, { id: 'y', label: 'Y', provider: 'google', tier: 'fast' }] }],
+    ['only bad entries', { models: [{ id: 'x' }, null, 3, { id: 'y', label: 'Y', provider: 'future-vendor', tier: 'fast' }] }],
   ])('refuses %s', (_name, value) => {
     expect(parseFleetModelCatalog(value)).toBeNull();
   });
@@ -64,7 +65,7 @@ describe('parseFleetModelCatalog', () => {
   });
 
   it.each([
-    ['an unknown provider', { id: 'gemini-9', label: 'Gemini', provider: 'google', tier: 'fast' }],
+    ['an unknown provider', { id: 'gemini-9', label: 'Gemini', provider: 'future-vendor', tier: 'fast' }],
     ['no id', { label: 'No id', provider: 'anthropic', tier: 'fast' }],
     ['an empty id', { id: '  ', label: 'Blank', provider: 'anthropic', tier: 'fast' }],
     ['no label', { id: 'claude-x', provider: 'anthropic', tier: 'fast' }],
@@ -89,14 +90,14 @@ describe('parseFleetModelCatalog', () => {
     ['a default of the wrong vendor', { claude: 'gpt-7-nova', codex: 'claude-next-6' }, { claude: 'claude-sonnet-5-5', codex: 'gpt-6.1-terra' }],
     ['a default that is not listed', { claude: 'claude-gone', codex: 42 }, { claude: 'claude-sonnet-5-5', codex: 'gpt-6.1-terra' }],
   ])('picks each agent default from %s', (_name, defaults, expected) => {
-    expect(parseFleetModelCatalog({ ...served(), defaults })?.defaults).toEqual(expected);
+    expect(parseFleetModelCatalog({ ...served(), defaults })?.defaults).toEqual({ ...expected, antigravity: DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID });
   });
 
   it("falls back to the vendor's first model when the bundled default is not listed", () => {
     const parsed = parseFleetModelCatalog({
       models: [model({ id: 'claude-next-6' }), model({ id: 'gpt-7-nova', provider: 'openai' })],
     });
-    expect(parsed?.defaults).toEqual({ claude: 'claude-next-6', codex: 'gpt-7-nova' });
+    expect(parsed?.defaults).toEqual({ claude: 'claude-next-6', codex: 'gpt-7-nova', antigravity: DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID });
   });
 
   it('keeps the bundled default for a vendor with no model at all', () => {

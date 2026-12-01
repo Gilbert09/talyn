@@ -1,3 +1,5 @@
+import { ANTIGRAVITY_SESSIONS_ONLY } from '@talyn/shared';
+import { requireAntigravity } from './antigravityAccess.js';
 import { and, eq } from 'drizzle-orm';
 import {
   fleetProviderForModel,
@@ -179,7 +181,7 @@ export interface SandboxRunHandle {
   /** The fleet's own record of the box, as returned by the create. */
   sandbox: FleetSandbox;
   /** Which LLM API this run is spending, which decides its egress route table. */
-  provider: 'anthropic' | 'openai';
+  provider: 'anthropic' | 'openai' | 'google';
   /** The model actually dispatched, after the ladder, the catalogue and any swap. */
   model: string;
   endpoint: string;
@@ -312,10 +314,11 @@ const DISPATCH_UNCERTAIN_DELAY_MS = 2_000;
  * sends people to the settings screen when switching models would have done.
  */
 function missingCredentialError(
-  provider: 'anthropic' | 'openai',
+  provider: 'anthropic' | 'openai' | 'google',
   model: string,
   creds: { claudeToken?: string; openaiKey?: string },
 ): string {
+  if (provider === 'google') return 'Connect Google Antigravity or a Gemini API key in Settings to run this session.';
   const needed = provider === 'openai' ? 'Codex (ChatGPT) subscription' : 'Claude subscription';
   const other = provider === 'openai' ? 'Claude' : 'Codex';
   const otherConnected = provider === 'openai' ? Boolean(creds.claudeToken) : Boolean(creds.openaiKey);
@@ -366,7 +369,7 @@ export interface SandboxCreateBodySpec {
   id: string;
   workspaceId: string;
   /** Which LLM API the box is wired to. Decides its egress route table. */
-  provider: 'anthropic' | 'openai';
+  provider: 'anthropic' | 'openai' | 'google';
   /** Named in the refusal when the vendor's credential is missing. */
   model: string;
   creds: SelfHostedCredentials;
@@ -430,8 +433,12 @@ export async function buildSandboxCreateBody(
   // Refusing is also the more useful answer. "Connect Codex" is something the
   // user can act on; a run that silently spends somebody else's subscription
   // is something nobody finds out about.
-  const agentKey = provider === 'openai' ? creds.openaiKey : creds.claudeToken;
-  if (!agentKey) {
+  if (provider === 'google') {
+    if (spec.task) return { ok: false, error: ANTIGRAVITY_SESSIONS_ONLY };
+    await requireAntigravity(spec.workspaceId);
+  }
+  const agentKey = provider === 'google' ? creds.googleKey : provider === 'openai' ? creds.openaiKey : creds.claudeToken;
+  if (!agentKey && !(provider === 'google' && creds.googleState)) {
     return { ok: false, error: missingCredentialError(provider, spec.model, creds) };
   }
 
@@ -446,7 +453,8 @@ export async function buildSandboxCreateBody(
   ];
 
   const policy = await sandboxPolicyForWorkspace(spec.workspaceId, {
-    credentials: provider === 'openai' ? { anthropic: 'none' } : { openai: 'none' },
+    credentials: provider === 'google' ? { anthropic: 'none', openai: 'none' }
+      : provider === 'openai' ? { anthropic: 'none', google: 'none' } : { openai: 'none', google: 'none' },
     // Private routes are additive. Public internet keeps the existing mode.
     ...(spec.internetAccess === true ? { egress: { mode: 'open' as const } } : {}),
   });
@@ -466,7 +474,8 @@ export async function buildSandboxCreateBody(
     ...(!spec.task && spec.repo && spec.baseBranch ? { baseBranch: spec.baseBranch } : {}),
     githubToken: spec.githubToken,
     // The credential for this dispatch's vendor, and only that one.
-    ...(provider === 'openai' ? { openaiKey: agentKey } : { anthropicKey: agentKey }),
+    ...(provider === 'google' ? { googleState: creds.googleState, googleKey: creds.googleKey }
+      : provider === 'openai' ? { openaiKey: agentKey } : { anthropicKey: agentKey }),
     // SUPPRESS THE OTHER VENDOR, which is what makes the custody door
     // structurally shut rather than shut by our remembering to fill a field.
     //
@@ -515,6 +524,7 @@ export function withGithubReadAllRepos(body: CreateSandboxInput): CreateSandboxI
  * without a microVM ever being booted.
  */
 export async function dispatchSandboxRun(spec: SandboxRunSpec): Promise<SandboxRunResult> {
+  if (fleetProviderForModel(spec.model) === 'google') return { ok: false, error: ANTIGRAVITY_SESSIONS_ONLY };
   const resolved = await resolveSandboxCredentials(spec.workspaceId);
   if (!resolved.ok) return resolved;
   const { creds, githubToken } = resolved;
@@ -560,6 +570,7 @@ export async function dispatchSandboxRun(spec: SandboxRunSpec): Promise<SandboxR
     // the call site, so the credential-aware rung above still decides the VENDOR
     // — escalating before it would send a Codex-only workspace at a Claude model
     // and get it refused for a key it was never asked for.
+    if (fleetProviderForModel(resolvedModel) === 'google') return { ok: false, error: ANTIGRAVITY_SESSIONS_ONLY };
     const tiered =
       spec.modelTier === 'top' ? topFleetModelForModel(resolvedModel) : resolvedModel;
 

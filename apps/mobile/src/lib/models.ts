@@ -23,7 +23,7 @@ export function agentLabel(agent: string | null | undefined): string {
  * An id outside the catalogue is made readable rather than shown raw.
  */
 export function modelLabel(model: string | null | undefined, agent?: string | null): string {
-  const id = model || (agent === 'codex' || agent === 'claude' ? defaultFleetModelForAgent(agent) : '');
+  const id = model || (agent === 'codex' || agent === 'claude' || agent === 'antigravity' ? defaultFleetModelForAgent(agent) : '');
   if (!id) return '';
   const known = knownLabel(id) ?? knownLabel(resolveFleetModel(id));
   if (known) return known;

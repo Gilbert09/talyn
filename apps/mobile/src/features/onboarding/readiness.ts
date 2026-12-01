@@ -11,8 +11,8 @@ export interface ReadinessRow {
   fix: ReadinessFix | null;
 }
 
-const AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
-const AGENTS: WorkbenchAgent[] = ['claude', 'codex'];
+const AGENT_NAMES: Record<WorkbenchAgent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const AGENTS: WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
 const FIXES: Record<string, ReadinessFix> = { agent_not_connected: 'connect', agent_reauth_required: 'reauth' };
 
 interface Choice { available: boolean; reason?: string; fix: ReadinessFix | null }

@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_SESSIONS_ONLY } from '@talyn/shared';
 import {
   boxRefusalReason,
   fleetAgentForModel,
@@ -76,6 +77,7 @@ async function resolveTarget(
   loop: DueLoop,
   runId: string
 ): Promise<{ model: string } | DispatchOutcome> {
+  if (fleetAgentForModel(loop.model) === 'antigravity') return refuse(runId, 'failed', 'sessions_only', ANTIGRAVITY_SESSIONS_ONLY);
   if (!(await workspaceMayUseLoops(loop.workspaceId))) {
     return refuse(
       runId,

@@ -23,6 +23,9 @@ const VALID: LoopInput = {
 const withField = (patch: Partial<LoopInput>): LoopInput => ({ ...VALID, ...patch });
 
 describe('validateLoop', () => {
+  it('refuses Antigravity schedules', () => {
+    expect(() => validateLoop(withField({ model: 'gemini-4-hydrogen-low' }))).toThrow('sessions only');
+  });
   it('accepts a complete loop and fills the defaults', () => {
     const out = validateLoop(VALID);
     expect(out.enabled).toBe(true);

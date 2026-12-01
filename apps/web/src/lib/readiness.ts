@@ -33,6 +33,7 @@ const CONNECT_CODES: Record<string, Choice['connect']> = {
 };
 
 const AGENT_NAMES: Record<WorkbenchAgent, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude Code',
   codex: 'Codex',
 };
@@ -43,6 +44,7 @@ export function agentChoice(readiness: ReadinessState, agent: WorkbenchAgent): C
   if (!sandbox.ok)
     return { available: false, reason: sandbox.reasons[0]?.message ?? 'Cloud sessions are unavailable' };
   const entry = sandbox.agents?.[agent];
+  if (agent === 'antigravity' && !entry) return { available: false, reason: 'Antigravity is not available.' };
   if (entry && !entry.ok)
     return {
       available: false,

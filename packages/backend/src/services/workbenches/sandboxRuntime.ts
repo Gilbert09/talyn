@@ -1,5 +1,7 @@
+import { antigravityStateHash } from '../selfHosted/antigravityLogin.js';
+import { requireAntigravity } from '../selfHosted/antigravityAccess.js';
 import { isHeldBack } from '../selfHosted/exhaustedQuota.js';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import {
   applyWorkbenchScriptOverrides,
   BOX_LAYER_FILE,
@@ -18,6 +20,7 @@ import {
 } from '@talyn/shared';
 import { getPoolDbClient } from '../../db/client.js';
 import {
+  workbenchChats,
   users as usersTable,
   workbenches as workbenchesTable,
   workspaces as workspacesTable,
@@ -143,8 +146,8 @@ export function repoDirFor(row: Pick<WorkbenchRow, 'repoFullName'> & { kind?: st
   return `${SANDBOX_WORK_ROOT}/${name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
 }
 
-export function providerForAgent(agent: string): 'anthropic' | 'openai' {
-  return agent === 'codex' ? 'openai' : 'anthropic';
+export function providerForAgent(agent: string): 'anthropic' | 'openai' | 'google' {
+  return agent === 'antigravity' ? 'google' : agent === 'codex' ? 'openai' : 'anthropic';
 }
 
 /** The variables every script and turn in this workbench gets. */
@@ -1142,7 +1145,7 @@ export function workbenchFleetAccountId(
   const settings = row.settings as Record<string, unknown> | null | undefined;
   if (payerUserId) {
     const byPayer = settings?.payerFleetAccounts as Record<string, Record<string, unknown> | undefined> | undefined;
-    const value = byPayer?.[payerUserId]?.[agent ?? (row.agent === 'codex' ? 'codex' : 'claude')];
+    const value = byPayer?.[payerUserId]?.[agent ?? (row.agent === 'antigravity' ? 'antigravity' : row.agent === 'codex' ? 'codex' : 'claude')];
     return typeof value === 'string' && value ? value : undefined;
   }
   const value = agent && agent !== row.agent ? settings?.[`${agent}FleetAccountId`] : settings?.fleetAccountId;
@@ -1157,7 +1160,7 @@ export async function setWorkbenchFleetAccount(
   payerUserId?: string | null,
 ): Promise<void> {
   if (payerUserId) {
-    const vendor = agent ?? (row.agent === 'codex' ? 'codex' : 'claude');
+    const vendor = agent ?? (row.agent === 'antigravity' ? 'antigravity' : row.agent === 'codex' ? 'codex' : 'claude');
     const current = workbenchSettings(row).payerFleetAccounts as Record<string, Record<string, string>> | undefined;
     await getPoolDbClient()
       .update(workbenchesTable)
@@ -1227,11 +1230,26 @@ async function resolvePayer(row: Pick<WorkbenchRow, 'id'>, payer: TurnPayerRef |
 }
 
 function agentOf(row: Pick<WorkbenchRow, 'agent'>): FleetAgent {
-  return providerForAgent(row.agent) === 'openai' ? 'codex' : 'claude';
+  return row.agent === 'antigravity' ? 'antigravity' : row.agent === 'codex' ? 'codex' : 'claude';
+}
+
+export function sandboxCredentialAgent(row: WorkbenchRow): FleetAgent {
+  const saved = workbenchSettings(row).sandboxCredential as { sandboxId?: string; agent?: FleetAgent } | undefined;
+  return saved?.sandboxId === row.sandboxId && saved.agent ? saved.agent : agentOf(row);
+}
+
+export async function recordSandboxCredential(
+  row: WorkbenchRow, sandboxId: string, agent: FleetAgent, creds: Pick<FleetSandboxCredentials, 'googleState'>, accountId?: string,
+): Promise<void> {
+  const saved = { sandboxId, agent, accountId, ...(creds.googleState ? { googleStateHash: antigravityStateHash(creds.googleState) } : {}) };
+  await getPoolDbClient().update(workbenchesTable).set({
+    settings: sql`COALESCE(${workbenchesTable.settings}, '{}'::jsonb) || jsonb_build_object('sandboxCredential', ${JSON.stringify(saved)}::jsonb)`,
+  }).where(eq(workbenchesTable.id, row.id));
+  row.settings = { ...row.settings, sandboxCredential: saved } as WorkbenchRow['settings'];
 }
 
 /**
- * Refresh both vendor keys. Refuse if the turn's agent has no usable key.
+ * Send the turn's vendor credential. Refuse if that agent has no usable credential.
  * `payer` absent means the owner: only a teammate's own turn names a payer, so
  * an owner or Talyn action never runs on a teammate's credentials.
  */
@@ -1240,11 +1258,20 @@ export async function refreshSandboxCredentials(
   opts: SessionCredentialOptions = {},
 ): Promise<{ accountId: string | null; note: string | null }> {
   const sandboxId = requireSandbox(row);
-  const agent = opts.agent ?? agentOf(row);
+  const agent = opts.agent ?? sandboxCredentialAgent(row);
   assertSandboxAgent(row, agent);
+  // Only an Antigravity box is exclusive: Claude and Codex share one box.
+  const [other] = await getPoolDbClient().select({ id: workbenchChats.id }).from(workbenchChats)
+    .where(and(
+      eq(workbenchChats.workbenchId, row.id),
+      eq(workbenchChats.status, 'running'),
+      ne(workbenchChats.agent, agent),
+      agent === 'antigravity' ? undefined : eq(workbenchChats.agent, 'antigravity'),
+    )).limit(1);
+  if (other) throw new WorkbenchError('Another agent is running in this sandbox. Wait for that turn to finish.', 409, 'credentials_unavailable');
   const { creds, credentials, model, payer } = await sandboxCredentialSet(row, { ...opts, payer: opts.payer ?? null });
   const credential = credentials[agent];
-  if (!credential?.token) throw await missingSessionCredential(payer?.workspaceId ?? row.workspaceId, agent, { payer: Boolean(payer), model });
+  if (!credential) throw await missingSessionCredential(payer?.workspaceId ?? row.workspaceId, agent, { payer: Boolean(payer), model });
   const recorded = workbenchFleetAccountId(row, agent, payer?.userId);
   const client = await fleetClientFor(row.workspaceId, row.fleetHost);
   await withLostRecovery(row, () => client.setSandboxCredentials(sandboxId, creds));
@@ -1263,16 +1290,17 @@ export async function refreshSandboxCredentials(
       }
     }
   }
+  if (agent === 'antigravity') await recordSandboxCredential(row, sandboxId, agent, creds, credential.accountId);
   return { accountId: credential.accountId ?? null, note };
 }
 
-/** Resolve both vendors with the same account rules used for a turn. */
+/** Resolve the selected vendor with the account rules for a turn. */
 export async function workbenchAgentCredentials(
   row: WorkbenchRow,
   opts: SessionCredentialOptions = {},
 ) {
-  const selectedAgent = opts.agent ?? agentOf(row);
-  // A teammate's turn takes both vendors from the teammate's workspace only.
+  const selectedAgent = opts.agent ?? sandboxCredentialAgent(row);
+  // A teammate's turn uses the teammate's workspace.
   const payer = opts.payer ?? null;
   const workspaceId = payer?.workspaceId ?? row.workspaceId;
   const accounts = await listFleetAccounts(workspaceId);
@@ -1284,21 +1312,26 @@ export async function workbenchAgentCredentials(
     switchWhenOver: true,
     avoidAccountIds: [...unavailable, ...(agent === selectedAgent ? opts.avoidAccountIds ?? [] : [])],
   });
-  const [claude, codex] = await Promise.all([resolve('claude'), resolve('codex')]);
-  if (!claude?.token && !codex?.token) {
+  if (selectedAgent === 'antigravity') await requireAntigravity(workspaceId);
+  // Claude and Codex travel together, so a chat can switch between them. An
+  // Antigravity box carries its own credential only.
+  const google = selectedAgent === 'antigravity';
+  const [claude, codex] = google ? [null, null] : await Promise.all([resolve('claude'), resolve('codex')]);
+  const antigravity = google ? await resolve('antigravity') : null;
+  if (!claude && !codex && !antigravity) {
     throw await missingSessionCredential(workspaceId, selectedAgent, {
       payer: Boolean(payer),
       model: opts.model ?? (selectedAgent === row.agent ? row.model ?? undefined : undefined),
     });
   }
-  return { claude, codex };
+  return { claude, codex, antigravity };
 }
 
 /**
  * A push replaces the full set, including the other vendor and MCP secrets.
  *
  * During a teammate's turn every part comes from the payer's workspace: the
- * GitHub token, both agent keys and the MCP secrets. None of the owner's is in
+ * GitHub token, the selected vendor credential, and the MCP secrets. None of the owner's is in
  * the set, and the owner's session token for Talyn's own server is replaced by
  * one that opens nothing. `payer` absent reads the box's current payer, so a
  * host pull between turns answers with the latest turn's set.
@@ -1327,6 +1360,8 @@ export async function sandboxCredentialSet(
     : await workbenchIntegrationSecrets(row);
   const creds: FleetSandboxCredentials = {
     githubToken,
+    ...(credentials.antigravity ? { googleState: credentials.antigravity.googleState, googleKey: credentials.antigravity.googleKey } : {}),
+    policy: { credentials: credentials.antigravity ? { anthropic: 'none', openai: 'none' } : { google: 'none' } },
     ...(credentials.claude?.token ? { anthropicKey: credentials.claude.token } : {}),
     ...(credentials.codex?.token ? { openaiKey: credentials.codex.token } : {}),
     ...(row.repoFullName ? { repo: row.repoFullName } : {}),
@@ -1338,7 +1373,10 @@ export async function sandboxCredentialSet(
 export async function pushSessionCredentials(row: WorkbenchRow, sandboxId: string, client: FleetClient): Promise<void> {
   const { creds, credentials, payer } = await sandboxCredentialSet(row);
   await client.setSandboxCredentials(sandboxId, creds);
-  for (const agent of ['claude', 'codex'] as const) {
+  if (credentials.antigravity) {
+    await recordSandboxCredential(row, sandboxId, 'antigravity', creds, credentials.antigravity.accountId);
+  }
+  for (const agent of ['claude', 'codex', 'antigravity'] as const) {
     const credential = credentials[agent];
     if (credential?.accountId && credential.accountId !== workbenchFleetAccountId(row, agent, payer?.userId)) {
       await setWorkbenchFleetAccount(row, credential.accountId, agent, payer?.userId);
@@ -1398,7 +1436,7 @@ export async function checkSandboxHotSwap(
   agent: FleetAgent = agentOf(row),
   payerArg?: TurnPayerRef | null,
 ): Promise<string | null> {
-  if (row.runtime !== 'sandbox' || !row.sandboxId) return null;
+  if (row.runtime !== 'sandbox' || !row.sandboxId || agent === 'antigravity') return null;
   // A teammate's turn swaps among the teammate's own accounts.
   const payer = await resolvePayer(row, payerArg);
   const workspaceId = payer?.workspaceId ?? row.workspaceId;

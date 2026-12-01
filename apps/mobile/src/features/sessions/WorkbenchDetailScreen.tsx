@@ -17,7 +17,8 @@ import { useNow } from '../../lib/time';
 import { completeIntent } from '../../navigation/intents';
 import { pullRequestRoute, sessionRoute, threadRoute } from '../../navigation/routes';
 import { useResource } from '../../workflow/hooks';
-import { alternateChatAgent, workbenchKind } from '../../workflow/model';
+import { alternateChatAgents, workbenchKind } from '../../workflow/model';
+import { AGENTS } from '../create/model';
 import { Conversation } from '../chat/Conversation';
 import { queueStateLabel } from '../prs/actions';
 import { isArchived } from './actions';
@@ -154,9 +155,12 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
       onPress: () => setView('jobs') });
     if (session) views.push({ label: 'Find in transcript', icon: VIEW_ICON.find, onPress: findInTranscript });
     const chat = target.chats?.at(-1);
-    const alternate = owns(target) ? alternateChatAgent(target, chat) : undefined;
+    const connected = AGENTS.filter((agent) => readiness.data?.sandbox.agents[agent]?.ok
+      && (agent !== 'antigravity' || features?.antigravity === true));
+    const alternatives = owns(target) ? alternateChatAgents(target, chat, connected.length ? connected : undefined)
+      .filter((agent) => agent !== 'antigravity' || features?.antigravity === true) : [];
     const extra = session ? quickMenuActions(target, row, { offline, busy: quick.busy !== null, run: quick.run }) : [];
-    if (chat && alternate) extra.unshift({
+    if (chat) for (const alternate of alternatives) extra.unshift({
       label: `Switch to ${fleetAgentLabel(alternate)}`,
       icon: { ios: 'arrow.left.arrow.right', android: 'swap_horiz' },
       detail: chat.status === 'running' ? 'This stops the current turn.' : undefined,

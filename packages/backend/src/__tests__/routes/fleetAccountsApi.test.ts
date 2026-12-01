@@ -43,6 +43,15 @@ describe('fleet accounts API', () => {
     await cleanup();
   });
 
+  it.each([false, true])('gates Gemini account creation and listing: %s', async (enabled) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', String(enabled));
+    const added = await api('/selfhosted/accounts', 'POST', { workspaceId: WS, agent: 'antigravity', kind: 'gemini_key', key: 'google-key' });
+    expect(added.status).toBe(enabled ? 201 : 403);
+    const response = await api(`/selfhosted/accounts?workspaceId=${WS}`);
+    const body = await response.json() as { data: FleetAccountsResponse };
+    expect(body.data.accounts.filter((a) => a.agent === 'antigravity')).toHaveLength(enabled ? 1 : 0);
+  });
+
   async function api(path: string, method = 'GET', body?: unknown) {
     const url = new URL(path, 'http://local');
     const idMatch = url.pathname === '/selfhosted/accounts/order'

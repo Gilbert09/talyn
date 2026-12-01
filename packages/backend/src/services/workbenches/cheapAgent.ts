@@ -1,6 +1,6 @@
 import { buildWorkbenchTitleArgv, CLAUDE_SANDBOX_ENV, shellQuote, WORKBENCH_TITLE_TIMEOUT_MS, type FleetAgent } from '@talyn/shared';
 import { sandboxAgents } from './credentialPolicy.js';
-import { runCapture, sandboxScriptEnv, type SandboxExecResult } from './sandboxRuntime.js';
+import { runCapture, sandboxScriptEnv, sandboxCredentialAgent, type SandboxExecResult } from './sandboxRuntime.js';
 import type { WorkbenchRow } from './store.js';
 
 /** `runCapture`'s shape, so a test can answer for the box. */
@@ -20,7 +20,7 @@ export interface CheapAgentOptions {
  * only the other vendor's key.
  */
 export function cheapAgentFor(row: WorkbenchRow, preferred?: FleetAgent): FleetAgent {
-  const wanted = preferred ?? (row.agent === 'codex' ? 'codex' : 'claude');
+  const wanted = preferred ?? sandboxCredentialAgent(row);
   const held = sandboxAgents(row);
   return held.includes(wanted) ? wanted : held[0] ?? wanted;
 }

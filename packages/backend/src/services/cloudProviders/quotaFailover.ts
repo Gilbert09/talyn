@@ -1,3 +1,4 @@
+import { workspaceHasFeature } from '../featureFlags.js';
 import { eq } from 'drizzle-orm';
 import {
   type FleetAgent,
@@ -347,7 +348,7 @@ export type NextHop =
 export async function nextHop(
   workspaceId: string,
   tried: Set<Hop>,
-  opts: { fleetOnly?: boolean; sameAgent?: FleetAgent; model?: string } = {},
+  opts: { fleetOnly?: boolean; sameAgent?: FleetAgent; model?: string; sessions?: boolean } = {},
 ): Promise<NextHop | null> {
   const { connectedAgents, reauthAgents } = await fleetAgentStatus(workspaceId).catch(() => ({
     connectedAgents: [] as FleetAgent[],
@@ -363,6 +364,7 @@ export async function nextHop(
       ? [opts.sameAgent, ...connectedAgents.filter((a) => a !== opts.sameAgent)]
       : connectedAgents;
   for (const agent of order) {
+    if (agent === 'antigravity' && (!opts.sessions || !(await workspaceHasFeature('antigravity', workspaceId)).enabled)) continue;
     if (tried.has(FLEET_HOP(agent))) continue;
     if (reauthAgents.includes(agent)) continue;
     if (held[agent]) continue;

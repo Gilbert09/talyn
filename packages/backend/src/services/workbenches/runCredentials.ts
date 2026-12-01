@@ -7,7 +7,7 @@ import { recordWorkbenchFleetHost, workbenchForCredentials, type WorkbenchRow } 
 /** Every workbench sandbox id starts with this (`sandboxIdFor`). */
 export const WORKBENCH_SANDBOX_PREFIX = 'talyn-wb-';
 
-/** Return both usable vendor keys only to the host that owns this live session box. */
+/** Return the selected vendor credential only to the host that owns this live session box. */
 export async function resolveWorkbenchRunCredentials(host: string, sandboxId: string): Promise<RunCredentialsResult> {
   const row = await workbenchForCredentials(sandboxId);
   if (!row) return { ok: false, reason: 'unknown_run' };
@@ -27,8 +27,8 @@ export async function resolveWorkbenchRunCredentials(host: string, sandboxId: st
 
   try {
     // The set of the box's current payer: the running turn's, else the latest turn's (Teams and Spaces).
-    const { creds, credentials, payer } = await sandboxCredentialSet(row);
-    for (const agent of ['claude', 'codex'] as const) {
+    const { creds, credentials, payer } = await sandboxCredentialSet(target ? { ...row, sandboxId } : row);
+    for (const agent of ['claude', 'codex', 'antigravity'] as const) {
       const credential = credentials[agent];
       if (credential?.accountId && credential.accountId !== workbenchFleetAccountId(row, agent, payer?.userId)) {
         await setWorkbenchFleetAccount(row, credential.accountId, agent, payer?.userId).catch(() => undefined);

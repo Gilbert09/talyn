@@ -37,7 +37,7 @@ export interface TurnFacts {
   /** The model named by the turn's `system/init` event (Claude). */
   initModel: string | null;
   /** The agent that ran the turn, from its `system/init` event. Null: no init event. */
-  initAgent?: 'claude' | 'codex' | null;
+  initAgent?: 'claude' | 'codex' | 'antigravity' | null;
   /**
    * The model Talyn launched the turn with, stamped on its user message. Null:
    * the agent's default. Undefined: a turn from before the stamp.
@@ -108,13 +108,15 @@ const CLAUDE_ALIASES: Record<string, string> = Object.fromEntries(
 );
 
 /** True when `model` is clearly the other vendor's, so it cannot have run on `agent`. */
-function otherVendorModel(agent: 'claude' | 'codex', model: string): boolean {
+function otherVendorModel(agent: 'claude' | 'codex' | 'antigravity', model: string): boolean {
+  if (agent === 'antigravity') return fleetProviderForModel(model) !== 'google';
+  if (fleetProviderForModel(model) === 'google') return true;
   if (agent === 'codex') return /^(claude|sonnet|opus|haiku|fable)\b/i.test(model);
   return /^gpt-/i.test(model) || fleetProviderForModel(model) === 'openai';
 }
 
 /** A configured model as Insights stores it: aliases resolved, other-vendor ids dropped. */
-function configuredModel(agent: 'claude' | 'codex', model: string | null | undefined): string | null {
+function configuredModel(agent: 'claude' | 'codex' | 'antigravity', model: string | null | undefined): string | null {
   const trimmed = model?.trim();
   if (!trimmed || otherVendorModel(agent, trimmed)) return null;
   return agent === 'claude' ? CLAUDE_ALIASES[trimmed.toLowerCase()] ?? trimmed : trimmed;
@@ -126,7 +128,7 @@ function configuredModel(agent: 'claude' | 'codex', model: string | null | undef
  * launcher (`turnModelFor`): the session's model applies only to a chat on
  * the session's agent.
  */
-export function configuredTurnModel(agent: 'claude' | 'codex', chat: ChatFacts, facts: TurnFacts): string | null {
+export function configuredTurnModel(agent: 'claude' | 'codex' | 'antigravity', chat: ChatFacts, facts: TurnFacts): string | null {
   if (facts.turnModel !== undefined) return configuredModel(agent, facts.turnModel);
   return configuredModel(agent, chat.model)
     ?? (chat.sessionAgent === undefined || chat.sessionAgent === agent ? configuredModel(agent, chat.sessionModel) : null);
@@ -237,7 +239,7 @@ export function buildTurnUsageRows(chat: ChatFacts, facts: TurnFacts, previousCo
     });
   };
   // The turn's own init event names its agent; the chat may have switched since.
-  const agent = facts.initAgent ?? (chat.agent === 'codex' ? 'codex' : 'claude');
+  const agent = facts.initAgent ?? (chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude');
   const fallbackModel = (agent === 'codex' ? null : facts.initModel) ?? configuredTurnModel(agent, chat, facts) ?? UNKNOWN_MODEL;
   let agentSteps: number | null = null;
   let resultDurationMs: number | null = null;

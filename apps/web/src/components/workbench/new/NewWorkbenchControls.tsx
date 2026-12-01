@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../../stores/workspace';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, ChevronDown, FolderGit2, GitBranch, GitPullRequest, Layers, Split, X } from 'lucide-react';
 import type { WorkbenchAgent } from '@talyn/shared';
@@ -29,12 +30,13 @@ export type NewWorkbenchSource =
 export const NEW_BRANCH: NewWorkbenchSource = { kind: 'new' };
 
 export const AGENT_LABEL: Record<WorkbenchAgent, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude Code',
   codex: 'Codex',
 };
 
 /** The vendor's short name, for a sentence. */
-const AGENT_NAME: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_NAME: Record<WorkbenchAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 const chipClass =
   'inline-flex h-7 max-w-[16rem] items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
@@ -474,13 +476,14 @@ export function AgentPicker({
   onConnect?: (agent: WorkbenchAgent) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
   const agents = useMemo(
     () =>
-      (['claude', 'codex'] as const).map((a) => ({
+      (['claude', 'codex', ...(antigravity ? ['antigravity' as const] : [])] as const).map((a) => ({
         agent: a,
         choice: choiceFor(a),
       })),
-    [choiceFor],
+    [choiceFor, antigravity],
   );
   return (
     <Popover open={open} onOpenChange={setOpen}>

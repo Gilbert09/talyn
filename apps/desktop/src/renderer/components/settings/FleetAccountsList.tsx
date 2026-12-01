@@ -1,3 +1,4 @@
+import { AntigravityConnect } from './AntigravityConnect';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, RefreshCw, Trash2 } from 'lucide-react';
 import type { FleetAccountView, FleetAgent } from '@talyn/shared';
@@ -240,7 +241,7 @@ export function FleetAccountRow({
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {account.needsReauth && (account.kind === 'claude_oauth' || account.kind === 'codex_oauth') && <Button size="sm" variant="outline" className="h-6" disabled={busy} onClick={() => void reconnect()}>Reconnect</Button>}
-          <Button size="icon" variant="ghost" className="h-6 w-6" title="Refresh usage" aria-label={`Refresh ${account.label} usage`} disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.refreshUsage(account.id))}><RefreshCw className="h-3.5 w-3.5" /></Button>
+          {account.agent !== 'antigravity' && <Button size="icon" variant="ghost" className="h-6 w-6" title="Refresh usage" aria-label={`Refresh ${account.label} usage`} disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.refreshUsage(account.id))}><RefreshCw className="h-3.5 w-3.5" /></Button>}
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move up" aria-label={`Move ${account.label} up`} disabled={busy || index === 0} onClick={() => move(-1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move down" aria-label={`Move ${account.label} down`} disabled={busy || index === ids.length - 1} onClick={() => move(1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Remove" aria-label={`Remove ${account.label}`} disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 className="h-3.5 w-3.5" /></Button>
@@ -251,7 +252,7 @@ export function FleetAccountRow({
         <Button size="sm" className="h-6" disabled={busy || !label.trim()} onClick={saveLabel}>Save</Button>
         <Button size="sm" variant="ghost" className="h-6" disabled={busy} onClick={cancelRename}>{naming ? 'Skip' : 'Cancel'}</Button>
       </div>}
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      {account.agent !== 'antigravity' && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="min-w-0 truncate">
           {account.kind === 'anthropic_key' || account.kind === 'openai_key' ? 'No usage data for API keys'
             : summaryWindow ? `${summaryWindow.label} ${summaryWindow.usedPercent}%${summaryWindow.resetsAt ? ` · ${formatResetAt(summaryWindow.resetsAt)}` : ''}`
@@ -262,8 +263,8 @@ export function FleetAccountRow({
           {usageExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           Usage
         </Button>}
-      </div>
-      {usageExpanded && <div className="space-y-2 pt-1">{windows.map((window) => <UsageWindowRow key={window.key} window={window} switchAtPercent={switchAtPercent} />)}</div>}
+      </div>}
+      {account.agent !== 'antigravity' && usageExpanded && <div className="space-y-2 pt-1">{windows.map((window) => <UsageWindowRow key={window.key} window={window} switchAtPercent={switchAtPercent} />)}</div>}
       {codeStep && <div className="flex gap-2">
         <Input aria-label={`Code for ${account.label}`} value={code} onChange={(e) => setCode(e.target.value)} />
         <Button size="sm" disabled={busy || !code.trim()} onClick={() => void run(async () => { await trackFailure(account.agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, { accountId: account.id })); trackConnected(account.agent, funnel); setCodeStep(false); setCode(''); })}>Finish sign-in</Button>
@@ -288,7 +289,7 @@ export function FleetAccountsList({ agent, workspaceId, accounts, activeId, swit
 }) {
   const ordered = [...accounts].sort((a, b) => a.priority - b.priority);
   const ids = ordered.map((account) => account.id);
-  const agentLabel = agent === 'claude' ? 'Claude' : 'Codex';
+  const agentLabel = agent === 'antigravity' ? 'Antigravity' : agent === 'claude' ? 'Claude' : 'Codex';
   const [adding, setAdding] = useState(false);
   const [namingId, setNamingId] = useState<string | null>(null);
   const [method, setMethod] = useState<'sign_in' | 'key' | null>(null);
@@ -346,6 +347,14 @@ export function FleetAccountsList({ agent, workspaceId, accounts, activeId, swit
       }
     });
   };
+
+  if (agent === 'antigravity') return <div className="space-y-3">
+    {ordered.map((account, index) => <div key={account.id}>
+      <FleetAccountRow account={account} active={activeId === account.id} switchAtPercent={switchAtPercent} index={index} ids={ids} workspaceId={workspaceId} onChanged={onChanged} />
+      {account.needsReauth && account.kind === 'antigravity_login' && <AntigravityConnect workspaceId={workspaceId} accountId={account.id} onChanged={onChanged} />}
+    </div>)}
+    <AntigravityConnect workspaceId={workspaceId} onChanged={onChanged} />
+  </div>;
 
   return <div className="space-y-2">
     <div className="flex items-center gap-2"><FleetAgentMark agent={agent} className="h-4 w-4 rounded-[3px]" /><span className="text-[13px] font-medium">{agentLabel}</span></div>

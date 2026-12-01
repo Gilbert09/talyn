@@ -1,6 +1,7 @@
+import type { PendingAntigravityLogin } from './antigravityLoginStore.js';
 import { v4 as uuid } from 'uuid';
 import { and, eq, sql } from 'drizzle-orm';
-import type { FleetAgent } from '@talyn/shared';
+import type { FleetAgent, GoogleState } from '@talyn/shared';
 import { getDbClient } from '../../db/client.js';
 import { integrations as integrationsTable } from '../../db/schema.js';
 import {
@@ -33,6 +34,7 @@ import {
   type FleetApiKeyCredential,
   type StoredClaudeOAuth,
   type StoredCodexOAuth,
+  type StoredAntigravityLogin,
 } from './accounts.js';
 import { pickFleetHost } from '../fleetHosts.js';
 
@@ -90,6 +92,7 @@ export interface ExhaustedQuotaRecord {
  * `claudePendingAuth` is still live.
  */
 interface SelfHostedIntegrationConfig {
+  antigravityLogin?: PendingAntigravityLogin;
   /**
    * The workspace's Claude SUBSCRIPTION credential, signed in through OAuth and
    * refreshed in place — see `claudeOauth.ts`.
@@ -180,6 +183,9 @@ interface SelfHostedIntegrationConfig {
  * so a blank here would silently spend somebody else's subscription.
  */
 export interface SelfHostedCredentials {
+  googleState?: GoogleState;
+  googleKey?: string;
+  antigravityAccountId?: string;
   /** `sk-ant-oat…` (OAuth) or `sk-ant-api…` (Console key) — the fleet's
    *  credential proxy accepts either and picks the right auth header. */
   claudeToken?: string;
@@ -455,6 +461,8 @@ export { readSelfHostedConfig, patchSelfHostedConfig };
 
 /** What `getSelfHostedCredentials` may be told about which accounts to use. */
 export interface SelfHostedCredentialOptions {
+  antigravityAccountId?: string;
+  agent?: FleetAgent;
   /** Try this Claude account first (a running task's pinned account). */
   claudeAccountId?: string;
   /** Try this Codex account first. */
@@ -489,19 +497,27 @@ export async function getSelfHostedCredentials(
 
   const claude = await resolveAgentToken(
     orderFleetAccounts(
-      accounts.filter((a) => a.agent === 'claude'),
+      accounts.filter((a) => a.agent === 'claude' && (!opts.agent || opts.agent === a.agent)),
       { preferId: opts.claudeAccountId, usable: opts.accountFilter },
     ),
   );
   const codex = await resolveAgentToken(
     orderFleetAccounts(
-      accounts.filter((a) => a.agent === 'codex'),
+      accounts.filter((a) => a.agent === 'codex' && (!opts.agent || opts.agent === a.agent)),
       { preferId: opts.codexAccountId, usable: opts.accountFilter },
     ),
   );
-  if (!claude && !codex) return null;
+  const google = orderFleetAccounts(accounts.filter((a) => a.agent === 'antigravity' && !a.reauthRequiredAt && (!opts.agent || opts.agent === a.agent)), {
+    preferId: opts.antigravityAccountId, usable: opts.accountFilter,
+  })[0];
+  const googleFields = google?.kind === 'antigravity_login'
+    ? { googleState: JSON.parse(decryptString((google.credential as StoredAntigravityLogin).stateEnc)) as GoogleState }
+    : google ? { googleKey: readEnc((google.credential as FleetApiKeyCredential).keyEnc, 'Gemini key') ?? undefined } : {};
+  if (!claude && !codex && !google) return null;
 
   return {
+    ...googleFields,
+    ...(google ? { antigravityAccountId: google.id } : {}),
     ...(claude ? { claudeToken: claude.token, claudeAccountId: claude.accountId } : {}),
     ...(codex ? { openaiKey: codex.token, codexAccountId: codex.accountId } : {}),
   };
@@ -584,9 +600,8 @@ export interface FleetTarget {
  * "you have not set this up" and "your hardware is down" need different
  * answers, and collapsing them into one silent null gives neither.
  */
-export async function resolveFleetTarget(workspaceId: string): Promise<FleetTarget | null> {
-  const creds = await getSelfHostedCredentials(workspaceId);
-  if (!creds) return null;
+export async function resolveFleetTarget(workspaceId: string, opts: { login?: boolean } = {}): Promise<FleetTarget | null> {
+  if (!opts.login && (await listFleetAccounts(workspaceId)).length === 0) return null;
 
   // Deliberately thrown, not returned as null: a missing deployment token is
   // an operator error and every workspace hits it identically. Reporting it as
@@ -734,17 +749,17 @@ export async function storeSelfHostedCredentials(
  * never set it up.
  */
 export interface FleetAgentStatus {
-  connectedAgents: ('claude' | 'codex')[];
-  reauthAgents: ('claude' | 'codex')[];
-  reauthAccounts?: { id: string; label: string; agent: 'claude' | 'codex' }[];
+  connectedAgents: FleetAgent[];
+  reauthAgents: FleetAgent[];
+  reauthAccounts?: { id: string; label: string; agent: FleetAgent }[];
 }
 
 export async function fleetAgentStatus(workspaceId: string, listed?: FleetAccount[]): Promise<FleetAgentStatus> {
   const accounts = listed ?? await listFleetAccounts(workspaceId);
-  const connectedAgents: ('claude' | 'codex')[] = [];
-  const reauthAgents: ('claude' | 'codex')[] = [];
+  const connectedAgents: FleetAgent[] = [];
+  const reauthAgents: FleetAgent[] = [];
   const reauthAccounts = accounts.filter((a) => a.reauthRequiredAt).map(({ id, label, agent }) => ({ id, label, agent }));
-  for (const agent of Object.keys(FLEET_ACCOUNT_KINDS) as ('claude' | 'codex')[]) {
+  for (const agent of Object.keys(FLEET_ACCOUNT_KINDS) as FleetAgent[]) {
     const own = accounts.filter((a) => a.agent === agent);
     if (own.length === 0) continue;
     connectedAgents.push(agent);

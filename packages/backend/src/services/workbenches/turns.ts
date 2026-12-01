@@ -1,3 +1,7 @@
+import { currentBoxPayer } from './store.js';
+import { captureAntigravityState } from '../selfHosted/antigravityLogin.js';
+import { setFleetAccountReauth } from '../selfHosted/accounts.js';
+import { antigravityAuthenticationRequired, buildAntigravityArgv } from '@talyn/shared';
 import { cancelLimitResume, chatLimitAgent, handleChatLimit } from './limitResume.js';
 import { autoResumeEnabled, chatOutageAgent } from './outageResume.js';
 import { assertSandboxAgent, validateAgentModel } from './credentialPolicy.js';
@@ -369,7 +373,7 @@ export async function sendMessage(
   if (wb.status !== 'ready' && !workbenchQueuesMessages(wb.status as WorkbenchStatus)) throw notReadyError(wb.status);
   const message = { ...normaliseMessage(input), queuedAt: receivedAt };
   validateAgentModel(chat.agent, turnModelFor(message, chat, wb));
-  if (wb.status === 'ready') assertSandboxAgent(wb, chat.agent === 'codex' ? 'codex' : 'claude');
+  if (wb.status === 'ready') assertSandboxAgent(wb, chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude');
   // Never from a request body: only Talyn's own callers write a Talyn message.
   if (opts.origin === 'talyn') message.origin = 'talyn';
   if (opts.origin === 'talyn' && opts.trigger) message.trigger = opts.trigger;
@@ -910,7 +914,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
     await meterWorkbenchAwake(wb, { payer });
     if (live.cancelRequested) return cancelledOutcome(events);
     const turnModel = turnModelFor(message, chat, wb);
-    const agent = chat.agent === 'codex' ? 'codex' : 'claude';
+    const agent = chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude';
     validateAgentModel(agent, turnModel);
     // A teammate's commits are theirs. Before the push, so a refusal leaves the box as it was.
     const gitIdentity = payer ? await turnGitIdentityEnv(payer.userId) : {};
@@ -995,6 +999,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
         memory,
         thread: isThread(wb),
       });
+      if (agent === 'antigravity') return buildAntigravityArgv({ prompt: `${appendSystemPrompt}\n\n${prompt}`, model, effort, planMode, resumeSessionId });
       return agent === 'codex'
         ? buildCodexArgv({
             prompt,
@@ -1011,6 +1016,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
     };
     let argv = buildArgv();
     const env = {
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
       ...sandboxScriptEnv(wb), ...(agent === 'claude' ? CLAUDE_SANDBOX_ENV : {}),
       // Talyn retries the turn on a suspended box, so Claude Code need not retry long on an awake one.
       ...(outageResume ? CLAUDE_OUTAGE_RETRY_ENV : {}), ...gitIdentity, TALYN_TURN_QUEUED_AT: message.queuedAt,
@@ -1071,6 +1077,8 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
       agentMayBeRunning = false;
       if (outcome.exitCode === 0) noteRecapStarted();
       parserResult = parser.result;
+      await captureGoogleTurn(wb, chat, payer);
+      if (outcome.authRejected) break;
 
       if (live.cancelRequested || (outcome.exitCode === 0 && !parserResult?.isError)) break;
       if (attempt + 1 >= MAX_TURN_ATTEMPTS) break;
@@ -1118,13 +1126,14 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
       (outcome.exitCode === null || outcome.exitCode === 125
         ? 'The agent stopped unexpectedly.'
         : `The agent exited with code ${outcome.exitCode}.`);
-    if (!attemptSawResult) events.add(errorResultEvent('error_during_execution', why));
+    if (outcome.authRejected) events.add({ ...errorResultEvent('error_during_execution', why), code: 'credentials_unavailable', reason: 'reauth' });
+    else if (!attemptSawResult) events.add(errorResultEvent('error_during_execution', why));
     await events.flush();
     // The agent's text alone never counts as a full disk: a failure Talyn's own
     // exec or the fleet reports does (see the catch). A match here only asks
     // the caller to measure the box (diskFullConfirmed).
     const agentSaysDiskFull = isDiskFullText(outcome.stderrTail) || isDiskFullText(parserResult?.text ?? '');
-    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false, ...(agentSaysDiskFull ? { agentSaysDiskFull } : {}) };
+    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false, credentialsUnavailable: outcome.authRejected, ...(agentSaysDiskFull ? { agentSaysDiskFull } : {}) };
   } catch (err) {
     if (live.controller.signal.aborted || isWorkbenchDetached()) return handoffOutcome('the follower was stopped', err);
     if (live.cancelRequested) return cancelledOutcome(events, sawResult);
@@ -1174,7 +1183,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
  */
 async function failOverAccount(
   wb: WorkbenchRow,
-  agent: 'claude' | 'codex',
+  agent: 'claude' | 'codex' | 'antigravity',
   model: string | undefined,
   failedAccountId: string,
   detail: string,
@@ -1196,7 +1205,7 @@ async function failOverAccount(
   const limit = exhausted ? 'ran out of usage' : 'hit its rate limit';
   return {
     accountId: next.accountId,
-    note: `${agent === 'claude' ? 'Claude' : 'Codex'} account “${oldLabel}” ${limit}. Retrying on “${nextLabel}”.`,
+    note: `${agent === 'antigravity' ? 'Antigravity' : agent === 'claude' ? 'Claude' : 'Codex'} account “${oldLabel}” ${limit}. Retrying on “${nextLabel}”.`,
   };
 }
 
@@ -1860,7 +1869,7 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
   const live = newLiveTurn(lease.turn);
   liveTurns.set(chatId, live);
   const events = new EventBatcher(chat.workspaceId, chatId, lease.turn);
-  const parser = createAgentStreamParser(chat.agent === 'codex' ? 'codex' : 'claude', lease.parser);
+  const parser = createAgentStreamParser(chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude', lease.parser);
   try {
     // Replay the saved prefix into the parser only. Codex keeps tool state between lines.
     const key = turnLogKey(chatId, lease.turn, lease.attempt);
@@ -1903,6 +1912,7 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
     const outcome = await followTurnOutput(wb, chat, lease.turn, lease.attempt, parser, lease.offset, followSignal(live),
       () => adoptFailures.delete(chatId));
     if (live.controller.signal.aborted || isWorkbenchDetached()) return handoffOutcome('the follower was stopped');
+    await captureGoogleTurn(wb, chat, payerRef(lease.message?.payer));
     if (live.cancelRequested) return cancelledOutcome(events, Boolean(parser.result));
     if (outcome.exitCode === 0 && !parser.result?.isError) {
       if (lease.message) await finishSuccessfulAgent(wb, chatId, lease.message, parser.result?.text ?? '', events, live);
@@ -1914,9 +1924,9 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
     // A rate limit on an adopted turn moves to another account, as a live one does.
     // Only the first attempt: a later one may already be the hop.
     const payer = payerRef(lease.message?.payer);
-    const hopFrom = workbenchFleetAccountId(wb, chat.agent === 'codex' ? 'codex' : 'claude', payer?.userId);
+    const hopFrom = workbenchFleetAccountId(wb, chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude', payer?.userId);
     if (lease.message && lease.attempt === 0 && hopFrom && outcome.exitCode !== 125) {
-      const agent = chat.agent === 'codex' ? 'codex' : 'claude';
+      const agent = chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude';
       const detail = [parser.result?.text, outcome.stderrTail].filter(Boolean).join('\n');
       const model = turnModelFor(lease.message, chat, wb);
       const hop = await failOverAccount(wb, agent, model, hopFrom, detail, payer);
@@ -1931,11 +1941,12 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
     }
     const why = outcome.exitCode === 125 ? ORPHAN_MESSAGE :
       parser.result?.text?.trim() || outcome.stderrTail.trim() || `The agent exited with code ${outcome.exitCode}.`;
-    if (!parser.result?.isError && !(await hasTurnEvent(chatId, lease.turn, 'result', true))) {
+    if (outcome.authRejected) events.add({ ...errorResultEvent('error_during_execution', why), code: 'credentials_unavailable', reason: 'reauth' });
+    else if (!parser.result?.isError && !(await hasTurnEvent(chatId, lease.turn, 'result', true))) {
       events.add(errorResultEvent('error_during_execution', why));
     }
     await events.flush();
-    return { status: 'error', statusMessage: why, cancelled: false };
+    return { status: 'error', statusMessage: why, cancelled: false, credentialsUnavailable: outcome.authRejected };
   } catch (err) {
     if (live.controller.signal.aborted || isWorkbenchDetached()) return handoffOutcome('the follower was stopped', err);
     if (!(err instanceof FleetRunNotFoundError)) {
@@ -2015,6 +2026,7 @@ async function followTurnOutput(
   let productive = startOffset > 0 && (await hasTurnEvent(chat.id, turn, 'assistant'));
   // The agent's own error lines on stdout (Codex reports some only there), for the caller's failure checks.
   let errorTail = '';
+  let authRejected = false;
   const outcome = await followDurableBatches(wb, turnLogKey(chat.id, turn, attempt), turnMarker(chat.id, turn, attempt), offset,
     async (records) => {
       const drafts = records.flatMap<AgentEventDraft | Record<string, unknown>>(({ record }) => {
@@ -2036,6 +2048,15 @@ async function followTurnOutput(
           return { ...draft, talyn: { kind: 'turn_start_timing', startMs: spawnedAt - queuedAt, initMs: at - spawnedAt } };
         });
       });
+      if (!authRejected && chat.agent === 'antigravity' && (records.some(({ record }) => record.stream === 'stderr' && antigravityAuthenticationRequired(record.line ?? ''))
+        || (parser.result?.isError && antigravityAuthenticationRequired(parser.result.text)))) {
+        const payer = await currentBoxPayer(wb.id);
+        const accountId = workbenchFleetAccountId(wb, 'antigravity', payer?.userId);
+        if (accountId) await setFleetAccountReauth(accountId, new Date());
+        await killMarker(wb, turnMarker(chat.id, turn, attempt));
+        authRejected = true;
+        drafts.push(...parser.push(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'Reconnect needed. Sign in to Google Antigravity again.' } })));
+      }
       const nextOffset = records[records.length - 1].offset;
       const snapshot = parser.snapshot();
       productive ||= drafts.some(isAgentAnswer) || (parser.result !== null && !parser.result.isError);
@@ -2058,7 +2079,7 @@ async function followTurnOutput(
         sessionId = parser.sessionId;
       }
     }, { records: FLUSH_EVENTS, ms: FLUSH_MS, signal, legacyMarker: turnMarker(chat.id) });
-  return { ...outcome, productive, errorTail: errorTail.trim() };
+  return { ...outcome, ...(authRejected ? { exitCode: 1 } : {}), authRejected, productive, errorTail: errorTail.trim() };
 }
 
 /** The agent said or did something. Claude's synthetic message for an API error does not count. */
@@ -2073,4 +2094,18 @@ export async function detachTurnFollowers(): Promise<void> {
     live.controller.abort();
   }
   await releaseOwnedTurnLeases();
+}
+
+
+async function captureGoogleTurn(wb: WorkbenchRow, chat: ChatRow, payer: TurnPayerRef | null): Promise<void> {
+  if (chat.agent !== 'antigravity' || !wb.sandboxId) return;
+  const accountId = workbenchFleetAccountId(wb, 'antigravity', payer?.userId);
+  if (!accountId) return;
+  try {
+    const client = await fleetClientFor(wb.workspaceId, wb.fleetHost);
+    const current = await getWorkbench(wb.id);
+    const saved = (current?.settings as Record<string, unknown>)?.sandboxCredential as { accountId?: string; googleStateHash?: string } | undefined;
+    if (saved?.accountId !== accountId || !saved.googleStateHash) return;
+    await captureAntigravityState(payer?.workspaceId ?? wb.workspaceId, accountId, client, wb.sandboxId, saved.googleStateHash);
+  } catch { console.warn('[workbench] Could not store refreshed Antigravity login files.'); }
 }

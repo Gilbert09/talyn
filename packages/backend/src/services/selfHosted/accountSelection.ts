@@ -392,21 +392,25 @@ export function credentialOptionsFor(
     a.agent !== agent ||
     a.id === accountId ||
     (!avoid.has(a.id) && accountOverVerdict(a, opts.threshold, opts.model).reason === null);
+  if (agent === 'antigravity') return { agent, antigravityAccountId: accountId, accountFilter };
   return agent === 'claude'
-    ? { claudeAccountId: accountId, accountFilter }
-    : { codexAccountId: accountId, accountFilter };
+    ? { agent, claudeAccountId: accountId, accountFilter }
+    : { agent, codexAccountId: accountId, accountFilter };
 }
 
 /** Only this one account for `agent`. */
 export function onlyAccountOptions(agent: FleetAgent, accountId: string): SelfHostedCredentialOptions {
   const accountFilter: FleetAccountFilter = (a) => a.agent !== agent || a.id === accountId;
+  if (agent === 'antigravity') return { agent, antigravityAccountId: accountId, accountFilter };
   return agent === 'claude'
-    ? { claudeAccountId: accountId, accountFilter }
-    : { codexAccountId: accountId, accountFilter };
+    ? { agent, claudeAccountId: accountId, accountFilter }
+    : { agent, codexAccountId: accountId, accountFilter };
 }
 
 export interface AgentCredential {
-  token: string;
+  token?: string;
+  googleState?: import('@talyn/shared').GoogleState;
+  googleKey?: string;
   /** Absent only when the resolver named no account. */
   accountId?: string;
 }
@@ -416,6 +420,8 @@ function agentCredentialFrom(
   creds: Awaited<ReturnType<typeof getSelfHostedCredentials>>,
 ): AgentCredential | null {
   if (!creds) return null;
+  if (agent === 'antigravity') return creds.googleState || creds.googleKey
+    ? { googleState: creds.googleState, googleKey: creds.googleKey, accountId: creds.antigravityAccountId } : null;
   const token = agent === 'claude' ? creds.claudeToken : creds.openaiKey;
   const accountId = agent === 'claude' ? creds.claudeAccountId : creds.codexAccountId;
   if (!token) return null;
@@ -473,7 +479,9 @@ export async function resolveRunCredential(
   // Nothing chosen could give a token: any account at all, the old behaviour.
   return opts.avoidAccountIds?.length
     ? null
-    : agentCredentialFrom(agent, await getSelfHostedCredentials(workspaceId));
+    : agentCredentialFrom(agent, agent === 'antigravity'
+      ? await getSelfHostedCredentials(workspaceId, { agent })
+      : await getSelfHostedCredentials(workspaceId));
 }
 
 /** "the 5-hour limit", "the weekly (Opus) limit" — a window label inside a sentence. */
@@ -521,7 +529,7 @@ export function fleetAccountHop(agent: FleetAgent, accountId: string): string {
 export function accountIdsFromHops(hops: Iterable<string>): string[] {
   const ids: string[] = [];
   for (const hop of hops) {
-    const match = /^fleet:(?:claude|codex):(.+)$/.exec(hop);
+    const match = /^fleet:(?:claude|codex|antigravity):(.+)$/.exec(hop);
     if (match) ids.push(match[1]);
   }
   return ids;

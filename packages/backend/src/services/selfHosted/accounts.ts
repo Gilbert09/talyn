@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { v4 as uuid } from 'uuid';
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { FleetAgent } from '@talyn/shared';
 import { getDbClient } from '../../db/client.js';
 import { fleetAccounts, integrations as integrationsTable } from '../../db/schema.js';
@@ -27,14 +27,16 @@ import type { CodexOAuthCredential, ExhaustedQuotaRecord } from './credentials.j
 
 const INTEGRATION_TYPE = 'selfhosted';
 
-export type FleetAccountKind = 'claude_oauth' | 'anthropic_key' | 'codex_oauth' | 'openai_key';
+export type FleetAccountKind = 'claude_oauth' | 'anthropic_key' | 'codex_oauth' | 'openai_key' | 'antigravity_login' | 'gemini_key';
 
 export const FLEET_ACCOUNT_KINDS: Record<FleetAgent, readonly FleetAccountKind[]> = {
   claude: ['claude_oauth', 'anthropic_key'],
   codex: ['codex_oauth', 'openai_key'],
+  antigravity: ['antigravity_login', 'gemini_key'],
 };
 
 export function agentForKind(kind: FleetAccountKind): FleetAgent {
+  if (kind === 'antigravity_login' || kind === 'gemini_key') return 'antigravity';
   return kind === 'claude_oauth' || kind === 'anthropic_key' ? 'claude' : 'codex';
 }
 
@@ -43,7 +45,7 @@ export function isFleetAccountKind(value: unknown): value is FleetAccountKind {
     value === 'claude_oauth' ||
     value === 'anthropic_key' ||
     value === 'codex_oauth' ||
-    value === 'openai_key'
+    value === 'openai_key' || value === 'antigravity_login' || value === 'gemini_key'
   );
 }
 
@@ -58,6 +60,10 @@ export function defaultAccountLabel(kind: FleetAccountKind): string {
       return 'ChatGPT subscription';
     case 'openai_key':
       return 'OpenAI API key';
+    case 'antigravity_login':
+      return 'Google Antigravity (subscription)';
+    case 'gemini_key':
+      return 'Gemini API key';
   }
 }
 
@@ -90,7 +96,9 @@ export interface FleetApiKeyCredential {
 export type StoredClaudeOAuth = Omit<ClaudeOAuthCredential, 'reauthRequiredAt'>;
 export type StoredCodexOAuth = Omit<CodexOAuthCredential, 'reauthRequiredAt'>;
 
-export type FleetAccountCredential = StoredClaudeOAuth | StoredCodexOAuth | FleetApiKeyCredential;
+export interface StoredAntigravityLogin { stateEnc: EncryptedEnvelope }
+
+export type FleetAccountCredential = StoredClaudeOAuth | StoredCodexOAuth | FleetApiKeyCredential | StoredAntigravityLogin;
 
 /** An account as every status, list and selection read sees it. No credential. */
 export interface FleetAccount {
@@ -282,7 +290,7 @@ async function prepareWorkspace(workspaceId: string): Promise<boolean> {
   return true;
 }
 
-const LEGACY_KEYS: Record<FleetAgent, { oauth: string; key: string; oauthKind: FleetAccountKind; keyKind: FleetAccountKind }> = {
+const LEGACY_KEYS: Record<Exclude<FleetAgent, 'antigravity'>, { oauth: string; key: string; oauthKind: FleetAccountKind; keyKind: FleetAccountKind }> = {
   claude: { oauth: 'claudeOAuth', key: 'anthropicKeyEnc', oauthKind: 'claude_oauth', keyKind: 'anthropic_key' },
   codex: { oauth: 'codexOAuth', key: 'openaiKeyEnc', oauthKind: 'codex_oauth', keyKind: 'openai_key' },
 };
@@ -310,6 +318,7 @@ const LEGACY_KEYS: Record<FleetAgent, { oauth: string; key: string; oauthKind: F
  * One statement, so two concurrent writes cannot leave a mix of their reads.
  */
 async function mirrorLegacyKeys(workspaceId: string, agent: FleetAgent): Promise<void> {
+  if (agent === 'antigravity') return;
   const { oauth, key, oauthKind, keyKind } = LEGACY_KEYS[agent];
   const config = sql`CASE WHEN jsonb_typeof(i."config") = 'object' THEN i."config" ELSE '{}'::jsonb END`;
   const holds = sql`(
@@ -476,7 +485,7 @@ export function pickAccount<T extends FleetAccount>(
 // Writes
 // ---------------------------------------------------------------------------
 
-const AGENT_NAMES: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex' };
+const AGENT_NAMES: Record<FleetAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 
 /**
  * The name a new account gets when the user gave none: "Claude" for the first,
@@ -604,6 +613,17 @@ export async function updateFleetAccountCredential(
     .returning(TOUCHED_COLUMNS);
   await mirrorTouched(rows);
   for (const row of rows) await wakeCredentialResumes(row.workspaceId, row.agent as FleetAgent);
+}
+
+export async function updateAntigravityLoginState(
+  workspaceId: string, accountId: string, previous: StoredAntigravityLogin, next: StoredAntigravityLogin,
+): Promise<boolean> {
+  const rows = await getDbClient().update(fleetAccounts).set({ credential: next, updatedAt: new Date() })
+    .where(and(eq(fleetAccounts.id, accountId), eq(fleetAccounts.workspaceId, workspaceId),
+      eq(fleetAccounts.kind, 'antigravity_login'), isNull(fleetAccounts.reauthRequiredAt),
+      sql`${fleetAccounts.credential} = ${JSON.stringify(previous)}::jsonb`))
+    .returning({ id: fleetAccounts.id });
+  return rows.length > 0;
 }
 
 /** Rename an account. False when the workspace has no such account. */

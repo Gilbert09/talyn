@@ -1,3 +1,4 @@
+import { requireAntigravity } from '../services/selfHosted/antigravityAccess.js';
 import { cancelLimitResume } from '../services/workbenches/limitResume.js';
 import { validateAgentModel } from '../services/workbenches/credentialPolicy.js';
 import { scriptSnapshots } from '../services/workbenches/scriptStore.js';
@@ -355,7 +356,7 @@ export function workbenchRoutes(): Router {
       workspaceId: workbench.workspaceId,
       spaceId: workbench.spaceId,
       repoFullName: workbench.repoFullName || null,
-      agent: chat.agent === 'codex' ? 'codex' : 'claude',
+      agent: chat.agent === 'antigravity' ? 'antigravity' : chat.agent === 'codex' ? 'codex' : 'claude',
     });
     if (!decision.ok) {
       bad(res, decision.status, decision.message, decision.reason === 'not_found' ? undefined : decision.reason);
@@ -391,8 +392,8 @@ export function workbenchRoutes(): Router {
     const found = await gatedChat(req, res, req.params.chatId);
     if (!found) return;
     const body = (req.body ?? {}) as UpdateWorkbenchChatInput;
-    if (body.agent !== undefined && body.agent !== 'claude' && body.agent !== 'codex') {
-      return bad(res, 400, 'agent must be "claude" or "codex"');
+    if (body.agent !== undefined && body.agent !== 'claude' && body.agent !== 'codex' && body.agent !== 'antigravity') {
+      return bad(res, 400, 'agent must be "claude", "codex", or "antigravity"');
     }
     const patch: Parameters<typeof updateChat>[1] = {};
     if (body.title !== undefined) {
@@ -418,6 +419,7 @@ export function workbenchRoutes(): Router {
     }
     try {
       let chat = found.chat;
+      if (body.agent === 'antigravity') await requireAntigravity(chat.workspaceId);
       if (body.agent !== undefined && body.agent !== chat.agent) {
         chat = await switchChatAgent(chat, found.workbench, body.agent, body.model?.trim() || null);
         delete patch.model;

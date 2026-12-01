@@ -7,6 +7,8 @@ import { trackEvent } from '../lib/analytics';
 import { ConnectAgentPanel } from '../features/agents/connect/ConnectAgentSheet';
 import { fixture } from './workflowFixtures';
 
+const mockFeatures = { antigravity: false };
+jest.mock('../lib/features', () => ({ useFeatures: () => mockFeatures }));
 const mockLifecycle = fixture().lifecycle;
 const mockLoad = jest.fn(async (_entity: string) => undefined);
 const mockStart = jest.fn();
@@ -40,11 +42,12 @@ jest.mock('expo-clipboard', () => ({
 }));
 
 const CODE = `AbCdEf0123456789_-xyz#${'a'.repeat(32)}`;
-const accounts = (list: FleetAccountsResponse['accounts'] = []): FleetAccountsResponse => ({ accounts: list, switchAtPercent: 90, active: { claude: null, codex: null } });
+const accounts = (list: FleetAccountsResponse['accounts'] = []): FleetAccountsResponse => ({ accounts: list, switchAtPercent: 90, active: { claude: null, codex: null, antigravity: null } });
 const clipboard = Clipboard as jest.Mocked<typeof Clipboard>;
 const browser = WebBrowser as jest.Mocked<typeof WebBrowser>;
 
 beforeEach(() => {
+  mockFeatures.antigravity = false;
   (trackEvent as jest.Mock).mockClear();
   mockList.mockResolvedValue(accounts());
   mockStart.mockResolvedValue({ url: 'https://claude.com/cai/oauth/authorize?x=1' });
@@ -291,4 +294,11 @@ describe('Claude sign-in analytics', () => {
     });
     expect(abandoned()).toHaveLength(0);
   });
+});
+
+it.each([false, true])('gates the Google connect cards: %s', async (enabled) => {
+  mockFeatures.antigravity = enabled;
+  render(<ConnectAgentPanel agent="antigravity" onConnected={jest.fn()} />);
+  await waitFor(() => expect(Boolean(screen.queryByText('Google Antigravity (subscription)'))).toBe(enabled));
+  expect(Boolean(screen.queryByLabelText('Gemini API key'))).toBe(enabled);
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { randomBytes } from 'crypto';
 import { eq } from 'drizzle-orm';
 import type { CloudProviderType, FleetAgent } from '@talyn/shared';
-import { failoverExhaustedRun } from '../services/cloudProviders/quotaFailover.js';
+import { failoverExhaustedRun, nextHop } from '../services/cloudProviders/quotaFailover.js';
 import {
   clearExhaustedAgent,
   heldBackAgents,
@@ -84,6 +84,14 @@ describe('quota failover', () => {
   let db: Database;
   let cleanup: () => Promise<void>;
   const originals = new Map<CloudProviderType, CloudTaskProvider | null>();
+
+  it.each([false, true])('allows Antigravity failover only for sessions: %s', async (sessions) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+    await connectAgents(db, []);
+    await db.insert(fleetAccounts).values({ id: 'google', workspaceId: 'ws1', agent: 'antigravity', kind: 'gemini_key', label: 'Gemini', priority: 0, credential: { keyEnc: 'opaque' } });
+    const next = await nextHop('ws1', new Set(), { fleetOnly: true, sessions });
+    expect(next).toEqual(sessions ? { kind: 'fleet', agent: 'antigravity', accountId: 'google', accountLabel: 'Gemini' } : null);
+  });
 
   /** What the vendor says when `noteExhaustedAgent` checks the claim. */
   function vendorAnswers(kind: 'confirms' | 'serves'): void {

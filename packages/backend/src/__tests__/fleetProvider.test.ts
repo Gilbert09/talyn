@@ -14,7 +14,7 @@ describe('fleetProviderForModel', () => {
     for (const model of FLEET_MODELS) {
       const provider = fleetProviderForModel(model.id);
       expect(provider, `${model.id} has no provider`).toBeTruthy();
-      expect(['anthropic', 'openai']).toContain(provider);
+      expect(['anthropic', 'openai', 'google']).toContain(provider);
     }
   });
 

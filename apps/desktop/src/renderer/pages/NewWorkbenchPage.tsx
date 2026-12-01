@@ -50,7 +50,7 @@ import { MarkdownTextarea } from '../components/workbench/MarkdownTextarea';
 
 const PLACEHOLDER = 'Describe a task. @ references files. Enter creates and starts the session. ⇧Enter adds a line.';
 const THREAD_PLACEHOLDER = 'What do you want to get done? A thread can work across repositories.';
-const AGENTS: WorkbenchAgent[] = ['claude', 'codex'];
+const AGENTS: WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
 
 /** A repository's local checkout, matched case-insensitively: a remote's case need not match GitHub's. */
 export function localPathFor(paths: Record<string, string>, repoFullName: string | undefined): string | null {

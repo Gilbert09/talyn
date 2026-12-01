@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   instructionFileTooLargeMessage,
   MAX_WORKBENCH_INSTRUCTION_BYTES,
+  type WorkbenchAgent,
   type WorkbenchInstructionCandidate,
   type WorkbenchInstructionFile,
 } from '@talyn/shared';
@@ -71,10 +72,10 @@ function Switch({
   );
 }
 
-function AgentBadge({ agent }: { agent: 'claude' | 'codex' }) {
+function AgentBadge({ agent }: { agent: WorkbenchAgent }) {
   return (
     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-      {agent === 'codex' ? 'Codex' : 'Claude'}
+      {agent === 'antigravity' ? 'Antigravity' : agent === 'codex' ? 'Codex' : 'Claude'}
     </span>
   );
 }

@@ -339,7 +339,7 @@ export const DEFAULT_POSTHOG_CODE_MODEL_ID: PostHogCodeModelId = 'claude-opus-5'
  * api.anthropic.com at all. So this is not a label: it decides what the microVM
  * can talk to, and getting it wrong is a run that cannot make a single call.
  */
-export type FleetProvider = 'anthropic' | 'openai';
+export type FleetProvider = 'anthropic' | 'openai' | 'google';
 
 /**
  * Models a Talyn Fleet run may use, and which vendor each belongs to.
@@ -399,7 +399,15 @@ export interface FleetModel {
  * desktop and mobile apps show it without a new release. The apps keep this
  * copy as the fallback before the first answer and when the backend is down.
  */
+export const DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID = 'gemini-4-hydrogen-medium';
+
 export const BUNDLED_FLEET_MODELS = [
+  { id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
+  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', provider: 'google', tier: 'strong', blurb: 'Sessions only.' },
+  { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', provider: 'google', tier: 'fast', blurb: 'Sessions only.' },
+  { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', provider: 'google', tier: 'economy', blurb: 'Sessions only.' },
+  { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
+  { id: 'gemini-4-carbon-xhigh', label: 'Gemini 4 Carbon (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2', provider: 'anthropic', tier: 'flagship', blurb: 'Most capable — demanding reasoning.' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', provider: 'anthropic', tier: 'strong', blurb: 'Newest Opus.' },
   { id: 'claude-opus-5', label: 'Opus 5', provider: 'anthropic', tier: 'strong', blurb: 'The previous Opus — 1M context.' },
@@ -484,7 +492,7 @@ export interface FleetModelCatalog {
 export function bundledFleetModelCatalog(): FleetModelCatalog {
   return {
     models: BUNDLED_FLEET_MODELS.map((model) => ({ ...model })),
-    defaults: { claude: DEFAULT_FLEET_MODEL_ID, codex: DEFAULT_FLEET_CODEX_MODEL_ID },
+    defaults: { claude: DEFAULT_FLEET_MODEL_ID, codex: DEFAULT_FLEET_CODEX_MODEL_ID, antigravity: DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID },
     retired: { ...BUNDLED_RETIRED_FLEET_MODELS },
   };
 }
@@ -503,12 +511,13 @@ export const RETIRED_FLEET_MODELS: Readonly<Record<string, string>> = { ...BUNDL
 const fleetModelDefaults: Record<FleetAgent, string> = {
   claude: DEFAULT_FLEET_MODEL_ID,
   codex: DEFAULT_FLEET_CODEX_MODEL_ID,
+  antigravity: DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID,
 };
 let fleetModelCatalogSnapshot: FleetModelCatalog = bundledFleetModelCatalog();
 const fleetModelCatalogListeners = new Set<() => void>();
 
-const FLEET_PROVIDERS: readonly FleetProvider[] = ['anthropic', 'openai'];
-const FLEET_AGENT_PROVIDER: Record<FleetAgent, FleetProvider> = { claude: 'anthropic', codex: 'openai' };
+const FLEET_PROVIDERS: readonly FleetProvider[] = ['anthropic', 'openai', 'google'];
+const FLEET_AGENT_PROVIDER: Record<FleetAgent, FleetProvider> = { claude: 'anthropic', codex: 'openai', antigravity: 'google' };
 
 const nonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
@@ -560,6 +569,7 @@ export function parseFleetModelCatalog(value: unknown): FleetModelCatalog | null
     defaults: {
       claude: defaultFor('claude', DEFAULT_FLEET_MODEL_ID),
       codex: defaultFor('codex', DEFAULT_FLEET_CODEX_MODEL_ID),
+      antigravity: defaultFor('antigravity', DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID),
     },
     retired,
   };
@@ -646,6 +656,7 @@ rebuildFleetModelProviders();
  */
 export function fleetProviderForModel(modelId: string | undefined): FleetProvider {
   if (!modelId) return 'anthropic';
+  if (modelId.startsWith('gemini-')) return 'google';
   return FLEET_MODEL_PROVIDERS[modelId] ?? 'anthropic';
 }
 
@@ -682,16 +693,17 @@ export function topFleetModelForModel(modelId: string | undefined): string {
 }
 
 /** Which agent vendor a workspace connected, as the UI and the wire name it. */
-export type FleetAgent = 'claude' | 'codex';
+export type FleetAgent = 'claude' | 'codex' | 'antigravity';
 
 /** The vendor label a fleet model runs under, for a per-task agent picker. */
 export function fleetAgentForModel(modelId: string | undefined): FleetAgent {
-  return fleetProviderForModel(modelId) === 'openai' ? 'codex' : 'claude';
+  const provider = fleetProviderForModel(modelId);
+  return provider === 'google' ? 'antigravity' : provider === 'openai' ? 'codex' : 'claude';
 }
 
 /** That agent's default from the live catalogue — the floor when a workspace has chosen nothing. */
 export function defaultFleetModelForAgent(agent: FleetAgent): FleetModelId {
-  return fleetModelDefaults[agent === 'codex' ? 'codex' : 'claude'];
+  return fleetModelDefaults[agent];
 }
 
 /** Keep the model's capability tier when a chat moves to the other agent. */
@@ -2775,3 +2787,5 @@ export interface GenerateTaskMetadataResponse {
 export * from './reviewRankingPreference.js';
 export * from './reviewRankingModel.js';
 export * from './composerMarkdown.js';
+
+export * from './antigravity.js';

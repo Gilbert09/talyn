@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_SESSIONS_ONLY } from '@talyn/shared';
 import { eq } from 'drizzle-orm';
 import type { WorkflowAction, WorkflowSessionSource } from '@talyn/shared';
 import { fleetAgentForModel } from '@talyn/shared';
@@ -124,6 +125,7 @@ async function createRuleSession(
     const { agent, model } = action.model
       ? { agent: fleetAgentForModel(action.model), model: action.model }
       : await slackSessionDefaults(ctx.workspaceId, actor);
+    if (agent === 'antigravity') throw new Error(ANTIGRAVITY_SESSIONS_ONLY);
     // A space the owner can no longer use does not stop the work: the session
     // starts in Personal, which only the owner sees, and the run says why.
     const spaceRefusal = action.spaceId ? await ruleSpaceRefusal(actor, action.spaceId) : null;

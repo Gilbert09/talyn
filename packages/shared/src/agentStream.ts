@@ -676,7 +676,7 @@ export function createCodexStreamParser(opts: { contextWindow?: number } = {}, s
 
 export function createAgentStreamParser(agent: WorkbenchAgent, state?: AgentStreamSnapshot | null): AgentStreamParser {
   const saved = state?.version === 1 && state.agent === agent ? state : undefined;
-  return agent === 'codex' ? createCodexStreamParser({}, saved) : createClaudeStreamParser(saved);
+  return agent === 'antigravity' ? createAntigravityStreamParser(saved) : agent === 'codex' ? createCodexStreamParser({}, saved) : createClaudeStreamParser(saved);
 }
 
 /**
@@ -689,4 +689,93 @@ export function parseAgentLine(agent: WorkbenchAgent, parser: AgentStreamParser,
     throw new Error(`parseAgentLine: a ${parser.agent} parser cannot read ${agent} output`);
   }
   return parser.push(line);
+}
+
+
+export function buildAntigravityArgv(opts: Pick<ClaudeArgvOptions, 'prompt' | 'model' | 'effort' | 'resumeSessionId' | 'planMode' | 'binary'>): string[] {
+  const argv = [opts.binary ?? 'agy', '-p', opts.prompt, '--output-format', 'stream-json', '--dangerously-skip-permissions'];
+  if (opts.model) argv.push('--model', opts.model);
+  if (opts.resumeSessionId) argv.push('--conversation', opts.resumeSessionId);
+  if (opts.effort) argv.push('--effort', opts.effort);
+  if (opts.planMode) argv.push('--mode', 'plan');
+  return argv;
+}
+
+export function createAntigravityStreamParser(state?: AgentStreamSnapshot): AgentStreamParser {
+  const normalized = createClaudeStreamParser(state);
+  const streamed = new Map<string, string>(state?.streamedText);
+  const calls = new Set(state?.toolUseEmitted);
+  const results = new Set(state?.toolResultEmitted);
+  let usedTokens = state?.usedTokens ?? null;
+  let nonJsonLines = state?.nonJsonLines ?? 0;
+  const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' ? v as Record<string, unknown> : {};
+  const usage = (v: unknown) => {
+    const u = object(v);
+    return { input_tokens: Math.max(0, num(u.input_tokens) - num(u.cache_read_tokens)), output_tokens: num(u.output_tokens), cache_read_input_tokens: num(u.cache_read_tokens) };
+  };
+  return {
+    agent: 'antigravity',
+    snapshot: () => ({ ...normalized.snapshot(), agent: 'antigravity', usedTokens, nonJsonLines,
+      streamedText: [...streamed], toolUseEmitted: [...calls], toolResultEmitted: [...results] }),
+    push(line) {
+      if (!line.trim()) return [];
+      const obj = parseJsonObject(line);
+      if (!obj || typeof obj.event !== 'string') { nonJsonLines++; return []; }
+      const payload = object(obj[obj.event]);
+      const session_id = typeof payload.conversation_id === 'string' ? payload.conversation_id
+        : typeof obj.conversation_id === 'string' ? obj.conversation_id : normalized.sessionId ?? undefined;
+      const out: AgentEventDraft[] = [];
+      const assistant = (id: string, content: unknown[]) => ({ type: 'assistant', session_id, message: { id, role: 'assistant', content } });
+      if (obj.event === 'init') {
+        out.push({ type: 'system', subtype: 'init', session_id, model: payload.model, agent: 'antigravity' });
+      } else if (obj.event === 'step_update') {
+        const id = `agy:${session_id ?? ''}:${payload.step_index}`;
+        const done = payload.state === 'DONE';
+        if (payload.usage && payload.step_type === 'agent_response') usedTokens = num(object(payload.usage).input_tokens);
+        if (payload.step_type === 'agent_response') {
+          if (!streamed.has(id)) out.push({ type: 'stream_event', session_id, event: { type: 'message_start', message: { id } } });
+          const delta = typeof payload.text_delta === 'string' ? payload.text_delta : '';
+          const text = (streamed.get(id) ?? '') + delta;
+          streamed.set(id, text);
+          if (delta) out.push({ type: 'stream_event', session_id, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: delta } } });
+          if (done && !results.has(id)) {
+            results.add(id);
+            out.push(assistant(id, [{ type: 'text', text }]));
+            streamed.delete(id);
+          }
+        }
+        const tool = object(payload.tool_info);
+        const command = tool.name === 'run_command' || payload.tool_name === 'run_command';
+        const children = object(payload.subagent_info).subagents;
+        const invocations = Array.isArray(children) ? children.map((child, i) => {
+          const c = object(child);
+          return { id: `${id}:${i}`, name: 'Agent', input: { subagent_type: c.type_name, description: c.role, prompt: c.role }, output: c.conversation_id, error: undefined };
+        }) : payload.tool_info ? [{ id, name: command ? 'Bash' : String(tool.name ?? payload.tool_name ?? 'tool'), input: command ? { command: object(tool.parameters).CommandLine ?? '' } : tool.parameters ?? {}, output: tool.output, error: tool.error }] : [];
+        for (const call of invocations) {
+          if (!calls.has(call.id)) {
+            calls.add(call.id);
+            out.push(assistant(call.id, [{ type: 'tool_use', id: call.id, name: call.name, input: call.input }]));
+          }
+          if (done && !results.has(call.id)) {
+            results.add(call.id);
+            out.push({ type: 'user', session_id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id,
+              content: call.error ? String(object(call.error).message ?? 'Tool failed') : call.output ?? '', is_error: Boolean(call.error) }] } });
+          }
+        }
+      } else if (obj.event === 'result') {
+        const is_error = payload.status !== 'SUCCESS';
+        if (usedTokens === null && payload.usage) usedTokens = num(object(payload.usage).input_tokens);
+        out.push({ type: 'result', session_id, subtype: is_error ? 'error_during_execution' : 'success', is_error,
+          result: String((is_error ? payload.error : payload.response) ?? ''), usage: usage(payload.usage),
+          duration_ms: num(payload.duration_seconds) * 1000, num_turns: num(payload.num_turns) });
+      }
+      return out.flatMap((event) => normalized.push(JSON.stringify(event)));
+    },
+    get sessionId() { return normalized.sessionId; },
+    get result() { return normalized.result; },
+    get todos() { return normalized.todos; },
+    get model() { return normalized.model; },
+    get nonJsonLines() { return nonJsonLines; },
+    get contextUsage() { return usedTokens === null ? null : contextUsageOf(usedTokens, 1_000_000, false); },
+  };
 }

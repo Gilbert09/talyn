@@ -91,12 +91,27 @@ describe('fleet accounts', () => {
     });
   }
 
+  it('resolves Google state only from its workspace and records reauth without a vendor call', async () => {
+    const state = { files: [
+      { path: '.gemini/antigravity-cli/antigravity-oauth-token', contentB64: 'b3BhcXVl' },
+      { path: '.config/antigravity/credential-user-scope', contentB64: 'c2NvcGU=' },
+    ] };
+    const account = await accounts.addFleetAccount(WS, { kind: 'antigravity_login', credential: { stateEnc: encryptString(JSON.stringify(state)) } });
+    expect(await getSelfHostedCredentials(WS, { agent: 'antigravity' })).toEqual({ googleState: state, antigravityAccountId: account.id });
+    expect(await getSelfHostedCredentials('ws2', { agent: 'antigravity' })).toBeNull();
+    await accounts.setFleetAccountReauth(account.id, new Date());
+    expect(await fleetAgentStatus(WS)).toMatchObject({ connectedAgents: ['antigravity'], reauthAgents: ['antigravity'] });
+    expect(await getSelfHostedCredentials(WS, { agent: 'antigravity' })).toBeNull();
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
   describe('the store', () => {
     it.each([
       ['claude_oauth', 'claude', 'Claude'],
       ['anthropic_key', 'claude', 'Claude'],
       ['codex_oauth', 'codex', 'Codex'],
       ['openai_key', 'codex', 'Codex'],
+      ['gemini_key', 'antigravity', 'Antigravity'],
     ] as const)('adds a %s account to the %s agent with a default label', async (kind, agent, label) => {
       const account = await add(kind, 'v');
       expect(account).toMatchObject({ agent, kind, label, priority: 1, reauthRequiredAt: null });

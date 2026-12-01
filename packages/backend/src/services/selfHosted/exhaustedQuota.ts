@@ -80,6 +80,7 @@ const OPENAI_EXHAUSTED = [
  */
 export function exhaustedAgentFrom(detail: string | null | undefined): FleetAgent | null {
   if (typeof detail !== 'string' || !detail) return null;
+  if (antigravityQuotaExhausted(detail)) return 'antigravity';
   if (ANTHROPIC_EXHAUSTED.some((re) => re.test(detail))) return 'claude';
   if (OPENAI_EXHAUSTED.some((re) => re.test(detail))) return 'codex';
   return null;
@@ -199,7 +200,7 @@ export function exhaustedDeadEndSummary(from: FleetAgent): string {
 }
 
 export function agentLabel(agent: FleetAgent): string {
-  return agent === 'codex' ? 'Codex' : 'Claude';
+  return agent === 'antigravity' ? 'Antigravity' : agent === 'codex' ? 'Codex' : 'Claude';
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +402,7 @@ export async function noteExhaustedAgent(
   detail: string | null,
   accountId?: string,
 ): Promise<boolean> {
-  const verdict = await verifyAgentQuota(workspaceId, agent, accountId).catch(
+  const verdict = agent === 'antigravity' ? 'unknown' : await verifyAgentQuota(workspaceId, agent, accountId).catch(
     () => 'unknown' as const,
   );
   if (verdict === 'available') {
@@ -525,7 +526,7 @@ export async function heldBackAgents(
 ): Promise<Partial<Record<FleetAgent, ExhaustedQuotaRecord>>> {
   const accounts = await listFleetAccounts(workspaceId).catch(() => []);
   const out: Partial<Record<FleetAgent, ExhaustedQuotaRecord>> = {};
-  for (const agent of ['claude', 'codex'] as FleetAgent[]) {
+  for (const agent of ['claude', 'codex', 'antigravity'] as FleetAgent[]) {
     const own = accounts.filter((a) => a.agent === agent);
     if (own.length === 0) continue;
     const records = own.map((a) =>
@@ -537,4 +538,10 @@ export async function heldBackAgents(
     );
   }
   return out;
+}
+
+
+// Confirm these patterns against a live CLI refusal before release.
+export function antigravityQuotaExhausted(detail: string): boolean {
+  return /\b(?:antigravity|gemini)\b[^\n]{0,100}\b(?:quota exhausted|daily quota exceeded|weekly limit reached)\b/i.test(detail);
 }

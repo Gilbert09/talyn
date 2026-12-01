@@ -1,3 +1,5 @@
+import { AntigravitySignIn } from './AntigravitySignIn';
+import { useFeatures } from '../../../lib/features';
 import { cloudProviders, type CloudProviderInfo } from '@talyn/client/native';
 import type { FleetAccountsResponse, FleetAgent } from '@talyn/shared';
 import * as Clipboard from 'expo-clipboard';
@@ -34,7 +36,7 @@ export interface ConnectAgentPanelProps {
   onAdded?(): void;
 }
 
-const DETAIL: Record<FleetAgent, string> = { claude: 'Use your Claude Pro or Max subscription.', codex: 'Use your ChatGPT subscription.' };
+const DETAIL: Record<FleetAgent, string> = { claude: 'Use your Claude Pro or Max subscription.', codex: 'Use your ChatGPT subscription.', antigravity: 'Google Antigravity (subscription) or Gemini API key.' };
 
 /** The account list, or null on an older backend that has none. */
 export async function loadFleetAccounts(workspaceId: string): Promise<FleetAccountsResponse | null> {
@@ -50,6 +52,7 @@ export async function loadFleetAccounts(workspaceId: string): Promise<FleetAccou
  * onboarding; `ConnectAgentSheet` wraps it for everywhere else.
  */
 export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, workspaceId, onChoose, onAdded }: ConnectAgentPanelProps) {
+  const features = useFeatures();
   const { workflow } = useMobileRuntime();
   const selected = useWorkspace().selected ?? '';
   const ws = workspaceId ?? selected;
@@ -78,7 +81,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
     return <View style={styles.stack}>
       <AppText variant="meta" tone="muted">Use your Claude or ChatGPT subscription.</AppText>
       <Group>
-        {FLEET_AGENTS.map((item, index) => {
+        {FLEET_AGENTS.filter((item) => item !== 'antigravity' || features?.antigravity === true).map((item, index) => {
           const state = agentState(item, accounts.data, fleet);
           return <Row key={item} title={AGENT_SHORT[item]} subtitle={DETAIL[item]} chevron divider={index < FLEET_AGENTS.length - 1}
             accessibilityLabel={`${AGENT_SHORT[item]}: ${state.label}`} onPress={() => { onChoose?.(item); setChoice(item); }}
@@ -92,6 +95,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
   if (accounts.data === undefined && accounts.status === 'loading') {
     return <View style={styles.loading}><Spinner /><AppText variant="meta" tone="muted">Loading accounts</AppText></View>;
   }
+  if (chosen === 'antigravity' && features?.antigravity !== true) return null;
   const target = connectTarget(accounts.data, chosen, { accountId, add });
   const state = agentState(chosen, accounts.data, fleet);
   const reconnecting = Boolean(target && 'accountId' in target
@@ -102,7 +106,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
         onPress={() => setChoice(null)} />
     </View> : null}
     {reconnecting ? <AppText variant="meta" tone="muted">{REAUTH_DETAIL[chosen]}</AppText> : null}
-    {chosen === 'claude'
+    {chosen === 'antigravity' ? <AntigravitySignIn workspaceId={ws} accountId={target && 'accountId' in target ? target.accountId : undefined} onConnected={(id) => { void connected({ id }); }} /> : chosen === 'claude'
       ? <ClaudeSignIn workspaceId={ws} target={target} reconnecting={reconnecting} onConnected={(id) => connected(id ? { id } : undefined)} />
       : <CodexOnComputer connected={state.connected && !state.reauth} onCheck={async () => {
         await accounts.refresh();
@@ -115,7 +119,7 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
       : <>
         <Divider />
         <SectionHeader title="Or use an API key" />
-        <ApiKeyForm agent="codex" workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
+        <ApiKeyForm agent={chosen} workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
       </>}
   </View>;
 }
