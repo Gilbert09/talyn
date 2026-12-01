@@ -28,7 +28,8 @@ const pending = new Map<string, Login>();
 export async function readAntigravityState(client: FleetClient, box: string): Promise<GoogleState> {
   const files: GoogleState['files'] = [];
   for (const path of ANTIGRAVITY_STATE_PATHS) {
-    const result = await client.readFile(box, `/root/${path}`);
+    // The CLI runs as the guest user `fleet`, and fleet-init restores the files under its home.
+    const result = await client.readFile(box, `/home/fleet/${path}`);
     if (!result.supported || !result.data) throw new Error('The fleet cannot read Antigravity login files.');
     if (result.data.tooLarge || !result.data.content || Buffer.byteLength(result.data.content) > 64 * 1024) {
       throw new Error('The Antigravity login file is missing or too large.');

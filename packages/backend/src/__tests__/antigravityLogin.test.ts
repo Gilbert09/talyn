@@ -161,6 +161,7 @@ describe('Antigravity login', () => {
     expect(writes.at(-1)).toBe('manual-code\r');
     const stored = mocks.add.mock.calls[0][1].credential;
     expect(JSON.stringify(stored)).not.toContain('opaque-token');
+    expect(mocks.read.mock.calls.map(([, path]) => path)).toEqual(ANTIGRAVITY_STATE_PATHS.map((path) => `/home/fleet/${path}`));
     expect(JSON.parse(decryptString(stored.stateEnc))).toEqual({ files: ANTIGRAVITY_STATE_PATHS.map((path, i) => ({ path, contentB64: Buffer.from(i ? 'opaque-scope' : 'opaque-token').toString('base64') })) });
     expect(mocks.destroy).toHaveBeenCalledOnce();
   });
