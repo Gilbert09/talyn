@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildMcpServer, listToolsFor } from '../mcp/server.js';
-import { SESSION_ONLY_TOOLS, SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
+import { SESSION_ONLY_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 const OWNER = 'user-test';
@@ -52,7 +52,6 @@ describe('talyn_show_image', () => {
     expect(tool()).toBeDefined();
     expect(tool().annotations.readOnlyHint).toBe(true);
     expect(tool().inputSchema).toMatchObject({ required: ['path'] });
-    expect(SESSION_TOKEN_TOOLS.has('talyn_show_image')).toBe(true);
     expect(SESSION_ONLY_TOOLS.has('talyn_show_image')).toBe(false);
   });
 

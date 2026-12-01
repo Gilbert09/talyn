@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PostHogInboxBacklogPage, PostHogInboxBacklogRow, PostHogInboxRunResponse } from '@talyn/shared';
 import { buildMcpServer } from '../mcp/server.js';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 /**
@@ -402,11 +401,6 @@ describe('session token scope', () => {
     }
   }
 
-  it('allows the backlog read and not the run', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_list_posthog_inbox_backlog')).toBe(true);
-    expect(SESSION_TOKEN_TOOLS.has('talyn_run_posthog_inbox_reports')).toBe(false);
-  });
-
   it('a session token reads the backlog', async () => {
     const { calls } = mockApi({
       'GET /api/v1/workflows': rules,
@@ -418,14 +412,14 @@ describe('session token scope', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('a session token cannot run reports, and nothing is called', async () => {
-    const { calls } = mockApi({});
+  it('a session token can run reports', async () => {
+    const { calls } = mockApi({
+      'GET /api/v1/workflows': rules,
+      'POST /api/v1/workflows/w1/posthog-inbox/run': () => runResponse,
+    });
     const result = await callTool(SELF, 'talyn_run_posthog_inbox_reports', { workspace_id: 'ws1', workflow_id: 'w1', report_ids: ['rep-1'] });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(
-      'talyn_run_posthog_inbox_reports is not available inside a session. Ask the person to do it in the Talyn app.'
-    );
-    expect(calls).toHaveLength(0);
+    expect(result.isError).toBeUndefined();
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toContain('POST /api/v1/workflows/w1/posthog-inbox/run');
   });
 
   it('a user token can run reports', async () => {

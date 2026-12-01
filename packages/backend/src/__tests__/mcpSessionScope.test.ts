@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Features } from '@talyn/shared';
 import { buildMcpServer, listToolsFor } from '../mcp/server.js';
-import { SESSION_ONLY_TOOLS, SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
+import { SESSION_ONLY_TOOLS, toolAllowedForCaller } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 import {
   chatWorkbenchId,
@@ -101,20 +101,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const EXCLUDED = [
+// Tools that a session could not call before it got full access.
+const WORKSPACE_TOOLS = [
   'talyn_list_spaces',
-  // Credential surfaces
   'talyn_list_mcp_servers', 'talyn_get_mcp_server', 'talyn_test_mcp_server', 'talyn_set_mcp_server_enabled',
   'talyn_delete_mcp_server', 'talyn_connect_mcp_server', 'talyn_create_mcp_server',
-  // Account
   'talyn_get_billing_status', 'talyn_list_cloud_providers', 'talyn_whats_new',
-  // Undoes a person's own choice of what to track
   'talyn_untrack_pull_request',
-  // Workspace configuration
   'talyn_add_repository', 'talyn_remove_repository', 'talyn_revert_setup_step',
   'talyn_create_skill', 'talyn_update_skill', 'talyn_delete_skill',
   'talyn_create_workflow', 'talyn_update_workflow', 'talyn_set_workflow_enabled', 'talyn_delete_workflow',
-  // Starts sessions on PostHog reports and claims them in PostHog
   'talyn_run_posthog_inbox_reports',
   'talyn_create_loop', 'talyn_update_loop', 'talyn_set_loop_enabled', 'talyn_delete_loop', 'talyn_run_loop_now',
 ];
@@ -122,36 +118,26 @@ const EXCLUDED = [
 describe('session token tool scope', () => {
   it('names only real tools', () => {
     const names = new Set(TOOLS.map((t) => t.name));
-    for (const name of SESSION_TOKEN_TOOLS) expect(names.has(name)).toBe(true);
+    for (const name of [...WORKSPACE_TOOLS, ...SESSION_ONLY_TOOLS]) expect(names.has(name)).toBe(true);
   });
 
-  it('decides every tool: each is either allowed or deliberately excluded', () => {
-    const undecided = TOOLS.map((t) => t.name).filter((n) => !SESSION_TOKEN_TOOLS.has(n) && !EXCLUDED.includes(n));
-    expect(undecided).toEqual([]);
+  it.each(TOOLS.map((t) => t.name))('allows %s for a session token', (name) => {
+    expect(toolAllowedForCaller(name, SELF.session)).toBe(true);
   });
 
-  it.each(EXCLUDED)('excludes %s', (name) => {
-    expect(SESSION_TOKEN_TOOLS.has(name)).toBe(false);
+  it.each([...SESSION_ONLY_TOOLS])('refuses %s for a user token', (name) => {
+    expect(toolAllowedForCaller(name, undefined)).toBe(false);
   });
 
-  it.each([
-    'talyn_archive_session', 'talyn_retry_session', 'talyn_create_session', 'talyn_list_sessions', 'talyn_set_merge_queue',
-    'talyn_get_merge_queue_timeline', 'talyn_set_merge_queue_stack', 'talyn_list_pull_requests',
-    'talyn_list_tasks', 'talyn_list_loops', 'talyn_get_workflow', 'talyn_get_skill', 'talyn_list_repositories',
-    'talyn_memory_write', 'talyn_memory_search', 'talyn_memory_read', 'talyn_memory_forget', 'talyn_memory_list',
-    'talyn_list_setup_steps', 'talyn_close_pull_request', 'talyn_track_pull_request', 'talyn_list_slack_channels',
-    'talyn_slack_reply', 'talyn_slack_dm', 'talyn_list_posthog_inbox_backlog', 'talyn_ask_user',
-  ])('allows %s', (name) => {
-    expect(SESSION_TOKEN_TOOLS.has(name)).toBe(true);
-  });
-
-  it('lists only allowed tools for a session token, and every other tool for a user token', () => {
-    expect(listToolsFor(features, SELF).map((t) => t.name).sort()).toEqual([...SESSION_TOKEN_TOOLS].sort());
+  it('lists every tool for a session token, and every tool but the session-only ones for a user token', () => {
+    expect(listToolsFor(features, SELF).map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     expect(listToolsFor(features).map((t) => t.name)).toEqual(TOOLS.map((t) => t.name).filter((n) => !SESSION_ONLY_TOOLS.has(n)));
   });
 
-  it('keeps session-only tools in the session allow-list', () => {
-    for (const name of SESSION_ONLY_TOOLS) expect(SESSION_TOKEN_TOOLS.has(name)).toBe(true);
+  it('still hides a tool whose feature is off from a session token', () => {
+    const names = listToolsFor({ ...features, workflows: false }, SELF).map((t) => t.name);
+    expect(names).not.toContain('talyn_create_workflow');
+    expect(names).toContain('talyn_archive_session');
   });
 
   it('refuses talyn_ask_user for a user token: it has no session to ask from', async () => {
@@ -160,28 +146,24 @@ describe('session token tool scope', () => {
     expect(result.content[0].text).toBe('talyn_ask_user works only for an agent in a Talyn session.');
   });
 
-  it('ListTools on a session server hides excluded tools', async () => {
+  it('ListTools on a session server shows workspace tools', async () => {
     mockApi({ 'GET /api/v1/features': () => features });
     const server = buildMcpServer(OWNER, SELF);
     const result = await handlersOf(server).get('tools/list')!({ method: 'tools/list', params: {} }, {});
     await server.close();
     const names = result.tools!.map((t) => t.name);
     expect(names).toContain('talyn_archive_session');
-    expect(names).not.toContain('talyn_create_mcp_server');
+    for (const name of WORKSPACE_TOOLS) expect(names).toContain(name);
   });
 
-  it.each(['talyn_create_mcp_server', 'talyn_get_billing_status', 'talyn_delete_loop', 'talyn_add_repository'])(
-    'refuses %s for a session token without calling the API',
-    async (name) => {
-      const { calls } = mockApi({});
-      const result = await callTool(SELF, name, { workspace_id: 'ws1' });
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('is not available inside a session');
-      expect(calls).toHaveLength(0);
-    }
-  );
+  it('runs a workspace tool for a session token', async () => {
+    const { calls } = mockApi({ 'GET /api/v1/billing/status': () => ({ plan: 'free' }) });
+    const result = await callTool(SELF, 'talyn_get_billing_status');
+    expect(result.content[0].text).not.toContain('is not available inside a session');
+    expect(calls.length).toBeGreaterThan(0);
+  });
 
-  it('runs an allowed tool for a session token', async () => {
+  it('runs a session tool for a session token', async () => {
     const { calls } = mockApi({ 'GET /api/v1/workbenches': () => [session()] });
     const result = await callTool(SELF, 'talyn_list_sessions', { workspace_id: 'ws1' });
     expect(result.isError).toBeUndefined();
@@ -221,7 +203,7 @@ describe('session token tool scope', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('leaves a user token able to call an excluded tool', async () => {
+  it('leaves a user token able to call a workspace tool', async () => {
     const { calls } = mockApi({ 'GET /api/v1/billing/status': () => ({ plan: 'free' }) });
     await callTool({}, 'talyn_get_billing_status');
     expect(calls.length).toBeGreaterThan(0);
@@ -313,23 +295,23 @@ describe('tracking a PR from a session', () => {
     expect(calls.some((c) => c.url.pathname === '/api/v1/workspaces')).toBe(false);
   });
 
-  it('refuses add_repository before any request', async () => {
-    const { calls } = mockApi({});
-    await expect(
-      tool('track_pull_request').handler(OWNER, { url, add_repository: true }, SELF)
-    ).rejects.toThrow('add_repository is not available inside a session');
-    expect(calls).toHaveLength(0);
+  it('passes add_repository through for a session', async () => {
+    const { calls } = mockApi({
+      'GET /api/v1/workbenches/s1': () => session(),
+      'POST /api/v1/pull-requests/watch': () => pr,
+    });
+    await tool('track_pull_request').handler(OWNER, { url, add_repository: true }, SELF);
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.body).toEqual({ workspaceId: 'ws1', url, confirmAddRepo: true });
   });
 
-  it('refuses another workspace', async () => {
-    const { calls } = mockApi({ 'GET /api/v1/workbenches/s1': () => session() });
-    await expect(
-      tool('track_pull_request').handler(OWNER, { url, workspace_id: 'ws2' }, SELF)
-    ).rejects.toThrow("only in the session's workspace");
-    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  it('tracks in another workspace when the session passes its id', async () => {
+    const { calls } = mockApi({ 'POST /api/v1/pull-requests/watch': () => pr });
+    await tool('track_pull_request').handler(OWNER, { url, workspace_id: 'ws2' }, SELF);
+    expect(calls).toEqual([expect.objectContaining({ method: 'POST', body: { workspaceId: 'ws2', url, confirmAddRepo: false } })]);
   });
 
-  it('tells the session to ask the person when the repository is not watched', async () => {
+  it('tells the session to retry with add_repository when the repository is not watched', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string) =>
@@ -343,8 +325,7 @@ describe('tracking a PR from a session', () => {
       )
     );
     const text = await tool('track_pull_request').handler(OWNER, { url }, SELF);
-    expect(text).toContain('Ask the person to add it in the Talyn app');
-    expect(text).not.toContain('add_repository: true');
+    expect(text).toContain('add_repository: true');
   });
 
   it('is callable through a session server', async () => {

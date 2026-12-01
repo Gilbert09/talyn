@@ -48,8 +48,8 @@ talyn_list_repositories
 ```
 
 Each line is `<repository id>  owner/name  base: <branch>`.
-If the repository is not in the list, stop. Tell the person to add it in Talyn.
-You cannot add repositories from a session.
+If the repository is not in the list, add it with `talyn_add_repository` (`repo` is `owner/name`).
+Then use the id that it returns.
 
 ## 2. Write the brief
 

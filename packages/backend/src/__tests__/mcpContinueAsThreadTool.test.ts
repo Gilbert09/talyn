@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 /** `talyn_continue_as_thread`: which session may turn itself into a thread, what it sends, and what it tells the agent. */
@@ -41,8 +40,7 @@ const thread = { id: 't1', workspaceId: 'ws1', name: 'address-fix-2', title: 'Ad
 afterEach(() => vi.unstubAllGlobals());
 
 describe('talyn_continue_as_thread', () => {
-  it('is in the session allow-list, with no required argument', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_continue_as_thread')).toBe(true);
+  it('has no required argument', () => {
     const schema = tool('continue_as_thread').inputSchema as { properties: Record<string, unknown>; required: string[] };
     expect(schema.required).toEqual([]);
     expect(Object.keys(schema.properties).sort()).toEqual(['prompt', 'session_id']);

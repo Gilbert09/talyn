@@ -18,7 +18,6 @@ import {
 } from '@talyn/shared';
 import { createTestDb, seedUser } from './helpers/testDb.js';
 import { workspaces } from '../db/schema.js';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS } from '../mcp/tools/index.js';
 
 /**
@@ -105,7 +104,6 @@ describe('session skill pack', () => {
       expect(cited.size).toBeGreaterThan(0);
       for (const tool of cited) {
         expect(toolsByName.has(tool), `${name} cites ${tool}, which is not a registered tool`).toBe(true);
-        expect(SESSION_TOKEN_TOOLS.has(tool), `${name} cites ${tool}, which a session token may not call`).toBe(true);
       }
     });
 
@@ -117,7 +115,6 @@ describe('session skill pack', () => {
       for (const tool of ['talyn_list_accounts', 'talyn_set_session_account']) expect(cited.has(tool)).toBe(true);
       for (const tool of cited) {
         expect(toolsByName.has(tool), `the briefing cites ${tool}, which is not a registered tool`).toBe(true);
-        expect(SESSION_TOKEN_TOOLS.has(tool), `the briefing cites ${tool}, which a session token may not call`).toBe(true);
       }
     });
 

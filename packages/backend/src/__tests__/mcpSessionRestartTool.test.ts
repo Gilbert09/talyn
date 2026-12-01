@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 /** `talyn_restart_session`: whom a session token may restart, what it sends, and what it tells the agent. */
@@ -42,8 +41,7 @@ const answer = (overrides: Record<string, unknown> = {}) => ({ outcome: 'after_t
 afterEach(() => vi.unstubAllGlobals());
 
 describe('talyn_restart_session', () => {
-  it('is in the session allow-list, with no required argument', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_restart_session')).toBe(true);
+  it('has no required argument', () => {
     const schema = tool('restart_session').inputSchema as { properties: Record<string, unknown>; required: string[] };
     expect(schema.required).toEqual([]);
     expect(Object.keys(schema.properties).sort()).toEqual(['continue_with', 'reason', 'session_id']);

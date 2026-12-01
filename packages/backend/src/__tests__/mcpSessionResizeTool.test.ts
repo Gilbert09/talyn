@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_SIZES } from '@talyn/shared';
-import { SESSION_TOKEN_TOOLS } from '../mcp/sessionScope.js';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
 
 /** `talyn_resize_session`: whom a session token may resize, what it sends, and what it tells the agent. */
@@ -45,8 +44,7 @@ const answer = (overrides: Record<string, unknown> = {}) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('talyn_resize_session', () => {
-  it('is in the session allow-list, with a size enum that matches the sizes', () => {
-    expect(SESSION_TOKEN_TOOLS.has('talyn_resize_session')).toBe(true);
+  it('has a size enum that matches the sizes', () => {
     const schema = tool('resize_session').inputSchema as { properties: Record<string, { enum?: string[] }>; required: string[] };
     expect(schema.required).toEqual(['size']);
     expect(schema.properties.size.enum).toEqual(Object.keys(SANDBOX_SIZES));
