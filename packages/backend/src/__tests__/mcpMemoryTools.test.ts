@@ -163,14 +163,18 @@ describe('memory_write', () => {
     expect(text).toMatch(outcome === 'created' ? /^Saved/ : /^Updated/);
   });
 
-  it('names the entries it forgot at the limit and adds a card for each', async () => {
+  it('names the entries it forgot at the limit but adds a card only for the written entry', async () => {
     const old = memory({ id: 'm9', name: 'old note', scope: 'workspace', repositoryId: null, useCount: 2 });
-    mockApi({ 'POST /api/v1/workbenches/memory': () => ({ entry: memory(), outcome: 'created', evicted: [old] }) });
+    const older = memory({ id: 'm8', name: 'older note', scope: 'workspace', repositoryId: null, useCount: 0 });
+    mockApi({ 'POST /api/v1/workbenches/memory': () => ({ entry: memory(), outcome: 'created', evicted: [old, older] }) });
     const text = await tool('memory_write').handler(OWNER, writeArgs, SELF);
-    expect(text).toContain('the least-read entry:\n  m9  old note  (project, workspace, read 2 times)');
+    expect(text).toContain('the least-read entries:\n  m9  old note  (project, workspace, read 2 times)');
+    expect(text).toContain('m8  older note');
+    expect(announceMemoryChange).toHaveBeenCalledTimes(1);
     expect(announceMemoryChange).toHaveBeenCalledWith('s1', {
-      action: 'forgotten', memoryId: 'm9', name: 'old note', memoryType: 'project', scope: 'workspace',
+      action: 'created', memoryId: 'm1', name: 'build command', memoryType: 'project', scope: 'repository',
     });
+    expect(announceMemoryChange).not.toHaveBeenCalledWith('s1', expect.objectContaining({ action: 'forgotten' }));
   });
 
   it('adds no card for a user token', async () => {
