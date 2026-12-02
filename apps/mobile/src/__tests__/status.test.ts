@@ -1,6 +1,6 @@
 import type { ContextAttentionReason, WorkbenchPullRequestSummary } from '@talyn/shared';
 
-import { PLAN_LABEL, prNumberTone, prReview, prRowStatus, prStatus, sessionPr, sessionState, withPlanAttention, workbenchState,
+import { PLAN_LABEL, PR_FAILED_LABEL, prNumberTone, prReview, prRowStatus, prStatus, sessionPr, sessionState, withPlanAttention, workbenchState,
   type SessionState, type SessionStateKind } from '../lib/status';
 import { chat, pr, session } from './workflowFixtures';
 
@@ -119,6 +119,12 @@ describe('plan attention', () => {
     ['idle with no reason', state('idle'), undefined, 'idle', 'idle'],
     ['idle with a null reason', state('idle'), null, 'idle', 'idle'],
     ['idle with another reason', state('idle'), 'reply', 'idle', 'idle'],
+    ['idle with a failed pull request', state('idle'), 'pr', 'failed', PR_FAILED_LABEL],
+    ['changes with a failed pull request', state('unshipped'), 'pr', 'failed', PR_FAILED_LABEL],
+    ['working with a failed pull request', state('working'), 'pr', 'working', 'working'],
+    ['starting with a failed pull request', state('starting'), 'pr', 'starting', 'starting'],
+    ['failed with a failed pull request', state('failed'), 'pr', 'failed', 'failed'],
+    ['a question with a failed pull request', state('needs_reply'), 'pr', 'failed', PR_FAILED_LABEL],
   ])('%s', (_name, input, reason, kind, label) => {
     expect(withPlanAttention(input, reason)).toEqual({ kind, label });
   });

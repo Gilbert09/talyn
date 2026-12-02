@@ -617,7 +617,8 @@ describe('LocalTurnController Create PR', () => {
     expect(api.createPullRequest).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(
       'Could not open the pull request',
-      'The agent did not return a pull request title. Press Create PR to try again.'
+      'The agent did not return a pull request title. Press Create PR to try again.',
+      expect.objectContaining({ label: 'Open session' })
     );
     // It asked the backend for a PR the agent opened itself, by the worktree's HEAD.
     expect(api.adoptPullRequest).toHaveBeenCalledWith('wb1', { sha: HEAD_SHA, branch: 'agent-branch' });
@@ -665,7 +666,11 @@ describe('LocalTurnController Create PR', () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.message).toMatch(/^GitHub refused the push\. Check that your git credentials can write to acme\/app\./);
     expect(api.createPullRequest).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith('Could not open the pull request', outcome.message);
+    expect(toast.error).toHaveBeenCalledWith(
+      'Could not open the pull request',
+      outcome.message,
+      expect.objectContaining({ label: 'Open session' })
+    );
   });
 
   describe('a failure the agent can fix', () => {

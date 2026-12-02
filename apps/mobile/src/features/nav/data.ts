@@ -39,7 +39,7 @@ export function useNeedsYouCount(): number {
   return offered ? needsYouCount(personal.sessions, personal.threads, reasons) : 0;
 }
 
-/** A row's state with the plan the server reports. Reads what the drawer already loaded. */
+/** A row's state with the plan or failed pull request the server reports. Reads what the drawer already loaded. */
 export function usePlanState(id: string, state: SessionState): SessionState {
   const reasons = useResource<AttentionReasons>('contextAttention', '', false).data;
   return withPlanAttention(state, reasons?.[id]);

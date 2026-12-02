@@ -24,7 +24,12 @@ import {
   workspaces as workspacesTable,
 } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
-import { attentionChatsQuery, attentionSessionsQuery, contextAttention } from '../services/workbenches/attention.js';
+import {
+  attentionChatsQuery,
+  attentionSessionsQuery,
+  contextAttention,
+  PR_FAILED_WINDOW,
+} from '../services/workbenches/attention.js';
 
 const BASE: AttentionSessionInput = {
   kind: 'session',
@@ -55,6 +60,12 @@ describe('sessionNeedsAttention', () => {
     ['a plan while the box starts', { status: 'provisioning', chats: [{ status: 'idle', queued: 0, planPending: true }] }, false],
     ['a thread with a plan', { kind: 'thread', chats: [{ status: 'idle', queued: 0, planPending: true }] }, true],
     ['an archived session with a plan', { archivedAt: new Date(), chats: [{ status: 'idle', queued: 0, planPending: true }] }, false],
+    ['a pull request that could not open', { chats: [{ status: 'idle', queued: 0, prFailed: true }] }, true],
+    ['a failed pull request while another chat works', { chats: [{ status: 'idle', queued: 0, prFailed: true }, { status: 'running', queued: 0 }] }, false],
+    ['a failed pull request with a queued retry', { chats: [{ status: 'idle', queued: 1, prFailed: true }] }, false],
+    ['a failed pull request flag on a running chat', { chats: [{ status: 'running', queued: 0, prFailed: true }] }, false],
+    ['a failed pull request while the box starts', { status: 'provisioning', chats: [{ status: 'idle', queued: 0, prFailed: true }] }, false],
+    ['an archived session with a failed pull request', { archivedAt: new Date(), chats: [{ status: 'idle', queued: 0, prFailed: true }] }, false],
     ['an archived session that failed', { archivedAt: new Date(), status: 'error' }, false],
     ['a session with archived status', { status: 'archived', chats: [{ status: 'awaiting_input', queued: 0 }] }, false],
     ['a session with no chats', { chats: [] }, false],
@@ -66,6 +77,7 @@ describe('sessionNeedsAttention', () => {
 describe('sessionAttentionKey', () => {
   const chat = (id: string, status: string, turnCount = 1, queued = 0) => ({ id, status, queued, turnCount });
   const plan = (id: string, turnCount = 1) => ({ ...chat(id, 'idle', turnCount), planPending: true });
+  const prFailed = (id: string, turnCount = 1) => ({ ...chat(id, 'idle', turnCount), prFailed: true });
 
   it.each<[string, Partial<AttentionSessionInput>, string | null]>([
     ['an idle session', { chats: [chat('c1', 'idle')] }, null],
@@ -79,6 +91,11 @@ describe('sessionAttentionKey', () => {
     ['two plans, in a stable order', { chats: [plan('c2', 1), plan('c1', 3)] }, 'plan:c1@3,c2@1'],
     ['a question wins over a plan', { chats: [plan('c1'), chat('c2', 'awaiting_input', 2)] }, 'reply:c2@2'],
     ['a failure wins over a plan', { chats: [plan('c1'), chat('c2', 'error', 2)] }, 'chat_error:c2@2'],
+    ['a pull request that could not open', { chats: [prFailed('c1', 2)] }, 'pr:c1@2'],
+    ['two failed pull requests, in a stable order', { chats: [prFailed('c2', 1), prFailed('c1', 3)] }, 'pr:c1@3,c2@1'],
+    ['a question wins over a failed pull request', { chats: [prFailed('c1'), chat('c2', 'awaiting_input', 2)] }, 'reply:c2@2'],
+    ['a plan wins over a failed pull request', { chats: [prFailed('c1'), plan('c2', 2)] }, 'plan:c2@2'],
+    ['a failure wins over a failed pull request', { chats: [prFailed('c1'), chat('c2', 'error', 2)] }, 'chat_error:c2@2'],
     ['a chat with no id or turn count', { chats: [{ status: 'awaiting_input', queued: 0 }] }, 'reply:@0'],
     ['an archived session', { archivedAt: new Date(), status: 'error' }, null],
   ])('%s', (_label, patch, expected) => {
@@ -92,6 +109,8 @@ describe('sessionAttentionKey', () => {
     ['a question after a failure', { chats: [chat('c1', 'error')] }, { chats: [chat('c1', 'awaiting_input')] }],
     ['a plan in a later turn', { chats: [plan('c1', 1)] }, { chats: [plan('c1', 2)] }],
     ['a question after a plan', { chats: [plan('c1', 1)] }, { chats: [chat('c1', 'awaiting_input', 1)] }],
+    ['a failed pull request in a later turn', { chats: [prFailed('c1', 1)] }, { chats: [prFailed('c1', 2)] }],
+    ['a failed pull request after a failure', { chats: [chat('c1', 'error', 1)] }, { chats: [prFailed('c1', 1)] }],
   ])('names a new alert differently: %s', (_label, before, after) => {
     const a = sessionAttentionKey({ ...BASE, ...before });
     const b = sessionAttentionKey({ ...BASE, ...after });
@@ -142,12 +161,14 @@ describe('attentionReason', () => {
       { chats: [{ id: 'c1', status: 'error', queued: 0, turnCount: 1 }] },
       { chats: [{ id: 'c1', status: 'awaiting_input', queued: 0, turnCount: 1 }] },
       { chats: [{ id: 'c1', status: 'idle', queued: 0, turnCount: 1, planPending: true }] },
+      { chats: [{ id: 'c1', status: 'idle', queued: 0, turnCount: 1, prFailed: true }] },
     ];
     expect(inputs.map((patch) => attentionReason(sessionAttentionKey({ ...BASE, ...patch })))).toEqual([
       'failed',
       'failed',
       'reply',
       'plan',
+      'pr',
     ]);
   });
 });
@@ -157,6 +178,7 @@ describe('attentionReasonText', () => {
     ['failed', /failed\. Open it to see the error/],
     ['reply', /asked you a question/],
     ['plan', /wrote a plan\. Open the session to approve it/],
+    ['pr', /could not open the pull request\. Open the session to see the error/],
   ])('%s', (reason, expected) => {
     expect(attentionReasonText(reason)).toMatch(expected);
   });
@@ -167,7 +189,7 @@ describe('withKnownAttentionReasons', () => {
 
   it.each<[string, Record<string, string> | undefined, Record<string, string> | undefined]>([
     ['no sessions from an older server', undefined, undefined],
-    ['only known reasons', { a: 'reply', b: 'plan', c: 'failed' }, { a: 'reply', b: 'plan', c: 'failed' }],
+    ['only known reasons', { a: 'reply', b: 'plan', c: 'failed', d: 'pr' }, { a: 'reply', b: 'plan', c: 'failed', d: 'pr' }],
     ["an older server's conflict", { a: 'reply', b: 'conflict' }, { a: 'reply' }],
     ['a reason from a newer server', { a: 'later' }, {}],
   ])('%s', (_label, sessions, expected) => {
@@ -391,6 +413,83 @@ describe('contextAttention (pglite)', () => {
       await db.update(chatsTable).set({ turnCount: 2 }).where(eq(chatsTable.id, 's1-chat-0'));
       await transcript('s1-chat-0', 2, [['user', 'Approve and build']]);
       expect((await contextAttention(db, OWNER)).sessions).toEqual({});
+    });
+  });
+
+  describe('a pull request that could not open', () => {
+    let seq = 0;
+    type Item = ['user' | 'result' | 'pr_ok' | 'pr_failed', number];
+    /** Append events the way a turn stores them, and move the chat's seq allocator past them. */
+    const events = async (chatId: string, items: Item[]) => {
+      await db.insert(eventsTable).values(
+        items.map(([kind, turn]) => ({
+          chatId,
+          seq: ++seq,
+          turn,
+          event:
+            kind === 'user'
+              ? { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Ship it' }] } }
+              : kind === 'result'
+                ? { type: 'result', subtype: 'success', result: 'done' }
+                : kind === 'pr_ok'
+                  ? { type: 'talyn_pr', ok: true, number: 7, url: 'https://github.com/acme/app/pull/7', existing: false }
+                  : { type: 'talyn_pr', ok: false, message: 'Could not push the branch.' },
+        })),
+      );
+      await db.update(chatsTable).set({ nextSeq: seq + 1 }).where(eq(chatsTable.id, chatId));
+    };
+    beforeEach(() => {
+      seq = 0;
+    });
+
+    it.each<[string, Item[], boolean]>([
+      ['a failed pull request at the end of the turn', [['user', 1], ['result', 1], ['pr_failed', 1]], true],
+      ['a failed pull request with events after it in the same turn', [['user', 1], ['pr_failed', 1], ['result', 1]], true],
+      ['a pull request that opened', [['user', 1], ['result', 1], ['pr_ok', 1]], false],
+      ['a retry that opened the pull request', [['user', 1], ['pr_failed', 1], ['user', 2], ['result', 2], ['pr_ok', 2]], false],
+      ['a retry that failed again', [['user', 1], ['pr_failed', 1], ['user', 2], ['result', 2], ['pr_failed', 2]], true],
+      ['a later turn with no pull request', [['user', 1], ['pr_failed', 1], ['user', 2], ['result', 2]], false],
+      ['an old success before a new failure', [['pr_ok', 1], ['user', 2], ['pr_failed', 2]], true],
+      ['a turn with no pull request', [['user', 1], ['result', 1]], false],
+    ])('%s', async (_label, items, counted) => {
+      await session('s1');
+      await events('s1-chat-0', items);
+      expect((await contextAttention(db, OWNER)).sessions).toEqual(counted ? { s1: 'pr' } : {});
+    });
+
+    it('counts it for the space and the workspace', async () => {
+      await session('s1', { spaceId: 'sp1' });
+      await events('s1-chat-0', [['user', 1], ['pr_failed', 1]]);
+      expect(await contextAttention(db, OWNER)).toEqual({
+        workspaces: { ws1: 1 },
+        spaces: { sp1: 1 },
+        workspaceSpaces: { ws1: { sp1: 1 } },
+        sessions: { s1: 'pr' },
+      });
+    });
+
+    it('reads only the newest events of the chat', async () => {
+      await session('s1');
+      await events('s1-chat-0', [['user', 1], ['pr_failed', 1]]);
+      await events('s1-chat-0', Array.from({ length: PR_FAILED_WINDOW + 1 }, (): Item => ['result', 1]));
+      expect((await contextAttention(db, OWNER)).sessions).toEqual({});
+    });
+
+    it.each<[string, Parameters<typeof session>[1]]>([
+      ['a running turn', { chats: [{ status: 'running' }] }],
+      ['a queued message', { chats: [{ status: 'idle', queued: 1 }] }],
+      ['a closed tab', { chats: [{ status: 'idle', closed: true }] }],
+      ['an archived session', { archived: true }],
+    ])('does not count it in %s', async (_label, opts) => {
+      await session('s1', opts);
+      await events('s1-chat-0', [['user', 1], ['pr_failed', 1]]);
+      expect((await contextAttention(db, OWNER)).sessions).toEqual({});
+    });
+
+    it('counts a failed chat as failed, not as a pull request', async () => {
+      await session('s1', { chats: [{ status: 'error' }] });
+      await events('s1-chat-0', [['user', 1], ['pr_failed', 1]]);
+      expect((await contextAttention(db, OWNER)).sessions).toEqual({ s1: 'failed' });
     });
   });
 

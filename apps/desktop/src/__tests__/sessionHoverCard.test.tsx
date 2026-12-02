@@ -252,6 +252,7 @@ describe('session hover card', () => {
     ['failed', 'failed. Open it to see the error'],
     ['reply', 'The agent asked you a question'],
     ['plan', 'The agent wrote a plan'],
+    ['pr', 'Talyn could not open the pull request'],
   ] as const)('says why a %s session needs you', async (reason, expected) => {
     useContextAttentionStore.setState({ counts: { workspaces: { ws1: 1 }, spaces: {}, sessions: { incidents: reason } } });
     show();

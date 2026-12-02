@@ -28,10 +28,13 @@ export interface ContextAttentionCounts {
   sessions?: Record<string, ContextAttentionReason>;
 }
 
-/** What a counted session waits on me for. */
-export type ContextAttentionReason = 'failed' | 'reply' | 'plan';
+/**
+ * What a counted session waits on me for. `pr`: the newest turn could not
+ * open its pull request (for example, GitHub refused the push).
+ */
+export type ContextAttentionReason = 'failed' | 'reply' | 'plan' | 'pr';
 
-const KNOWN_REASONS: ReadonlySet<string> = new Set<ContextAttentionReason>(['failed', 'reply', 'plan']);
+const KNOWN_REASONS: ReadonlySet<string> = new Set<ContextAttentionReason>(['failed', 'reply', 'plan', 'pr']);
 
 /**
  * The server's answer without the sessions whose reason this client does not
@@ -55,15 +58,23 @@ export interface AttentionSessionInput {
    * `id` and `turnCount` name the alert in {@link sessionAttentionKey}.
    * `planPending` is true when the agent's latest reply holds a plan that
    * waits for "Approve and build" (a ```talyn-plan block after the last
-   * message from a person).
+   * message from a person). `prFailed` is true when the newest turn of an idle
+   * chat could not open its pull request.
    */
-  chats: { id?: string; status: WorkbenchChatStatus | string; queued: number; turnCount?: number; planPending?: boolean }[];
+  chats: {
+    id?: string;
+    status: WorkbenchChatStatus | string;
+    queued: number;
+    turnCount?: number;
+    planPending?: boolean;
+    prFailed?: boolean;
+  }[];
 }
 
 /**
  * True when a session waits on me. It is the server's half of the sidebar's
- * `sessionState`: a failure, a question for me, or a plan that waits for my
- * approval. The sidebar also counts an unread reply, but read state is kept
+ * `sessionState`: a failure, a question for me, a plan that waits for my
+ * approval, or a pull request that the agent's turn could not open. The sidebar also counts an unread reply, but read state is kept
  * only in the open app, so the server cannot know it.
  *
  * A pull request with conflicts does not count. The agent can resolve
@@ -94,6 +105,8 @@ export function sessionAttentionKey(session: AttentionSessionInput): string | nu
   if (asking.length > 0) return chatKey('reply', asking);
   const planning = session.chats.filter((c) => c.planPending && c.status === 'idle');
   if (planning.length > 0) return chatKey('plan', planning);
+  const prFailed = session.chats.filter((c) => c.prFailed && c.status === 'idle');
+  if (prFailed.length > 0) return chatKey('pr', prFailed);
   return null;
 }
 
@@ -103,6 +116,7 @@ export function attentionReason(key: string | null): ContextAttentionReason | nu
   const head = key.split(':', 1)[0];
   if (head === 'reply') return 'reply';
   if (head === 'plan') return 'plan';
+  if (head === 'pr') return 'pr';
   return 'failed';
 }
 
@@ -119,6 +133,8 @@ export function attentionReasonText(reason: ContextAttentionReason): string {
       return 'The agent asked you a question. Open the session to answer it.';
     case 'plan':
       return 'The agent wrote a plan. Open the session to approve it or ask for changes.';
+    case 'pr':
+      return 'Talyn could not open the pull request. Open the session to see the error.';
   }
 }
 

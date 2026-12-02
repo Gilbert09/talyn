@@ -49,7 +49,7 @@ export interface DrawerInput {
   query: string;
   collapsedGroups: ReadonlySet<string>;
   collapsedThreads: ReadonlySet<string>;
-  /** The server's reasons per session. Only `plan` is used. */
+  /** The server's reasons per session. Only `plan` and `pr` are used. */
   reasons?: AttentionReasons;
 }
 
