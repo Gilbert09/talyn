@@ -82,8 +82,9 @@ export const TALYN_SKILLS_NOTE =
 export const TALYN_THREAD_NOTE =
   'This is a Talyn thread. It has no repository: plan the work, start sessions on repositories with ' +
   '`talyn_create_session`, then end your turn. Talyn wakes you when a session finishes, opens a pull request ' +
-  'or needs an answer. When a session asks a question, answer it with `talyn_send_session_message` if you can, ' +
-  'or ask the person with `talyn_ask_user`. Use the `talyn-thread` skill.';
+  'or needs an answer. When a session asks a question, answer it with `talyn_send_session_message` if you can. ' +
+  'If you cannot, do not ask the person the same question with `talyn_ask_user`: they already see it in the session. ' +
+  'Use the `talyn-thread` skill.';
 
 /** Told to every turn of a session whose workspace has memory on and whose box has Talyn's MCP server. */
 export const TALYN_MEMORY_NOTE =
