@@ -70,9 +70,12 @@ describe('session controls', () => {
     expect(mockRouter.back).toHaveBeenCalled();
   });
   it('hides the next action while the keyboard is open and keeps the title', async () => {
-    const listeners = new Map<string, (event: { endCoordinates: { height: number } }) => void>();
-    jest.spyOn(Keyboard, 'addListener').mockImplementation(((name: string, listener: (event: { endCoordinates: { height: number } }) => void) => {
-      listeners.set(name, listener); return { remove: jest.fn() };
+    type Listener = (event: { endCoordinates: { height: number } }) => void;
+    // Every listener of an event, as the screen has more than one keyboard reader.
+    const added = new Map<string, Listener[]>();
+    const listeners = { get: (name: string) => (event: Parameters<Listener>[0]) => added.get(name)?.forEach((listener) => listener(event)) };
+    jest.spyOn(Keyboard, 'addListener').mockImplementation(((name: string, listener: Listener) => {
+      added.set(name, [...(added.get(name) ?? []), listener]); return { remove: jest.fn() };
     }) as never);
     mockActive.api.workbenches.get.mockResolvedValue(session({ pullRequestId: null, pr: null, diffStat: { files: 1, added: 2, removed: 1 } }));
     await render(<WorkbenchDetailScreen kind="session" />);

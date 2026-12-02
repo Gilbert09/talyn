@@ -221,3 +221,50 @@ describe('new work with images', () => {
     expect(readImageDrafts('new:prompt')).toHaveLength(1);
   });
 });
+
+describe('new work effort', () => {
+  const startButton = () => screen.getByRole('button', { name: 'Start session' });
+  const pickEffort = async (label: string) => {
+    await fireEvent.press(await screen.findByRole('button', { name: 'Reasoning effort: High. Change effort' }));
+    await fireEvent.press(await screen.findByRole('button', { name: label }));
+    expect(await screen.findByRole('button', { name: `Reasoning effort: ${label}. Change effort` })).toBeVisible();
+  };
+
+  it.each([
+    ['Low', 'low'],
+    ['Medium', 'medium'],
+    ['Extra high', 'xhigh'],
+    ['Max', 'max'],
+  ] as const)('gives the first chat the %s effort', async (label, effort) => {
+    await render(<NewWorkScreen />);
+    await pickEffort(label);
+    await fireEvent.changeText(await screen.findByLabelText('Task'), 'Fix the flaky test');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await fireEvent.press(startButton());
+    await waitFor(() => expect(mockActive.api.workbenches.updateChat).toHaveBeenCalledWith('chat-one', { effort }));
+  });
+
+  it('leaves the first chat alone at the default effort', async () => {
+    await render(<NewWorkScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Task'), 'Fix the flaky test');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await fireEvent.press(startButton());
+    await waitFor(() => expect(mockActive.api.workbenches.create).toHaveBeenCalled());
+    expect(mockActive.api.workbenches.updateChat).not.toHaveBeenCalled();
+  });
+
+  it('sends the effort with a first message that has images', async () => {
+    mockPicker.launchImageLibraryAsync.mockResolvedValue({ canceled: false,
+      assets: [{ uri: 'file:///cat.png', fileName: 'cat.png', mimeType: 'image/png', fileSize: 1000 }] });
+    jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((_options, callback) => callback(0));
+    await render(<NewWorkScreen />);
+    await pickEffort('Max');
+    await fireEvent.changeText(await screen.findByLabelText('Task'), 'Fix this screen');
+    await fireEvent.press(await screen.findByRole('button', { name: 'Attach an image' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove cat.jpg' })).toBeVisible());
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await fireEvent.press(startButton());
+    await waitFor(() => expect(mockActions.send).toHaveBeenCalledWith('chat-one', expect.objectContaining({ text: 'Fix this screen', effort: 'max' })));
+    await waitFor(() => expect(mockActive.api.workbenches.updateChat).toHaveBeenCalledWith('chat-one', { effort: 'max' }));
+  });
+});

@@ -1,5 +1,6 @@
 import { spaces, workbenches, workspaces as workspaceApi, type PRRow, type WatchedRepo } from '@talyn/client/native';
-import { fleetAgentForModel, type SpaceRepository, type Workbench, type WorkbenchAgent, type WorkbenchReadiness, type Workspace } from '@talyn/shared';
+import { DEFAULT_WORKBENCH_EFFORT, fleetAgentForModel, type SpaceRepository, type Workbench, type WorkbenchAgent, type WorkbenchEffort, type WorkbenchReadiness,
+  type Workspace } from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -26,6 +27,7 @@ import { chatActions } from '../chat/actions';
 import { ComposerImages } from '../chat/AttachmentViews';
 import { writeImageDrafts } from '../chat/attachmentDrafts';
 import { buildMessageInput, type ImageDraft } from '../chat/attachments';
+import { EFFORT_SYMBOL, EffortSheet } from '../chat/EffortSheet';
 import { focusAfterImagePicker, showImagePicker } from '../chat/imagePicker';
 import { useActiveContext } from '../spaces/context';
 import { ConnectAgentSheet } from '../agents/connect/ConnectAgentSheet';
@@ -40,7 +42,7 @@ import { addsRepositoryNote, spaceBlockedReason, spaceCreateBody, spacePlacehold
 import { useInlineImages } from './useInlineImages';
 import { ComposerFormattedText } from '../chat/ComposerFormatting';
 
-type SheetKind = 'mode' | 'repository' | 'branch' | 'model';
+type SheetKind = 'mode' | 'repository' | 'branch' | 'model' | 'effort';
 
 const MODE_ICON: Record<NewWorkMode, Symbol> = {
   session: { ios: 'chevron.left.forwardslash.chevron.right', android: 'code' },
@@ -51,6 +53,7 @@ const CHIP_ICON: Record<Exclude<ComposerChip, 'mode'>, Symbol> = {
   branch: { ios: 'arrow.triangle.branch', android: 'call_split' },
   internet: { ios: 'globe', android: 'language' },
   model: { ios: 'sparkles', android: 'auto_awesome' },
+  effort: EFFORT_SYMBOL,
 };
 // About eight lines of body text, then the field scrolls.
 const PROMPT_MAX_HEIGHT = 8 * 22 + 20;
@@ -64,7 +67,7 @@ const MOVE = { damping: 26, stiffness: 260, mass: 0.9 };
  * A drag down the list lifts the composer to the top as a compact field, so
  * the list gets the page. A pull back to the top or a tap on the field undoes it.
  * Repository, branch and internet sit in a row above the composer, and the
- * mode and model sit inside it. Each opens a sheet. Works as the home screen
+ * mode, model and effort sit inside it. Each opens a sheet. Works as the home screen
  * (`presentation="home"`) and as a pushed route. After a start a route
  * replaces itself and home pushes.
  */
@@ -119,6 +122,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
   const [repositoryId, setRepositoryId] = useState('');
   const [wantedAgent, setWantedAgent] = useState<WorkbenchAgent | null>(null);
   const [pickedModel, setPickedModel] = useState<string | null>(null);
+  const [effort, setEffort] = useState<WorkbenchEffort>(DEFAULT_WORKBENCH_EFFORT);
   const [baseBranch, setBaseBranch] = useState('');
   const [pullRequest, setPullRequest] = useState<NewWorkPullRequest | null>(null);
   const [internetAccess, setInternetAccess] = useState(true);
@@ -187,7 +191,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
   const agent = usableAgent(sandbox, wantedAgent ?? sandbox?.usageFallback ?? defaultAgent);
   const model = pickedModel && modelsFor(agent).some((item) => item.id === pickedModel) ? pickedModel : modelFor(settingsSource?.settings, agent);
   const startFrom = prsOn ? activePullRequest(pullRequest, repository) : null;
-  const form: NewWorkForm = { mode, prompt, repository, agent, model, baseBranch, internetAccess, pullRequest: startFrom };
+  const form: NewWorkForm = { mode, prompt, repository, agent, model, effort, baseBranch, internetAccess, pullRequest: startFrom };
   const blocked = (inSpace ? spaceBlockedReason(form, inSpace.team, sandbox, offline, attached.length) : blockedReason(form, sandbox, offline, attached.length)) ?? images.block;
   const send = sendState(blocked, busy, workspaceId);
   const sandboxOk = sandboxChoice(sandbox);
@@ -195,7 +199,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
   const unreachable = sandbox?.reasons[0]?.code === 'unreachable';
   const branch = effectiveBranch(baseBranch, repository);
   const chipState: ChipState = { mode, repository, repositoriesLoading: reposStatus !== 'ready' && !repos.length,
-    branch, pullRequest: startFrom, internetAccess, agent, model };
+    branch, pullRequest: startFrom, internetAccess, agent, model, effort };
   const chips = composerChips(mode, repository);
   const addsNote = inSpace && home ? addsRepositoryNote(mode, repository?.fullName, settingsSource) : null;
 
@@ -215,6 +219,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
       if (inSpace) {
         const created = await spaces.createSession(inSpace.space.id, spaceCreateBody(form, withImages));
         trackCreated(created.workbench, form, withImages);
+        applyFirstChatEffort(created.workbench, form);
         if (mode === 'session' && repository) rememberRepository(repoKey, repository.id);
         // With a chat to take the images, the session opens at once and the first message goes after, like web.
         if (withImages && created.workspaceId === workspaceId && created.workbench.chats?.[0]?.id) {
@@ -238,6 +243,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
       }
       const item = await workflow.createWorkbench(input);
       trackCreated(item, form, withImages);
+      applyFirstChatEffort(item, form);
       if (mode === 'session' && repository) rememberRepository(repoKey, repository.id);
       if (withImages && item.chats?.[0]?.id) {
         workflow.updateLocal(draftKey, { draft: '' }); images.clear(); setBaseBranch(''); setPullRequest(null);
@@ -263,14 +269,26 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
   };
 
   /**
+   * The create takes no effort, so the first chat gets it after, like web. The queued first message takes the
+   * chat's effort when it runs, and the box boots for far longer than this request takes.
+   */
+  const applyFirstChatEffort = (item: Workbench, sent: NewWorkForm) => {
+    const chat = item.chats?.[0];
+    if (!chat || !sent.effort || sent.effort === DEFAULT_WORKBENCH_EFFORT) return;
+    // This screen has gone by then. The session's effort chip shows the value the chat kept.
+    void workflow.updateChatSettings(item.id, chat.id, { effort: sent.effort }).catch(() => undefined);
+  };
+
+  /**
    * Like web: a first message with images goes after the create. When it fails, the new chat's composer keeps it.
    * False when there is no chat to keep it in.
    */
   const sendFirstMessage = async (item: Workbench, sent: NewWorkForm, drafts: ImageDraft[]): Promise<boolean> => {
-    const input = buildMessageInput(sent.prompt.trim(), drafts);
+    const chosen = sent.effort && sent.effort !== DEFAULT_WORKBENCH_EFFORT ? { effort: sent.effort } : {};
+    const input = { ...buildMessageInput(sent.prompt.trim(), drafts), ...chosen };
     let chatId = item.chats?.[0]?.id ?? null;
     try {
-      chatId ??= (await workbenches.createChat(item.id, { model: sent.model })).id;
+      chatId ??= (await workbenches.createChat(item.id, { model: sent.model, ...chosen })).id;
       const ack = await chatActions.send(chatId, input);
       trackEvent('session_message_sent', { queued: ack.queued, plan_mode: false, model_id: sent.model, attachments_count: input.attachments?.length ?? 0 });
       void workflow.load('workbench', item.id);
@@ -343,6 +361,8 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
       maxWidth={200} disabled={busy || (repositories.status !== 'ready' && !repos.length)} onPress={() => openSheet('repository')} />;
     if (kind === 'branch') return <ContextChip key={kind} icon={CHIP_ICON.branch} label={label.text} accessibilityLabel={label.accessibilityLabel}
       maxWidth={140} mono disabled={busy} onPress={() => openSheet('branch')} />;
+    if (kind === 'effort') return <Chip key={kind} icon={CHIP_ICON.effort} label={label.text} accessibilityLabel={label.accessibilityLabel}
+      disabled={busy} onPress={() => openSheet('effort')} />;
     return <Chip key={kind} icon={CHIP_ICON.model} label={label.text} accessibilityLabel={label.accessibilityLabel} chevron
       disabled={busy} onPress={() => openSheet('model')} />;
   };
@@ -389,6 +409,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
             {chip('mode')}
             <View style={styles.spacer} />
             {chip('model')}
+            {chip('effort')}
             <SendButton enabled={send.enabled} busy={busy} hint={send.hint} label={mode === 'thread' ? 'Start thread' : 'Start session'}
               onPress={() => { void start(); }} />
           </View>}
@@ -430,6 +451,8 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
         selected: section.agent === agent && item.id === model,
         onPress: () => { setWantedAgent(agentForModel(item.id) ?? section.agent); setPickedModel(item.id); } })),
     }))} />
+
+    <EffortSheet visible={sheet === 'effort'} value={effort} onClose={closeSheet} onChange={setEffort} />
 
     <ConnectAgentSheet visible={connectAgent !== null} agent={connectAgent ?? undefined} workspaceId={remoteHome ?? undefined}
       onClose={() => setConnectAgent(null)} onConnected={() => {

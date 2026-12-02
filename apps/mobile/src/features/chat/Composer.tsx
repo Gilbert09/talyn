@@ -1,4 +1,4 @@
-import type { Workbench } from '@talyn/shared';
+import { DEFAULT_WORKBENCH_EFFORT, type Workbench, type WorkbenchEffort } from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View 
 import { useMobileRuntime, useNetwork } from '../../auth/AuthProvider';
 import { Button, type Symbol } from '../../components/UI';
 import { trackEvent } from '../../lib/analytics';
+import { effortShortLabel } from '../../lib/models';
 import { radius, type, useTheme } from '../../theme/tokens';
 import { useLocal } from '../../workflow/hooks';
 import { canCompose, deliveryLabel, workbenchKind } from '../../workflow/model';
@@ -14,12 +15,26 @@ import { chatActions } from './actions';
 import { ComposerImages } from './AttachmentViews';
 import { ComposerFormattedText } from './ComposerFormatting';
 import { useImageDrafts } from './attachmentDrafts';
+import { EFFORT_SYMBOL, EffortSheet } from './EffortSheet';
 import { attachmentsFailed, attachmentsUploading, buildMessageInput, checkAttachment, imageErrorMessage, sendBlock, type ImageDraft, type PickedImage } from './attachments';
 import { focusAfterImagePicker, showImagePicker } from './imagePicker';
 import { SandboxAgentNotice } from './SandboxAgentNotice';
 
 /** About six lines of body text, then the field scrolls. */
 const MAX_INPUT_HEIGHT = 6 * 22 + 18;
+
+/** The chat's reasoning effort under the field. A tap opens the effort sheet. */
+function EffortChip({ effort, disabled, onPress }: { effort: WorkbenchEffort; disabled: boolean; onPress(): void }) {
+  const c = useTheme();
+  const label = effortShortLabel(effort);
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Reasoning effort: ${label}. Change effort`} accessibilityState={{ disabled }}
+    disabled={disabled} onPress={onPress} hitSlop={{ top: 8, bottom: 8 }}
+    style={({ pressed }) => [styles.chip, { backgroundColor: pressed ? c.surface : 'transparent', opacity: disabled ? 0.5 : 1 }]}>
+    <SymbolView name={EFFORT_SYMBOL} size={13} tintColor={c.muted} />
+    <Text numberOfLines={1} style={[type.caption, { color: c.muted }]}>{label}</Text>
+    <SymbolView name={{ ios: 'chevron.down', android: 'expand_more' }} size={11} tintColor={c.muted} />
+  </Pressable>;
+}
 
 function RoundButton({ label, symbol, onPress, disabled, tone, busy = false }: {
   label: string; symbol: Symbol; onPress(): void; disabled: boolean; tone: 'primary' | 'destructive'; busy?: boolean;
@@ -43,6 +58,7 @@ export function Composer({ item, chatId, ready, inputRef, creating = false }: { 
   const local = useLocal(chatId); const c = useTheme(); const network = useNetwork();
   const [focused, setFocused] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [effortOpen, setEffortOpen] = useState(false);
   const [images, updateImages] = useImageDrafts(chatId);
   const [imageErrors, setImageErrors] = useState<string[]>([]);
   const [sendingImages, setSendingImages] = useState(false);
@@ -54,6 +70,12 @@ export function Composer({ item, chatId, ready, inputRef, creating = false }: { 
   const allowed = ready && network === 'online' && canCompose(item, chat) && workflow.canSend();
   const delivery = local.delivery;
   const running = chat?.status === 'running';
+  const effort = chat?.effort ?? DEFAULT_WORKBENCH_EFFORT;
+  const changeEffort = (next: WorkbenchEffort) => {
+    if (next === effort) return;
+    workflow.updateChatSettings(item.id, chatId, { effort: next })
+      .catch(() => Alert.alert('Could not change the reasoning effort', 'Try again.'));
+  };
   const hasText = Boolean(local.draft.trim());
   const hasImages = images.length > 0;
   const hasDraft = hasText || hasImages;
@@ -191,6 +213,10 @@ export function Composer({ item, chatId, ready, inputRef, creating = false }: { 
           onPress={pressSend} /> : null}
       </View>
     </View>
+    {chat && !creating ? <View style={styles.controls}>
+      <EffortChip effort={effort} disabled={!allowed} onPress={() => setEffortOpen(true)} />
+    </View> : null}
+    <EffortSheet visible={effortOpen} value={effort} onClose={() => setEffortOpen(false)} onChange={changeEffort} />
   </View>;
 }
 
@@ -202,5 +228,7 @@ const styles = StyleSheet.create({
   input: { ...type.body, flex: 1, minHeight: 32, maxHeight: MAX_INPUT_HEIGHT, paddingTop: 5, paddingBottom: 5, paddingHorizontal: 0, textAlignVertical: 'top', writingDirection: 'auto' },
   attach: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   buttons: { flexDirection: 'row', gap: 6, paddingLeft: 6 },
+  controls: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 },
+  chip: { height: 26, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, borderRadius: radius.sm },
   round: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 });
