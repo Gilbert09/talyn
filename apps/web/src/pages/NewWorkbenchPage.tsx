@@ -344,7 +344,7 @@ export function NewWorkbenchPage() {
                 textClassName="px-4 pb-2 pt-4 text-[15px] leading-relaxed"
                 className="block min-h-[96px] w-full resize-none border-0 bg-transparent placeholder:text-muted-foreground focus:outline-none focus:ring-0"
               />
-              <ImageAttachmentChips attachments={images.attachments} pendingUploads={images.pendingUploads} imageNotReady={images.imageNotReady} onRemove={(index) => images.setAttachments((current) => current.filter((_, i) => i !== index))} />
+              <ImageAttachmentChips attachments={images.attachments} pendingUploads={images.pendingUploads} onRemove={(index) => images.setAttachments((current) => current.filter((_, i) => i !== index))} />
               <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
                 <ImageAttachButton inputRef={images.fileInputRef} onFiles={(files) => void images.attachFiles(files)} />
                 <RepoPicker

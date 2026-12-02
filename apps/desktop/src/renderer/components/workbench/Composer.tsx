@@ -91,9 +91,20 @@ export function Composer({
   // Only the owner can change chat settings or wake the sandbox while typing.
   const owner = useIsWorkbenchOwner(workbench);
   const restoreOnSend = restoresOnSend(workbench, owner);
-  // An archived session has no box to take a file yet: the first message restores it.
-  const images = useComposerImages(ops.runtime, ops, workbench.status, restoreOnSend ? ARCHIVED_ATTACH_REFUSAL : undefined);
-  const { attachments, setAttachments, pendingUploads, failedUploads, imageNotReady, setImageNotReady, fileInputRef, attachFiles, onPaste } = images;
+  // A session whose sandbox is starting, moving or being replaced still takes
+  // messages: the backend queues them and runs them when the sandbox is ready.
+  // An archived session takes a message from its owner too: the send restores it first.
+  const takesMessage =
+    restoreOnSend ||
+    workbenchQueuesMessages(workbench.status) ||
+    (workbench.status === 'ready' && workbench.sandboxState === 'lost');
+  // Until the sandbox can take a file, an image or text file goes in the message.
+  const images = useComposerImages(
+    ops.runtime,
+    ops,
+    ops.runtime === 'sandbox' && takesMessage ? { video: restoreOnSend ? ARCHIVED_VIDEO_REFUSAL : WAITING_VIDEO_REFUSAL } : undefined,
+  );
+  const { attachments, setAttachments, pendingUploads, failedUploads, fileInputRef, attachFiles, onPaste } = images;
   useEffect(() => {
     if (attachRef) attachRef.current = (files) => void attachFiles(files);
   });
@@ -128,10 +139,6 @@ export function Composer({
   useEffect(() => {
     setPaths(null);
   }, [workbench.id]);
-
-  useEffect(() => {
-    if (workbench.status === 'ready' || workbench.status === 'moving') setImageNotReady(false);
-  }, [workbench.status]);
 
   // Autosize: grow with the text up to a third of the window, then scroll.
   useLayoutEffect(() => {
@@ -263,15 +270,7 @@ export function Composer({
     }
   };
 
-  // A session whose sandbox is starting, moving or being replaced still takes
-  // messages: the backend queues them and runs them when the sandbox is ready.
-  // An archived session takes a message from its owner too: the send restores it first.
-  const sendBlocked = creating || (
-    Boolean(ops.unavailable) &&
-    !restoreOnSend &&
-    !workbenchQueuesMessages(workbench.status) &&
-    !(workbench.status === 'ready' && workbench.sandboxState === 'lost')
-  );
+  const sendBlocked = creating || (Boolean(ops.unavailable) && !takesMessage);
 
   const send = async () => {
     const text = draft.trim();
@@ -316,7 +315,6 @@ export function Composer({
       outgoingId = useWorkbenchStore.getState().addOutgoingMessage(target.id, { text, attachments: attachments.slice(), queued: queues });
       setDraft(draftKey, '');
       setAttachments([]);
-      setImageNotReady(false);
       setTrigger(null);
       const res = await sendOps.send(target, input);
       useWorkbenchStore.getState().settleOutgoingMessage(target.id, outgoingId, res.queued);
@@ -470,7 +468,7 @@ export function Composer({
             onPickLink={pickLink}
           />
         )}
-        <ImageAttachmentChips attachments={attachments} pendingUploads={pendingUploads} imageNotReady={imageNotReady} sendHeld={heldSend.held} onRemove={(index) => setAttachments((current) => current.filter((_, i) => i !== index))} />
+        <ImageAttachmentChips attachments={attachments} pendingUploads={pendingUploads} sendHeld={heldSend.held} onRemove={(index) => setAttachments((current) => current.filter((_, i) => i !== index))} />
         <MarkdownTextarea
           data-session-composer
           ref={textareaRef}
@@ -496,7 +494,7 @@ export function Composer({
           aria-label="Message the agent"
         />
         <div className="flex items-center gap-1 px-2 pb-1.5">
-          {!creating && !restoreOnSend && <ImageAttachButton inputRef={fileInputRef} onFiles={(files) => void attachFiles(files)} videos />}
+          {!creating && <ImageAttachButton inputRef={fileInputRef} onFiles={(files) => void attachFiles(files)} videos />}
           <AgentPicker value={agent} onChange={(next) => void patchChat({ agent: next, model: fleetModelForAgentSwitch(model, next) })} disabled={creating || !owner || !chat || Boolean(ops.unavailable) || ops.runtime === 'local'} />
           <ModelPicker agent={agent} value={model} onChange={(m) => void patchChat({ model: m })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
           <EffortPicker value={effort} onChange={(v) => void patchChat({ effort: v })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
@@ -533,7 +531,8 @@ export function Composer({
   );
 }
 
-export const ARCHIVED_ATTACH_REFUSAL = 'Send a message to restore the session, then attach the file.';
+export const ARCHIVED_VIDEO_REFUSAL = 'Send a message to restore the session, then attach the video.';
+export const WAITING_VIDEO_REFUSAL = 'Videos can be attached once the sandbox is ready.';
 
 /**
  * True when a send restores the archived session first. Only the owner can
