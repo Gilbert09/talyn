@@ -4,6 +4,7 @@ import { setChatFinishedListener, useWorkbenchStore } from '../stores/workbenche
 import { toast } from '../stores/toast';
 import { navigateToWorkbench } from './workbenchNavigation';
 import { readSessionDefaults } from './sessionDefaults';
+import { refreshContextAttention } from './contextRail';
 
 /**
  * "Your agent finished" — a browser notification when a chat stops running
@@ -31,7 +32,10 @@ export function toastPullRequestFailures(chatId: string, events: WorkbenchEvent[
   if (isSpaceMuted(workbenches[chat.workbenchId]?.spaceId)) return;
   for (const e of failed) {
     const message = (e.event as { message?: unknown }).message;
-    toast.error('Could not open the pull request', typeof message === 'string' ? message : undefined);
+    toast.error('Could not open the pull request', typeof message === 'string' ? message : undefined, {
+      label: 'Open session',
+      onClick: () => openFromNotification(chat),
+    });
   }
 }
 
@@ -49,6 +53,8 @@ export function openFromNotification(chat: Pick<WorkbenchChat, 'id' | 'workbench
 }
 
 function notifyChatFinished(chat: WorkbenchChat, workbench: Workbench | undefined): void {
+  // The turn's end can change "Needs you" (a question, a failure, a pull request that could not open): ask now.
+  refreshContextAttention();
   if (!readSessionDefaults().notifyOnFinish) return;
   if (isSpaceMuted(workbench?.spaceId)) return;
   if (typeof document !== 'undefined' && document.hasFocus()) return;

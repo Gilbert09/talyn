@@ -22,6 +22,7 @@ export type StatusTone = 'success' | 'warning' | 'destructive' | 'information' |
 export type SessionStateKind = 'failed' | 'starting' | 'working' | 'needs_reply' | 'background_job' | 'pr_opened' | 'pr_attention'
   | 'ready_to_merge' | 'pr_waiting' | 'draft' | 'merged' | 'closed' | 'unshipped' | 'waiting_ci' | 'wakeup' | 'idle';
 export const PLAN_LABEL = 'A plan waits for your approval';
+export const PR_FAILED_LABEL = 'Could not open the pull request';
 export interface SessionState { kind: SessionStateKind; label: string }
 
 export interface SessionPr {
@@ -84,10 +85,16 @@ export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: 
   return { kind: 'idle', label: 'Idle' };
 }
 
-/** The server marks a session `plan` when its latest reply holds a plan that waits for approval. Work and failure win. */
+/**
+ * The server marks a session `plan` when its latest reply holds a plan that
+ * waits for approval, and `pr` when its newest turn could not open the pull
+ * request. Work and failure win.
+ */
 export function withPlanAttention(state: SessionState, reason: ContextAttentionReason | null | undefined): SessionState {
-  if (reason !== 'plan' || state.kind === 'working' || state.kind === 'starting' || state.kind === 'failed') return state;
-  return { kind: 'needs_reply', label: PLAN_LABEL };
+  if (state.kind === 'working' || state.kind === 'starting' || state.kind === 'failed') return state;
+  if (reason === 'plan') return { kind: 'needs_reply', label: PLAN_LABEL };
+  if (reason === 'pr') return { kind: 'failed', label: PR_FAILED_LABEL };
+  return state;
 }
 
 export function workbenchState(item: Workbench, row?: PRRow | null, background?: StateBackground | null): SessionState {

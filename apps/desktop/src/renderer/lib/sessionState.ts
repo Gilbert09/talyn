@@ -111,7 +111,8 @@ export function spaceSessionState(
 
 /**
  * Make a row agree with the context rail's badge. The server counts a session
- * that failed, asks a question, or has a plan that waits for approval. The
+ * that failed, asks a question, has a plan that waits for approval, or could
+ * not open its pull request. The
  * client can miss that: a session whose chats are not loaded, a space row,
  * which has no chats, or a plan, which only the transcript shows. Then the
  * row shows the server's reason. Live work and a failure the client sees win,
@@ -127,6 +128,7 @@ export function withServerAttention(
   if (reason === 'failed') return { kind: 'failed', label: 'Failed: open it to see why' };
   if (reason === 'reply') return { kind: 'needs_reply', label: 'Waiting for your answer' };
   if (reason === 'plan') return { kind: 'needs_reply', label: 'A plan waits for your approval' };
+  if (reason === 'pr') return { kind: 'failed', label: 'Could not open the pull request' };
   return state;
 }
 
