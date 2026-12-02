@@ -26,6 +26,19 @@ export interface ContextAttentionCounts {
    * An older server leaves it out.
    */
   sessions?: Record<string, ContextAttentionReason>;
+  /**
+   * Where each session in `sessions` is: its workspace, and its space or null.
+   * A client that drops a session with a reason it does not know takes the
+   * session out of these counts too, so a badge never counts a row that the
+   * sidebar does not show. An older server leaves it out.
+   */
+  sessionContexts?: Record<string, AttentionSessionContext>;
+}
+
+/** The workspace and the space (null for none) of a counted session. */
+export interface AttentionSessionContext {
+  workspaceId: string;
+  spaceId: string | null;
 }
 
 /**
@@ -40,12 +53,54 @@ const KNOWN_REASONS: ReadonlySet<string> = new Set<ContextAttentionReason>(['fai
  * The server's answer without the sessions whose reason this client does not
  * know. An older server sends `conflict`, and a newer one can add reasons. A
  * session with an unknown reason must not show in "Needs you" with no text.
+ * It also leaves the counts, so a badge does not point at a hidden row. That
+ * needs `sessionContexts`: without it, the counts stay as the server sent them.
  */
 export function withKnownAttentionReasons<T extends ContextAttentionCounts>(counts: T): T {
   if (!counts.sessions) return counts;
   const entries = Object.entries(counts.sessions);
   const known = entries.filter(([, reason]) => KNOWN_REASONS.has(reason));
-  return known.length === entries.length ? counts : { ...counts, sessions: Object.fromEntries(known) };
+  if (known.length === entries.length) return counts;
+  const out: T = { ...counts, sessions: Object.fromEntries(known) };
+  const contexts = counts.sessionContexts;
+  if (!contexts) return out;
+  const workspaces = { ...counts.workspaces };
+  const spaces = { ...counts.spaces };
+  const workspaceSpaces = counts.workspaceSpaces
+    ? Object.fromEntries(Object.entries(counts.workspaceSpaces).map(([id, bySpace]) => [id, { ...bySpace }]))
+    : undefined;
+  const keptContexts: Record<string, AttentionSessionContext> = {};
+  for (const [id, reason] of entries) {
+    const context = contexts[id];
+    if (!context) continue;
+    if (KNOWN_REASONS.has(reason)) {
+      keptContexts[id] = context;
+      continue;
+    }
+    drop(workspaces, context.workspaceId);
+    if (context.spaceId) {
+      drop(spaces, context.spaceId);
+      const bySpace = workspaceSpaces?.[context.workspaceId];
+      if (workspaceSpaces && bySpace) {
+        drop(bySpace, context.spaceId);
+        if (Object.keys(bySpace).length === 0) delete workspaceSpaces[context.workspaceId];
+      }
+    }
+  }
+  return {
+    ...out,
+    workspaces,
+    spaces,
+    ...(workspaceSpaces ? { workspaceSpaces } : {}),
+    sessionContexts: keptContexts,
+  };
+}
+
+/** Take one item from a count map. A count that gets to zero leaves the map. */
+function drop(map: Record<string, number>, key: string): void {
+  const next = (map[key] ?? 0) - 1;
+  if (next > 0) map[key] = next;
+  else delete map[key];
 }
 
 export interface AttentionSessionInput {
@@ -154,7 +209,13 @@ function bump(map: Record<string, number>, key: string): void {
 export function countContextAttention(
   sessions: { id: string; workspaceId: string; spaceId: string | null; reason: ContextAttentionReason }[],
 ): Required<ContextAttentionCounts> {
-  const out: Required<ContextAttentionCounts> = { workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {} };
+  const out: Required<ContextAttentionCounts> = {
+    workspaces: {},
+    spaces: {},
+    workspaceSpaces: {},
+    sessions: {},
+    sessionContexts: {},
+  };
   for (const s of sessions) {
     bump(out.workspaces, s.workspaceId);
     if (s.spaceId) {
@@ -162,6 +223,7 @@ export function countContextAttention(
       bump((out.workspaceSpaces[s.workspaceId] ??= {}), s.spaceId);
     }
     out.sessions[s.id] = s.reason;
+    out.sessionContexts[s.id] = { workspaceId: s.workspaceId, spaceId: s.spaceId };
   }
   return out;
 }

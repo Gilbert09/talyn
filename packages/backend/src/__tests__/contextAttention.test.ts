@@ -134,11 +134,17 @@ describe('countContextAttention', () => {
       spaces: { sp1: 2, sp2: 1 },
       workspaceSpaces: { ws1: { sp1: 1 }, ws2: { sp1: 1, sp2: 1 } },
       sessions: { a: 'reply', b: 'failed', c: 'plan', d: 'reply' },
+      sessionContexts: {
+        a: { workspaceId: 'ws1', spaceId: null },
+        b: { workspaceId: 'ws1', spaceId: 'sp1' },
+        c: { workspaceId: 'ws2', spaceId: 'sp1' },
+        d: { workspaceId: 'ws2', spaceId: 'sp2' },
+      },
     });
   });
 
   it('answers empty maps for no sessions', () => {
-    expect(countContextAttention([])).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {} });
+    expect(countContextAttention([])).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {}, sessionContexts: {} });
   });
 });
 
@@ -200,6 +206,115 @@ describe('withKnownAttentionReasons', () => {
   it('answers the same object when every reason is known', () => {
     const counts = { ...base, sessions: { a: 'reply' as const } };
     expect(withKnownAttentionReasons(counts)).toBe(counts);
+  });
+
+  describe('with session contexts', () => {
+    const ctx = (workspaceId: string, spaceId: string | null) => ({ workspaceId, spaceId });
+    const server = (sessions: Record<string, string>): ContextAttentionCounts =>
+      withKnownAttentionReasons({
+        ...countContextAttention([
+          { id: 'personal', workspaceId: 'ws1', spaceId: null, reason: 'reply' },
+          { id: 'space-a', workspaceId: 'ws1', spaceId: 'sp1', reason: 'failed' },
+          { id: 'space-b', workspaceId: 'ws1', spaceId: 'sp1', reason: 'plan' },
+          { id: 'other-ws', workspaceId: 'ws2', spaceId: 'sp2', reason: 'reply' },
+        ]),
+        sessions: sessions as ContextAttentionCounts['sessions'],
+      });
+
+    it.each<[string, Record<string, string>, ContextAttentionCounts]>([
+      [
+        'every reason known: counts unchanged',
+        { personal: 'reply', 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'pr' },
+        {
+          workspaces: { ws1: 3, ws2: 1 },
+          spaces: { sp1: 2, sp2: 1 },
+          workspaceSpaces: { ws1: { sp1: 2 }, ws2: { sp2: 1 } },
+          sessions: { personal: 'reply', 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'pr' },
+          sessionContexts: {
+            personal: ctx('ws1', null),
+            'space-a': ctx('ws1', 'sp1'),
+            'space-b': ctx('ws1', 'sp1'),
+            'other-ws': ctx('ws2', 'sp2'),
+          },
+        },
+      ],
+      [
+        'an unknown reason in Personal leaves the workspace count',
+        { personal: 'later', 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'reply' },
+        {
+          workspaces: { ws1: 2, ws2: 1 },
+          spaces: { sp1: 2, sp2: 1 },
+          workspaceSpaces: { ws1: { sp1: 2 }, ws2: { sp2: 1 } },
+          sessions: { 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'reply' },
+          sessionContexts: { 'space-a': ctx('ws1', 'sp1'), 'space-b': ctx('ws1', 'sp1'), 'other-ws': ctx('ws2', 'sp2') },
+        },
+      ],
+      [
+        'an unknown reason in a space leaves the space and workspace counts',
+        { personal: 'reply', 'space-a': 'later', 'space-b': 'plan', 'other-ws': 'reply' },
+        {
+          workspaces: { ws1: 2, ws2: 1 },
+          spaces: { sp1: 1, sp2: 1 },
+          workspaceSpaces: { ws1: { sp1: 1 }, ws2: { sp2: 1 } },
+          sessions: { personal: 'reply', 'space-b': 'plan', 'other-ws': 'reply' },
+          sessionContexts: { personal: ctx('ws1', null), 'space-b': ctx('ws1', 'sp1'), 'other-ws': ctx('ws2', 'sp2') },
+        },
+      ],
+      [
+        'the only session of a space and a workspace: their keys leave the maps',
+        { personal: 'reply', 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'later' },
+        {
+          workspaces: { ws1: 3 },
+          spaces: { sp1: 2 },
+          workspaceSpaces: { ws1: { sp1: 2 } },
+          sessions: { personal: 'reply', 'space-a': 'failed', 'space-b': 'plan' },
+          sessionContexts: { personal: ctx('ws1', null), 'space-a': ctx('ws1', 'sp1'), 'space-b': ctx('ws1', 'sp1') },
+        },
+      ],
+      [
+        'every reason unknown: no badges',
+        { personal: 'later', 'space-a': 'conflict', 'space-b': 'later', 'other-ws': 'later' },
+        { workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {}, sessionContexts: {} },
+      ],
+    ])('%s', (_label, sessions, expected) => {
+      expect(server(sessions)).toEqual(expected);
+    });
+
+    it('leaves the counts of a session with no context', () => {
+      const counts: ContextAttentionCounts = {
+        workspaces: { ws1: 2 },
+        spaces: { sp1: 1 },
+        workspaceSpaces: { ws1: { sp1: 1 } },
+        sessions: { a: 'reply', b: 'later' as ContextAttentionReason },
+        sessionContexts: { a: ctx('ws1', null) },
+      };
+      expect(withKnownAttentionReasons(counts)).toEqual({ ...counts, sessions: { a: 'reply' } });
+    });
+
+    it('does not go below zero when Spaces are off and the space counts are empty', () => {
+      const counts: ContextAttentionCounts = {
+        workspaces: { ws1: 2 },
+        spaces: {},
+        workspaceSpaces: {},
+        sessions: { a: 'reply', b: 'later' as ContextAttentionReason },
+        sessionContexts: { a: ctx('ws1', null), b: ctx('ws1', 'sp1') },
+      };
+      expect(withKnownAttentionReasons(counts)).toEqual({
+        workspaces: { ws1: 1 },
+        spaces: {},
+        workspaceSpaces: {},
+        sessions: { a: 'reply' },
+        sessionContexts: { a: ctx('ws1', null) },
+      });
+    });
+
+    it('does not change the object it was given', () => {
+      const counts = server({ personal: 'reply', 'space-a': 'failed', 'space-b': 'plan', 'other-ws': 'reply' });
+      const copy = structuredClone({ ...counts, sessions: { ...counts.sessions, 'space-a': 'later' as ContextAttentionReason } });
+      const before = structuredClone(copy);
+      withKnownAttentionReasons(copy);
+      expect(copy).toEqual(before);
+    });
   });
 });
 
@@ -317,6 +432,12 @@ describe('contextAttention (pglite)', () => {
       spaces: { sp1: 1 },
       workspaceSpaces: { ws1: { sp1: 1 } },
       sessions: { question: 'reply', failed: 'failed', 'in-space': 'reply', 'ws2-thread': 'failed' },
+      sessionContexts: {
+        question: { workspaceId: 'ws1', spaceId: null },
+        failed: { workspaceId: 'ws1', spaceId: null },
+        'in-space': { workspaceId: 'ws1', spaceId: 'sp1' },
+        'ws2-thread': { workspaceId: 'ws2', spaceId: null },
+      },
     });
   });
 
@@ -384,7 +505,13 @@ describe('contextAttention (pglite)', () => {
       await transcript('s1-chat-0', 1, [['user', 'Plan it']]);
       await toolEvents('s1-chat-0', 1);
       await transcript('s1-chat-0', 1, [['assistant', PLAN]]);
-      expect(await contextAttention(db, OWNER)).toEqual({ workspaces: { ws1: 1 }, spaces: {}, workspaceSpaces: {}, sessions: { s1: 'plan' } });
+      expect(await contextAttention(db, OWNER)).toEqual({
+        workspaces: { ws1: 1 },
+        spaces: {},
+        workspaceSpaces: {},
+        sessions: { s1: 'plan' },
+        sessionContexts: { s1: { workspaceId: 'ws1', spaceId: null } },
+      });
     });
 
     it.each<[string, Parameters<typeof session>[1]]>([
@@ -401,7 +528,13 @@ describe('contextAttention (pglite)', () => {
     it('counts a plan in a space for the space and the workspace', async () => {
       await session('s1', { spaceId: 'sp1' });
       await transcript('s1-chat-0', 1, [['user', 'Plan it'], ['assistant', PLAN]]);
-      expect(await contextAttention(db, OWNER)).toEqual({ workspaces: { ws1: 1 }, spaces: { sp1: 1 }, workspaceSpaces: { ws1: { sp1: 1 } }, sessions: { s1: 'plan' } });
+      expect(await contextAttention(db, OWNER)).toEqual({
+        workspaces: { ws1: 1 },
+        spaces: { sp1: 1 },
+        workspaceSpaces: { ws1: { sp1: 1 } },
+        sessions: { s1: 'plan' },
+        sessionContexts: { s1: { workspaceId: 'ws1', spaceId: 'sp1' } },
+      });
     });
 
     it('keeps counting a plan until a person answers it', async () => {
@@ -465,6 +598,7 @@ describe('contextAttention (pglite)', () => {
         spaces: { sp1: 1 },
         workspaceSpaces: { ws1: { sp1: 1 } },
         sessions: { s1: 'pr' },
+        sessionContexts: { s1: { workspaceId: 'ws1', spaceId: 'sp1' } },
       });
     });
 
@@ -495,12 +629,18 @@ describe('contextAttention (pglite)', () => {
 
   it('never counts another owner’s sessions', async () => {
     await session('theirs', { workspaceId: 'ws-other', spaceId: 'sp1', chats: [{ status: 'error' }] });
-    expect(await contextAttention(db, OWNER)).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {} });
-    expect(await contextAttention(db, OTHER)).toEqual({ workspaces: { 'ws-other': 1 }, spaces: { sp1: 1 }, workspaceSpaces: { 'ws-other': { sp1: 1 } }, sessions: { theirs: 'failed' } });
+    expect(await contextAttention(db, OWNER)).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {}, sessionContexts: {} });
+    expect(await contextAttention(db, OTHER)).toEqual({
+      workspaces: { 'ws-other': 1 },
+      spaces: { sp1: 1 },
+      workspaceSpaces: { 'ws-other': { sp1: 1 } },
+      sessions: { theirs: 'failed' },
+      sessionContexts: { theirs: { workspaceId: 'ws-other', spaceId: 'sp1' } },
+    });
   });
 
   it('answers empty maps for an owner with no sessions', async () => {
-    expect(await contextAttention(db, OWNER)).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {} });
+    expect(await contextAttention(db, OWNER)).toEqual({ workspaces: {}, spaces: {}, workspaceSpaces: {}, sessions: {}, sessionContexts: {} });
   });
 
   describe('a session stays counted until its alert is resolved', () => {
