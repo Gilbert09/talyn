@@ -48,7 +48,10 @@ const patch = ['diff --git a/src/app.ts b/src/app.ts', '--- a/src/app.ts', '+++ 
 const job = (patch_: Record<string, unknown> = {}) => ({ id: 'job-one', workbenchId: 'session-one', chatId: 'chat-one', name: 'dev server',
   command: 'npm run dev', cwd: '/work', status: 'running', exitCode: null, detail: null, startedAt: '2026-11-09T10:00:00Z', endedAt: null,
   keepAwakeUntil: null, notifyOnExit: false, lastCheckedAt: null, ...patch_ });
-const background = (jobs: unknown[] = []): WorkbenchBackground => ({ workbenchId: 'session-one', jobs: jobs as never, wakeups: [] });
+const background = (jobs: unknown[] = [], wakeups: unknown[] = []): WorkbenchBackground => ({ workbenchId: 'session-one', jobs: jobs as never, wakeups: wakeups as never });
+const wakeup = (patch_: Record<string, unknown> = {}) => ({ id: 'wakeup-one', workbenchId: 'session-one', chatId: 'chat-one',
+  wakeAt: new Date(Date.now() + 5 * 60_000).toISOString(), reason: 'Check the Stripe syncs', status: 'scheduled', failureDetail: null,
+  createdBy: 'agent', sourceJobId: null, ci: null, createdAt: '2026-11-09T10:00:00Z', firedAt: null, ...patch_ });
 
 function extend() {
   Object.assign(mockActive.api.workbenches, {
@@ -57,6 +60,7 @@ function extend() {
     background: jest.fn(async (_id: string) => background()),
     backgroundJobLogs: jest.fn(async () => ({ jobId: 'job-one', status: 'running', exitCode: null, lines: ['ready on :3000'], asleep: false })),
     stopBackgroundJob: jest.fn(async () => job({ status: 'stopped' })),
+    cancelWakeup: jest.fn(async () => wakeup({ status: 'cancelled' })),
     openPullRequests: jest.fn(async () => [{ number: 7, title: 'Earlier work', headRef: 'tom/earlier', author: 'tom', updatedAt: '2026-11-08T10:00:00Z', draft: false, state: 'open' }]),
     linkPullRequest: jest.fn(async (id: string) => ({ workbench: session({ id, pullRequestId: 'pr-one' }) })),
     unlinkPullRequest: jest.fn(async (id: string) => session({ id, pullRequestId: null })),
@@ -687,6 +691,46 @@ describe('jobs view', () => {
     await act(async () => handlers.forEach((handler) => handler(background([job({ status: 'exited', exitCode: 0 })]))));
     await fireEvent.press(screen.getByRole('button', { name: 'Session actions' }));
     expect(screen.getByRole('button', { name: 'Background jobs' }).props.accessibilityHint).toBeUndefined();
+  });
+});
+
+describe('scheduled wake-ups', () => {
+  it('shows a wake-up in the header, above the composer and in the menu', async () => {
+    mockActive.api.workbenches.get.mockResolvedValue(session({ pullRequestId: null, pr: null }));
+    api().background.mockResolvedValue(background([], [wakeup()]));
+    await render(<WorkbenchDetailScreen kind="session" />);
+    expect(await screen.findByRole('header', { name: /\. Wake-up scheduled\.$/ })).toBeVisible();
+    const chip = await screen.findByRole('button', { name: /^Wakes in 5 min: Check the Stripe syncs\./ });
+    await fireEvent.press(chip);
+    expect(await screen.findByText('Check the Stripe syncs')).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: 'Session actions' }));
+    expect(screen.getByRole('button', { name: 'Background jobs' }).props.accessibilityHint).toBe('1 wake-up');
+  });
+  it('shows a running job above the composer', async () => {
+    api().background.mockResolvedValue(background([job()]));
+    await render(<WorkbenchDetailScreen kind="session" />);
+    expect(await screen.findByRole('button', { name: /^Background job dev server: running for / })).toBeVisible();
+    expect(screen.getByRole('header', { name: /\. Background job running\.$/ })).toBeVisible();
+  });
+  it('shows no chip for a wake-up of another chat or a fired one', async () => {
+    api().background.mockResolvedValue(background([], [wakeup({ id: 'a', chatId: 'chat-two' }), wakeup({ id: 'b', status: 'fired' })]));
+    await render(<WorkbenchDetailScreen kind="session" />);
+    await waitFor(() => expect(api().background).toHaveBeenCalled());
+    expect(screen.queryByTestId('wakeup-chip')).toBeNull();
+  });
+  it('cancels a wake-up after a confirmation', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    api().background.mockResolvedValue(background([], [wakeup()]));
+    await render(<WorkbenchDetailScreen kind="session" />);
+    await fireEvent.press(await screen.findByRole('button', { name: /^Wakes in 5 min: Check the Stripe syncs\./ }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Cancel wake-up: Check the Stripe syncs' }));
+    expect(alert.mock.calls[0][0]).toBe('Cancel this wake-up?');
+    expect(api().cancelWakeup).not.toHaveBeenCalled();
+    const buttons = alert.mock.calls[0][2] as Array<{ text: string; onPress?(): void }>;
+    await act(async () => buttons.find((button) => button.text === 'Cancel wake-up')?.onPress?.());
+    expect(api().cancelWakeup).toHaveBeenCalledWith('session-one', 'wakeup-one');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel wake-up: Check the Stripe syncs' })).toBeNull());
+    expect(screen.queryByTestId('wakeup-chip')).toBeNull();
   });
 });
 

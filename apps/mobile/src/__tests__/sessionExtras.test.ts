@@ -2,7 +2,7 @@ import type { Workbench, WorkbenchChangedFile, WorkbenchChanges } from '@talyn/s
 
 import { archivedAtOf, archivedItems, emptyHistoryText, historyRows } from '../features/history/model';
 import { copyActions, copyEntry } from '../features/sessions/actions';
-import { emptyLogText, formatCountdown, formatRunTime, jobStatus, keepAwakeLabel, runningJobs, sortWakeups, wakeupWhen } from '../features/sessions/background';
+import { backgroundDetail, chatBackground, emptyLogText, formatCountdown, formatRunTime, jobStatus, keepAwakeLabel, runningJobs, sortWakeups, wakeupWhen } from '../features/sessions/background';
 import { changeGroups, clipLine, fileLabel, groupTotals, gutterDigits, needsWake, parseUnifiedDiff, splitPath, storedText,
   visibleDiff, type DiffLine } from '../features/sessions/changes';
 import { canCreatePullRequest, changesUnavailable, createPrSentText, hasChanges, sessionTabs, sessionUnavailable } from '../features/sessions/model';
@@ -27,8 +27,15 @@ describe('session tabs', () => {
   ])('%s', (_name, patch, jobs, expected) => {
     expect(sessionTabs(session(patch), { jobs })).toEqual(expected);
   });
+  it.each<[string, number, number, boolean]>([
+    ['no jobs and no wake-ups', 0, 0, false],
+    ['only a wake-up', 0, 1, true],
+    ['jobs and wake-ups', 2, 1, true],
+  ])('shows the background view for %s', (_name, jobs, wakeups, expected) => {
+    expect(sessionTabs(session(), { jobs, wakeups }).includes('jobs')).toBe(expected);
+  });
   it('keeps a thread on Chat only', () => {
-    expect(sessionTabs(thread(), { jobs: 3 })).toEqual(['chat']);
+    expect(sessionTabs(thread(), { jobs: 3, wakeups: 1 })).toEqual(['chat']);
   });
   it.each<[Partial<Workbench>, boolean]>([
     [{ diffStat: null, committedStats: null }, false],
@@ -254,6 +261,32 @@ describe('background jobs', () => {
       wakeup('soon', 'scheduled', '2026-11-09T13:00:00Z', '2026-11-09T08:00:00Z'),
     ]);
     expect(sorted.map((item: { id: string }) => item.id)).toEqual(['soon', 'late', 'new', 'old']);
+  });
+  it('picks the running jobs and the scheduled wake-ups of one chat, soonest first', () => {
+    const background = {
+      workbenchId: 'x',
+      jobs: [{ id: 'run', status: 'running' }, { id: 'done', status: 'exited' }],
+      wakeups: [
+        { id: 'late', chatId: 'chat-one', status: 'scheduled', wakeAt: '2026-11-09T15:00:00Z', createdAt: '2026-11-09T08:00:00Z' },
+        { id: 'other-chat', chatId: 'chat-two', status: 'scheduled', wakeAt: '2026-11-09T12:00:00Z', createdAt: '2026-11-09T08:00:00Z' },
+        { id: 'fired', chatId: 'chat-one', status: 'fired', wakeAt: '2026-11-09T09:00:00Z', createdAt: '2026-11-09T08:00:00Z' },
+        { id: 'soon', chatId: 'chat-one', status: 'scheduled', wakeAt: '2026-11-09T13:00:00Z', createdAt: '2026-11-09T08:00:00Z' },
+      ],
+    } as never;
+    const picked = chatBackground(background, 'chat-one');
+    expect(picked.jobs.map((job) => job.id)).toEqual(['run']);
+    expect(picked.wakeups.map((wakeup) => wakeup.id)).toEqual(['soon', 'late']);
+    expect(chatBackground(background, undefined).wakeups).toEqual([]);
+    expect(chatBackground(null, 'chat-one')).toEqual({ jobs: [], wakeups: [] });
+  });
+  it.each<[string, Array<{ status: string }>, Array<{ status: string }>, string | undefined]>([
+    ['nothing', [], [], undefined],
+    ['only ended work', [{ status: 'exited' }], [{ status: 'fired' }], undefined],
+    ['one running job', [{ status: 'running' }], [], '1 running'],
+    ['one wake-up', [], [{ status: 'scheduled' }], '1 wake-up'],
+    ['both', [{ status: 'running' }, { status: 'running' }], [{ status: 'scheduled' }, { status: 'scheduled' }], '2 running · 2 wake-ups'],
+  ])('describes %s for the menu', (_name, jobs, wakeups, expected) => {
+    expect(backgroundDetail({ workbenchId: 'x', jobs, wakeups } as never)).toBe(expected);
   });
 });
 

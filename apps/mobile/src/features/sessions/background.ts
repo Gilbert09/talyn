@@ -68,3 +68,19 @@ export function sortWakeups(wakeups: readonly WorkbenchWakeup[]): WorkbenchWakeu
 export function emptyLogText(running: boolean): string {
   return running ? 'No output yet.' : 'The job printed no output.';
 }
+
+/** The running jobs of the session and the scheduled wake-ups of one chat: what the chips above the composer show. */
+export function chatBackground(background: WorkbenchBackground | null | undefined, chatId: string | undefined): { jobs: WorkbenchBackgroundJob[]; wakeups: WorkbenchWakeup[] } {
+  return {
+    jobs: background?.jobs.filter((job) => job.status === 'running') ?? [],
+    wakeups: chatId ? sortWakeups(background?.wakeups.filter((wakeup) => wakeup.chatId === chatId && wakeup.status === 'scheduled') ?? []) : [],
+  };
+}
+
+/** The menu row's detail, such as "1 running · 1 wake-up". Undefined when nothing is active. */
+export function backgroundDetail(background: WorkbenchBackground | null | undefined): string | undefined {
+  const running = runningJobs(background);
+  const scheduled = background?.wakeups.filter((wakeup) => wakeup.status === 'scheduled').length ?? 0;
+  const parts = [running ? `${running} running` : '', scheduled ? `${scheduled} ${scheduled === 1 ? 'wake-up' : 'wake-ups'}` : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}

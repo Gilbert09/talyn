@@ -22,7 +22,8 @@ import { AGENTS } from '../create/model';
 import { Conversation } from '../chat/Conversation';
 import { queueStateLabel } from '../prs/actions';
 import { isArchived } from './actions';
-import { runningJobs } from './background';
+import { BackgroundChips } from './BackgroundChips';
+import { backgroundDetail, runningJobs } from './background';
 import { ChangesTab } from './ChangesTab';
 import { CodeCompleteReviewCard } from './CodeCompleteReviewCard';
 import { reviewCard, reviewStatusLabel } from './codeComplete';
@@ -125,6 +126,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
       ready={!creation && (Boolean(fresh) || state.status === 'ready' || state.status === 'error')} header={header}
       canSwitchAgent={owns(item)}
       bottom={card && row ? <CodeCompleteReviewCard view={card} row={row} workbenchId={item.id} /> : undefined}
+      aboveComposer={creation ? undefined : <BackgroundChips background={background.data} chatId={item.chats?.at(-1)?.id} onOpen={() => setView('jobs')} />}
       find={find} onCloseFind={() => setFind(0)}
       top={!creation && showChildren ? (pause) => <View style={{ gap: 4 }}>
         <StateNotice resource={children} offline={offline} refresh={children.refresh} refreshLabel="Refresh child sessions" />
@@ -137,8 +139,8 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
   const openMenu = (target: Workbench) => {
     const session = kind === 'session';
     const jobs = background.data?.jobs.length ?? 0;
-    const running = runningJobs(background.data);
-    const tabs = session ? sessionTabs(target, { jobs }) : [];
+    const wakeups = background.data?.wakeups.length ?? 0;
+    const tabs = session ? sessionTabs(target, { jobs, wakeups }) : [];
     const totals = diffTotals(target);
     const prStatus = row ? (row.mergeQueued ? queueStateLabel(row) : prRowStatus(row).label) : undefined;
     const views: SheetAction[] = [{ label: 'Details', icon: VIEW_ICON.details, onPress: () => setView('details') }];
@@ -151,7 +153,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
     if (reviewStatus && row) views.push({ label: 'Code review', icon: VIEW_ICON.review, detail: reviewStatus,
       onPress: () => router.push(pullRequestRoute(row.id, { tab: 'findings' })) });
     if (previewPorts) views.push({ label: 'Preview', icon: VIEW_ICON.preview, onPress: () => setView('preview') });
-    if (tabs.includes('jobs')) views.push({ label: 'Background jobs', icon: VIEW_ICON.jobs, detail: running ? `${running} running` : undefined,
+    if (tabs.includes('jobs')) views.push({ label: 'Background jobs', icon: VIEW_ICON.jobs, detail: backgroundDetail(background.data),
       onPress: () => setView('jobs') });
     if (session) views.push({ label: 'Find in transcript', icon: VIEW_ICON.find, onPress: findInTranscript });
     const chat = target.chats?.at(-1);
@@ -182,7 +184,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
   const android = Platform.OS === 'android';
   return <ScreenContainer>
     {item ? <Stack.Screen options={{
-      headerTitle: () => <HeaderTitle item={item} row={row} showRepository={Boolean(action)}
+      headerTitle: () => <HeaderTitle item={item} row={row} background={background.data} showRepository={Boolean(action)}
         onPress={creation ? undefined : () => setView('details')} />,
       headerRight: creation ? undefined : () => <View style={local.headerRight}>
         {kind === 'thread' ? <IconButton label="Find in transcript" symbol={VIEW_ICON.find} onPress={findInTranscript} /> : null}
@@ -202,7 +204,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
         </ScrollView>}
     </KeyboardAvoidingView>
     {item && !creation ? <>
-      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} readiness={readiness.data} onRetry={retry} retrying={retrying} />
+      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} background={background.data} readiness={readiness.data} onRetry={retry} retrying={retrying} />
       <SheetModal visible={view === 'changes'} onClose={close} title="Changes" full>
         {view === 'changes' ? <ChangesTab item={item} /> : null}
       </SheetModal>
