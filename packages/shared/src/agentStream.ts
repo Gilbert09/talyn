@@ -13,8 +13,8 @@
  * tool_use / tool_result pairs and a final `result` — rather than teaching the
  * renderer a second dialect.
  */
-import type { AgentEvent } from './index.js';
-import type { WorkbenchAgent, WorkbenchContextUsage, WorkbenchEffort, WorkbenchTodo } from './workbench.js';
+import { effortForFleetModel, type AgentEvent } from './index.js';
+import { DEFAULT_WORKBENCH_EFFORT, type WorkbenchAgent, type WorkbenchContextUsage, type WorkbenchEffort, type WorkbenchTodo } from './workbench.js';
 import { isSubagentEvent } from './transcript.js';
 
 /** An AgentEvent before the store assigns its `seq`. */
@@ -692,12 +692,25 @@ export function parseAgentLine(agent: WorkbenchAgent, parser: AgentStreamParser,
 }
 
 
+const ANTIGRAVITY_EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
+
+/**
+ * The id `agy --model` takes: the catalogue model plus the effort
+ * (`gemini-4-hydrogen` at `medium` is `gemini-4-hydrogen-medium`). The effort
+ * moves to the nearest one the model has. `agy` has no `max`, so `max` runs at
+ * `xhigh`. An id that already ends in an effort goes to the CLI unchanged.
+ */
+export function antigravityCliModel(model: string, effort: WorkbenchEffort | undefined): string {
+  if (ANTIGRAVITY_EFFORT_SUFFIX.test(model)) return model;
+  const level = effortForFleetModel(model, effort ?? DEFAULT_WORKBENCH_EFFORT);
+  return `${model}-${level === 'max' ? 'xhigh' : level}`;
+}
+
 export function buildAntigravityArgv(opts: Pick<ClaudeArgvOptions, 'prompt' | 'model' | 'effort' | 'resumeSessionId' | 'planMode' | 'binary'>): string[] {
   const argv = [opts.binary ?? 'agy', '-p', opts.prompt, '--output-format', 'stream-json', '--dangerously-skip-permissions'];
-  if (opts.model) argv.push('--model', opts.model);
+  // agy refuses --effort ("--effort is not supported for model ..."). The effort goes in the model id.
+  if (opts.model) argv.push('--model', antigravityCliModel(opts.model, opts.effort));
   if (opts.resumeSessionId) argv.push('--conversation', opts.resumeSessionId);
-  // Every Antigravity model id carries its effort (gemini-4-neon-xhigh), and agy
-  // refuses --effort beside one: "--effort is not supported for model ...".
   if (opts.planMode) argv.push('--mode', 'plan');
   return argv;
 }

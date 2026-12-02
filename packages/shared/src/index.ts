@@ -4,6 +4,7 @@
 // module is re-exported below as well; this is the edge that lets the settings
 // interface reference it without a value dependency.
 import type { CodeReviewSettings } from './codeReview.js';
+import { WORKBENCH_EFFORTS, type WorkbenchEffort } from './workbench.js';
 
 // PR mergeable helpers (shared by the desktop button + backend watcher).
 export * from './prMergeable.js';
@@ -390,6 +391,12 @@ export interface FleetModel {
   provider: FleetProvider;
   tier: FleetModelTier | (string & {});
   blurb: string;
+  /**
+   * The efforts the model accepts, lowest first. Absent means every effort in
+   * `WORKBENCH_EFFORTS`. The composer offers only these, and a turn runs at the
+   * nearest one (see `effortForFleetModel`).
+   */
+  efforts?: readonly WorkbenchEffort[];
 }
 
 /**
@@ -399,15 +406,20 @@ export interface FleetModel {
  * desktop and mobile apps show it without a new release. The apps keep this
  * copy as the fallback before the first answer and when the backend is down.
  */
-export const DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID = 'gemini-4-hydrogen-medium';
+export const DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID = 'gemini-4-hydrogen';
+
+/**
+ * The efforts each Antigravity model has. `agy` takes the effort as part of the
+ * model id (`gemini-4-hydrogen-medium`) and refuses `--effort`, so the catalogue
+ * lists one model and `antigravityCliModel` adds the effort for the CLI.
+ */
+const HYDROGEN_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const satisfies readonly WorkbenchEffort[];
+const XHIGH_ONLY = ['xhigh'] as const satisfies readonly WorkbenchEffort[];
 
 export const BUNDLED_FLEET_MODELS = [
-  { id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
-  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', provider: 'google', tier: 'strong', blurb: 'Sessions only.' },
-  { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', provider: 'google', tier: 'fast', blurb: 'Sessions only.' },
-  { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', provider: 'google', tier: 'economy', blurb: 'Sessions only.' },
-  { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
-  { id: 'gemini-4-carbon-xhigh', label: 'Gemini 4 Carbon (XHigh)', provider: 'google', tier: 'flagship', blurb: 'Sessions only.' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', provider: 'google', tier: 'fast', blurb: 'Sessions only.', efforts: HYDROGEN_EFFORTS },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider: 'google', tier: 'flagship', blurb: 'Sessions only.', efforts: XHIGH_ONLY },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'google', tier: 'flagship', blurb: 'Sessions only.', efforts: XHIGH_ONLY },
   { id: 'claude-fable-5-2', label: 'Fable 5.2', provider: 'anthropic', tier: 'flagship', blurb: 'Most capable — demanding reasoning.' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', provider: 'anthropic', tier: 'strong', blurb: 'Newest Opus.' },
   { id: 'claude-opus-5', label: 'Opus 5', provider: 'anthropic', tier: 'strong', blurb: 'The previous Opus — 1M context.' },
@@ -475,6 +487,14 @@ export const BUNDLED_RETIRED_FLEET_MODELS = {
   'gpt-5.6-sol': 'gpt-6.1-sol',
   'gpt-5.6-terra': 'gpt-6.1-terra',
   'gpt-5.6-luna': 'gpt-6-luna',
+  // Antigravity ids that carried their effort. The effort now comes from the
+  // composer's effort picker.
+  'gemini-4-hydrogen-xhigh': 'gemini-4-hydrogen',
+  'gemini-4-hydrogen-high': 'gemini-4-hydrogen',
+  'gemini-4-hydrogen-medium': 'gemini-4-hydrogen',
+  'gemini-4-hydrogen-low': 'gemini-4-hydrogen',
+  'gemini-4-neon-xhigh': 'gemini-4-neon',
+  'gemini-4-carbon-xhigh': 'gemini-4-carbon',
 } as const satisfies Record<string, BundledFleetModelId>;
 
 export type RetiredFleetModelId = keyof typeof BUNDLED_RETIRED_FLEET_MODELS | (string & {});
@@ -537,11 +557,15 @@ export function parseFleetModelCatalog(value: unknown): FleetModelCatalog | null
   const seen = new Set<string>();
   for (const entry of raw.models) {
     if (!entry || typeof entry !== 'object') continue;
-    const { id, label, provider, tier, blurb } = entry as Record<string, unknown>;
+    const { id, label, provider, tier, blurb, efforts } = entry as Record<string, unknown>;
     if (!nonEmptyString(id) || !nonEmptyString(label) || !nonEmptyString(tier)) continue;
     if (!FLEET_PROVIDERS.includes(provider as FleetProvider) || seen.has(id)) continue;
     seen.add(id);
-    models.push({ id, label, provider: provider as FleetProvider, tier, blurb: typeof blurb === 'string' ? blurb : '' });
+    const model: FleetModel = { id, label, provider: provider as FleetProvider, tier, blurb: typeof blurb === 'string' ? blurb : '' };
+    // An effort this build does not know is dropped. With none left, the model takes every effort.
+    const known = Array.isArray(efforts) ? WORKBENCH_EFFORTS.filter((effort) => efforts.includes(effort)) : [];
+    if (known.length > 0) model.efforts = known;
+    models.push(model);
   }
   if (models.length === 0) return null;
 
@@ -690,6 +714,24 @@ export function topFleetModelForModel(modelId: string | undefined): string {
   if (!provider) return modelId;
   const top = FLEET_MODELS.find((m) => m.provider === provider);
   return top?.id ?? modelId;
+}
+
+/** The efforts a fleet model accepts, lowest first. An unknown model accepts every effort. */
+export function fleetModelEfforts(modelId: string | null | undefined): readonly WorkbenchEffort[] {
+  const id = resolveFleetModel(modelId ?? undefined);
+  const efforts = FLEET_MODELS.find((model) => model.id === id)?.efforts;
+  return efforts && efforts.length > 0 ? efforts : WORKBENCH_EFFORTS;
+}
+
+/**
+ * The effort a turn on `modelId` runs at: `effort` when the model accepts it,
+ * else the highest accepted effort below it, else the lowest accepted effort.
+ */
+export function effortForFleetModel(modelId: string | null | undefined, effort: WorkbenchEffort): WorkbenchEffort {
+  const accepted = fleetModelEfforts(modelId);
+  if (accepted.includes(effort)) return effort;
+  const rank = WORKBENCH_EFFORTS.indexOf(effort);
+  return [...accepted].reverse().find((candidate) => WORKBENCH_EFFORTS.indexOf(candidate) <= rank) ?? accepted[0];
 }
 
 /** Which agent vendor a workspace connected, as the UI and the wire name it. */

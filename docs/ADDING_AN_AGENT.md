@@ -92,7 +92,10 @@ So a new model needs only a backend deploy. No desktop or mobile release is nece
 4. To change a default, change `DEFAULT_FLEET_MODEL_ID`, `DEFAULT_FLEET_CODEX_MODEL_ID` or `DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID`.
 5. To remove a model, add it to `BUNDLED_RETIRED_FLEET_MODELS` with the model that replaces it. Workspaces that use the old id then move to the new one.
    `packages/backend/src/services/selfHosted/withdrawnModels.ts` does the same at run time when a vendor refuses a model.
-6. A model that has effort levels as separate ids (Antigravity: `-low` to `-xhigh`) must not also get an effort flag. `agy` refuses `--effort` (fixed in `60cb1e3`).
+6. List each model one time, without an effort in the id. When the model accepts only some efforts, set `efforts` on the catalogue entry.
+   The composer then offers only those efforts, and a turn runs at the nearest one (`effortForFleetModel`).
+   The CLI of Antigravity takes the effort as part of the model id (`gemini-4-hydrogen-medium`) and refuses `--effort`.
+   `antigravityCliModel` (`packages/shared/src/agentStream.ts`) adds the effort to the id for `agy`.
 7. `scripts/check-model-catalog.mjs` runs each day (`.github/workflows/model-catalog.yml`) and compares the Claude models with Anthropic's list. It does not check OpenAI or Google models.
 8. Run the catalog tests: in `packages/backend`, `npx vitest run src/__tests__/fleetModelCatalog.test.ts src/__tests__/fleetModelChoice.test.ts src/__tests__/fleetProvider.test.ts src/__tests__/routes/models.test.ts`.
    The web, desktop and mobile apps each have a `fleetModelCatalog` test too. Then start one session with the new model on a real box before you merge.

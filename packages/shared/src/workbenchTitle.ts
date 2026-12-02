@@ -30,9 +30,10 @@ const PROMPT_MESSAGE_MAX = 2000;
  * title needs no more, and the alias follows the current Haiku on the user's
  * subscription. The fleet catalogue has no Haiku, because no session runs on
  * one. Codex uses the catalogue's cheapest entry, so that id fails the build
- * if it leaves the catalogue.
+ * if it leaves the catalogue. Antigravity uses the CLI id of Hydrogen at low
+ * effort (see `antigravityCliModel`).
  */
-export const WORKBENCH_TITLE_MODELS: Readonly<{ claude: 'haiku'; codex: FleetModelId; antigravity: FleetModelId }> = {
+export const WORKBENCH_TITLE_MODELS: Readonly<{ claude: 'haiku'; codex: FleetModelId; antigravity: string }> = {
   claude: 'haiku',
   codex: 'gpt-6-luna',
   antigravity: 'gemini-4-hydrogen-low',

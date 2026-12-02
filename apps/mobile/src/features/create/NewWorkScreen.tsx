@@ -452,7 +452,7 @@ export function NewWorkScreen({ initialMode = 'session', initialRepositoryId, in
         onPress: () => { setWantedAgent(agentForModel(item.id) ?? section.agent); setPickedModel(item.id); } })),
     }))} />
 
-    <EffortSheet visible={sheet === 'effort'} value={effort} onClose={closeSheet} onChange={setEffort} />
+    <EffortSheet visible={sheet === 'effort'} model={model} agent={agent} value={effort} onClose={closeSheet} onChange={setEffort} />
 
     <ConnectAgentSheet visible={connectAgent !== null} agent={connectAgent ?? undefined} workspaceId={remoteHome ?? undefined}
       onClose={() => setConnectAgent(null)} onConnected={() => {

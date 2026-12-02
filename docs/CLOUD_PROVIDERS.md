@@ -670,7 +670,9 @@ The API key path adds `generativelanguage.googleapis.com` through the host proxy
 Do not add an updater route. Existing open internet mode is unchanged.
 
 Live verification remains necessary for quota wording, available models, and Gemini API key routing.
-The initial model catalog uses Hydrogen tiers plus Neon/Carbon.
+The model catalog has Gemini 4 Hydrogen, Neon and Carbon. Hydrogen accepts the efforts low to xhigh. Neon and Carbon accept only xhigh.
+`agy` takes the effort as part of the model id (`gemini-4-hydrogen-medium`) and refuses `--effort`.
+The composer effort picker sets the effort, and `antigravityCliModel` adds it to the id. `max` runs at `xhigh`.
 
 Pending sign-in metadata is stored without secrets. Another backend instance can attach to the same named PTY session.
 A completion claim prevents duplicate submissions. Maintenance deletes expired login boxes after a backend restart.

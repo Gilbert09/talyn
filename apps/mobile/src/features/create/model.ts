@@ -2,7 +2,7 @@ import type { WatchedRepo } from '@talyn/client/native';
 import { defaultFleetModelForAgent, FLEET_MODELS, storedFleetModelForAgent, type CreateWorkbenchInput, type WorkbenchAgent,
   type WorkbenchEffort, type WorkbenchReadiness, type WorkspaceSettings } from '@talyn/shared';
 
-import { effortShortLabel, modelLabel as labelForModel } from '../../lib/models';
+import { effectiveEffort, effortShortLabel, modelLabel as labelForModel } from '../../lib/models';
 
 export type NewWorkMode = 'session' | 'thread';
 export const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
@@ -240,7 +240,7 @@ export function chipLabel(chip: ComposerChip, state: ChipState): { text: string;
       return { text: label, accessibilityLabel: `Model: ${label}, ${AGENT_SHORT[state.agent]}. Change model` };
     }
     case 'effort': {
-      const label = effortShortLabel(state.effort);
+      const label = effortShortLabel(effectiveEffort(state.model, state.agent, state.effort));
       return { text: label, accessibilityLabel: `Reasoning effort: ${label}. Change effort` };
     }
   }

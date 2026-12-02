@@ -415,7 +415,7 @@ export function NewWorkbenchPage() {
                 onChange={(next) => setAgentSelection({ agent, model: next })}
                 unconnected={missingAgents.map((m) => m.agent)}
               />
-              <EffortPicker value={effort} onChange={setEffort} />
+              <EffortPicker model={model} value={effort} onChange={setEffort} />
             </div>
 
             {(error || unavailable || agentOk.warning || missingAgents.length > 0) && (

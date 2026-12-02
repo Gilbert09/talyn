@@ -1,5 +1,5 @@
 import {
-  DEFAULT_WORKBENCH_EFFORT, FLEET_MODELS, WORKBENCH_EFFORTS, POSTHOG_CODE_MODELS, defaultFleetModelForAgent, resolveFleetModel,
+  DEFAULT_WORKBENCH_EFFORT, FLEET_MODELS, WORKBENCH_EFFORTS, POSTHOG_CODE_MODELS, defaultFleetModelForAgent, effortForFleetModel, fleetModelEfforts, resolveFleetModel,
   type WorkbenchChat, type WorkbenchEffort,
 } from '@talyn/shared';
 
@@ -30,8 +30,11 @@ export function agentLabel(agent: string | null | undefined): string {
  * No model means the agent's default, which is what the session runs.
  * An id outside the catalogue is made readable rather than shown raw.
  */
+const modelOrDefault = (model: string | null | undefined, agent?: string | null): string =>
+  model || (agent === 'codex' || agent === 'claude' || agent === 'antigravity' ? defaultFleetModelForAgent(agent) : '');
+
 export function modelLabel(model: string | null | undefined, agent?: string | null): string {
-  const id = model || (agent === 'codex' || agent === 'claude' || agent === 'antigravity' ? defaultFleetModelForAgent(agent) : '');
+  const id = modelOrDefault(model, agent);
   if (!id) return '';
   const known = knownLabel(id) ?? knownLabel(resolveFleetModel(id));
   if (known) return known;
@@ -55,9 +58,20 @@ export function effortShortLabel(effort: WorkbenchEffort | null | undefined): st
 export const EFFORT_CHOICES: ReadonlyArray<{ value: WorkbenchEffort; label: string; detail: string }> =
   WORKBENCH_EFFORTS.map((value) => ({ value, label: EFFORT_SHORT[value], detail: EFFORT_DETAILS[value] }));
 
+/** The effort choices that `model` (or the agent's default model) accepts. Antigravity models accept fewer efforts. */
+export function effortChoicesFor(model: string | null | undefined, agent?: string | null): ReadonlyArray<{ value: WorkbenchEffort; label: string; detail: string }> {
+  const accepted = fleetModelEfforts(modelOrDefault(model, agent));
+  return EFFORT_CHOICES.filter((choice) => accepted.includes(choice.value));
+}
+
+/** The effort a turn runs at: the chosen effort, or the nearest one the model (or the agent's default model) accepts. */
+export function effectiveEffort(model: string | null | undefined, agent: string | null | undefined, effort: WorkbenchEffort | null | undefined): WorkbenchEffort {
+  return effortForFleetModel(modelOrDefault(model, agent), effort ?? DEFAULT_WORKBENCH_EFFORT);
+}
+
 /** One compact line for a chat: "Claude · Opus 5.5 · High effort · Plan mode". */
 export function chatDetailsLine(chat: Pick<WorkbenchChat, 'agent' | 'model' | 'effort' | 'planMode'> | undefined, fallbackAgent?: string | null): string {
   const agent = chat?.agent ?? fallbackAgent ?? null;
-  return [agentLabel(agent), modelLabel(chat?.model, agent), effortLabel(chat?.effort), chat?.planMode ? 'Plan mode' : '']
+  return [agentLabel(agent), modelLabel(chat?.model, agent), effortLabel(effectiveEffort(chat?.model, agent, chat?.effort)), chat?.planMode ? 'Plan mode' : '']
     .filter(Boolean).join(' · ');
 }

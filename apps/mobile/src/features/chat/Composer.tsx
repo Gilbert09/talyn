@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View 
 import { useMobileRuntime, useNetwork } from '../../auth/AuthProvider';
 import { Button, type Symbol } from '../../components/UI';
 import { trackEvent } from '../../lib/analytics';
-import { effortShortLabel } from '../../lib/models';
+import { effectiveEffort, effortShortLabel } from '../../lib/models';
 import { radius, type, useTheme } from '../../theme/tokens';
 import { useLocal } from '../../workflow/hooks';
 import { canCompose, deliveryLabel, workbenchKind } from '../../workflow/model';
@@ -214,9 +214,9 @@ export function Composer({ item, chatId, ready, inputRef, creating = false }: { 
       </View>
     </View>
     {chat && !creating ? <View style={styles.controls}>
-      <EffortChip effort={effort} disabled={!allowed} onPress={() => setEffortOpen(true)} />
+      <EffortChip effort={effectiveEffort(chat?.model, chat?.agent ?? item.agent, effort)} disabled={!allowed} onPress={() => setEffortOpen(true)} />
     </View> : null}
-    <EffortSheet visible={effortOpen} value={effort} onClose={() => setEffortOpen(false)} onChange={changeEffort} />
+    <EffortSheet visible={effortOpen} model={chat?.model} agent={chat?.agent ?? item.agent} value={effort} onClose={() => setEffortOpen(false)} onChange={changeEffort} />
   </View>;
 }
 

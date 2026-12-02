@@ -354,6 +354,6 @@ The `talyn-delegate` skill explains these choices and costs.
 When Antigravity is enabled, connect Google Antigravity or a Gemini API key in Settings.
 Select Antigravity and a Gemini model in the session picker.
 Follow-up turns continue the CLI conversation. Tokens appear in turn usage, without a cost estimate.
-The initial catalog includes Hydrogen tiers and Neon/Carbon. Model availability still needs live verification.
+The models are Gemini 4 Hydrogen, Gemini 4 Neon and Gemini 4 Carbon. Select the effort in the effort picker. Hydrogen has the efforts Low to Extra-high. Neon and Carbon have only Extra-high.
 
 Antigravity continues from a transcript recap after a sandbox move. Native CLI conversation backups are not yet supported.
