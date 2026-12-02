@@ -547,6 +547,7 @@ export function restoresOnSend(workbench: Workbench, owner: boolean): boolean {
 export function capacityWaitText(wait: WorkbenchCapacityWait, now: number): string {
   if (wait.reason === 'waking') return 'Waking the sandbox…';
   if (wait.reason === 'replacing') return 'Starting a new sandbox…';
+  if (wait.reason === 'moving') return 'Moving the sandbox to another host…';
   const seconds = Math.max(0, Math.ceil((new Date(wait.retryAt).getTime() - now) / 1000));
   return Number.isFinite(seconds) && seconds > 0
     ? `Waiting for a free sandbox… (retrying in ${seconds}s)`

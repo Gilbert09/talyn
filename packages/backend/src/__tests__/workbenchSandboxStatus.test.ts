@@ -108,6 +108,8 @@ describe('the state of the box', () => {
     ['asleep in storage', { fleet: fleet({ status: 'suspended', suspendUploaded: true, suspendedAt: ago(26 * 60 * MIN).toISOString() }) }, 'hibernated', 'Asleep in storage. Waking it takes a few minutes.'],
     ['waking, Talyn resumes it', { resuming: true, fleet: fleet({ status: 'suspended' }) }, 'waking', 'Waking the sandbox.'],
     ['waking, a message waits for it', { chats: [chat({ queued: 1, headWait: wait('waking') })], fleet: fleet({ status: 'suspended' }) }, 'waking', 'Waking the sandbox.'],
+    ['waking, the fleet moves the box', { chats: [chat({ queued: 1, headWait: wait('moving') })], fleet: fleet({ status: 'suspended' }) }, 'waking', 'Moving the sandbox to another host.'],
+    ['waking, a closed chat once waited for a move', { chats: [chat({ queued: 1, headWait: wait('waking') }), chat({ id: 'c9', closedAt: new Date(0), headWait: wait('moving') })], fleet: fleet({ status: 'suspended' }) }, 'waking', 'Waking the sandbox.'],
     ['waking, the fleet restores it', { fleet: fleet({ status: 'starting' }) }, 'waking', 'Waking the sandbox.'],
     ['gone from the fleet', { fleet: fleet({ status: 'failed', error: 'host lost' }, { terminal: true }) }, 'lost', 'The fleet no longer runs this sandbox. Talyn starts a new one at the next message.'],
     ['the fleet does not answer', { fleet: { ok: false, error: 'connect ECONNREFUSED' } }, 'unknown', 'Talyn could not read the sandbox from the fleet.'],
@@ -287,6 +289,7 @@ describe('what runs on the box', () => {
     ['capacity', 'capacity_wait', 'Waiting for a free sandbox'],
     ['waking', 'waking', 'Waking the sandbox'],
     ['replacing', 'waking', 'Starting a new sandbox'],
+    ['moving', 'waking', 'Moving the sandbox to another host'],
   ] as const)('names a %s wait', (reason, kind, words) => {
     const s = describeSandboxStatus(input({ chats: [chat({ id: 'c1', title: 'Main', queued: 1, headWait: wait(reason) })] }));
     expect(s.activity.map((a) => [a.kind, a.text])).toEqual([

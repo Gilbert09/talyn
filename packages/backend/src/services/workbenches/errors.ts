@@ -49,6 +49,18 @@ export function isHostSilentAnswer(err: unknown): boolean {
   return code === HOST_UNRESPONSIVE || code === HOST_SILENT;
 }
 
+/**
+ * The fleet's answers while it moves a sleeping box off a full host. The fleet
+ * sends them as a capacity 503 (`no_capacity`) on purpose, so only the words
+ * tell them apart from a host with no room.
+ */
+const FLEET_MOVE_MESSAGE = /\b(?:moving|moved|prepared to move) to another host\b/i;
+
+/** The fleet is moving the box to another host, or has just moved it. A retry reaches it when the move ends. */
+export function isFleetMoveRefusal(err: unknown): err is FleetCapacityError {
+  return err instanceof FleetCapacityError && FLEET_MOVE_MESSAGE.test(err.message);
+}
+
 /** Talyn's own request to the fleet timed out. Whether the host or the whole fleet is silent is not known yet. */
 export function isFleetTimeout(err: unknown): err is FleetCapacityError {
   return err instanceof FleetCapacityError && err.timedOut;

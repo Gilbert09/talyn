@@ -33,10 +33,19 @@ const store = await import('../services/workbenches/store.js');
 const { resetWorkbenchDrainForTests } = await import('../services/workbenches/ownership.js');
 const { settleAgentBackupsForTests } = await import('../services/workbenches/agentBackups.js');
 const { PROVISION_CAPACITY_WAIT, scheduleProvision, settleArchivesForTests } = await import('../services/workbenches/lifecycle.js');
-const { NO_FREE_SANDBOX_TURN_MESSAGE, isWaitingForSandbox, sendMessage, setTurnRetryDelaysForTests, startQueuedIfIdle } =
-  await import('../services/workbenches/turns.js');
+const {
+  MOVING_SANDBOX_MESSAGE,
+  NO_FREE_SANDBOX_TURN_MESSAGE,
+  SANDBOX_DID_NOT_MOVE_TURN_MESSAGE,
+  isWaitingForSandbox,
+  sendMessage,
+  setTurnRetryDelaysForTests,
+  startQueuedIfIdle,
+} = await import('../services/workbenches/turns.js');
 const { HOST_FAILOVER, hostFailoverNote } = await import('../services/workbenches/hostFailover.js');
-const { SANDBOX_HOST_FAILOVER_MESSAGE, resetLostRecoveryForTests } = await import('../services/workbenches/recovery.js');
+const { SANDBOX_HOST_FAILOVER_MESSAGE, SANDBOX_MOVE_FAILOVER_MESSAGE, resetLostRecoveryForTests } =
+  await import('../services/workbenches/recovery.js');
+const { isFleetMoveRefusal } = await import('../services/workbenches/errors.js');
 
 const DEFAULT_WAIT = { ...PROVISION_CAPACITY_WAIT };
 const DEFAULT_FAILOVER = { ...HOST_FAILOVER };
@@ -53,6 +62,17 @@ const SILENT_HOST: Array<[string, Refusal]> = [
   ['a client timeout while the fleet API answers', timeout],
 ];
 /** Refusals that never fail over: the host answers, or nothing says which part is silent. */
+/** The fleet's answers while it moves a sleeping box off a full host: capacity 503s with the code `no_capacity`. */
+const MOVING: Array<[string, Refusal]> = [
+  ['the gateway while the move runs', () =>
+    new FleetCapacityError("this sandbox's host is full, so it is moving to another host; retry", 15_000, 'no_capacity', 'no_capacity')],
+  ['the gateway after the move', () =>
+    new FleetCapacityError('this sandbox moved to another host with room; retry', 15_000, 'no_capacity', 'no_capacity')],
+  ['the old host before the hand-off', () =>
+    new FleetCapacityError('sandbox talyn-wb-test is being prepared to move to another host; retry', undefined, 'no_capacity')],
+  ['the old host after the hand-off', () =>
+    new FleetCapacityError('sandbox talyn-wb-test is moving to another host (handed off at 2026-12-02T15:36:02Z); retry', undefined, 'no_capacity')],
+];
 const ANSWERING: Array<[string, Refusal]> = [
   ['a 503 with no room on the host', () => new FleetCapacityError('host out of memory', undefined, 'no_capacity')],
   ['a dial error', () => new FleetCapacityError('fleet unreachable', undefined, 'unreachable', 'host_unreachable')],
@@ -376,5 +396,140 @@ describe('a turn fails over from a box whose host does not answer', () => {
     refusal = null;
     await vi.waitFor(async () => expect(agentRuns).toBe(1), { timeout: 5000 });
     expect(scheduleProvision).not.toHaveBeenCalled();
+  });
+  describe('the fleet moves the box to another host', () => {
+    const moveFailoverNotes = async () =>
+      (await failoverNotes()).filter((e) => String(e.event.text).startsWith('The fleet is still moving the sandbox'));
+    const waitNotes = async () => (await events()).filter((e) => e.event.subtype === 'sandbox_capacity_wait');
+
+    it.each(MOVING)('reads %s as a move', (_name, make) => {
+      expect(isFleetMoveRefusal(make())).toBe(true);
+    });
+
+    it.each([
+      ...ANSWERING,
+      ...SILENT_HOST,
+      ['a plain error with the same words', () => new Error('moving to another host')],
+      ['an HTTP error', () => new FleetHttpError('moving to another host', 503)],
+    ] as Array<[string, Refusal]>)('does not read %s as a move', (_name, make) => {
+      expect(isFleetMoveRefusal(make())).toBe(false);
+    });
+
+    it.each(MOVING)('waits with the move words on %s, and does not count it as a silent host', async (_name, make) => {
+      Object.assign(HOST_FAILOVER, { silentForMs: 0, movingForMs: 60_000 });
+      refusal = make;
+      await sendMessage('chat', { text: 'go' });
+      await waiting(3);
+      const wait = (await chat()).queuedMessages[0].capacityWait;
+      expect(wait).toMatchObject({ reason: 'moving', movingSince: expect.any(String) });
+      expect(wait?.hostSilentSince).toBeUndefined();
+      expect((await waitNotes()).map((e) => e.event.text)).toEqual([MOVING_SANDBOX_MESSAGE]);
+      expect(await workbench()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(scheduleProvision).not.toHaveBeenCalled();
+      // The bound counts from the first move answer, not from each one.
+      const since = wait?.movingSince;
+      await waiting(4);
+      expect((await chat()).queuedMessages[0].capacityWait?.movingSince).toBe(since);
+    });
+
+    it('replaces the box after the move bound, keeps the old box, and runs the message once on the new box', async () => {
+      Object.assign(HOST_FAILOVER, { silentForMs: 60_000, movingForMs: 150 });
+      refusal = MOVING[0][1];
+      await sendMessage('chat', { text: 'run the benchmark' });
+      await failedOver();
+
+      const wb = await workbench();
+      expect(wb).toMatchObject({ sandboxState: 'lost', statusMessage: SANDBOX_MOVE_FAILOVER_MESSAGE });
+      expect(wb.sandboxId).not.toBe(OLD_BOX);
+      expect(wb.settings?.keptSandboxIds).toEqual([OLD_BOX]);
+      expect(fleet.deleted).toEqual([]);
+      expect(scheduleProvision).toHaveBeenCalledTimes(1);
+      expect((await moveFailoverNotes()).map((e) => [e.turn, e.event.text])).toEqual([[1, hostFailoverNote(null, 'moving')]]);
+      expect(agentRuns).toBe(0);
+
+      refusal = null;
+      expect(await provisionEnds()).toBe(true);
+      await vi.waitFor(async () => {
+        const after = await chat();
+        expect(after.status).toBe('idle');
+        expect(after.queuedMessages).toEqual([]);
+        expect(agentRuns).toBe(1);
+      }, { timeout: 5000 });
+      expect((await userMessages()).map((e) => e.turn)).toEqual([1]);
+      expect((await results()).map((e) => [e.turn, e.event.is_error])).toEqual([[1, false]]);
+    });
+
+    it('keeps the move through a timeout of its own request, and does not start the silent-host bound', async () => {
+      Object.assign(HOST_FAILOVER, { silentForMs: 0, movingForMs: 60_000 });
+      let moved = false;
+      refusal = () => {
+        if (!moved) {
+          moved = true;
+          return MOVING[0][1]();
+        }
+        return timeout();
+      };
+      await sendMessage('chat', { text: 'go' });
+      await waiting(3);
+      const wait = (await chat()).queuedMessages[0].capacityWait;
+      expect(wait).toMatchObject({ reason: 'moving', movingSince: expect.any(String) });
+      expect(wait?.hostSilentSince).toBeUndefined();
+      expect(await workbench()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(scheduleProvision).not.toHaveBeenCalled();
+    });
+
+    it('drops the move bound when the fleet answers for another reason', async () => {
+      Object.assign(HOST_FAILOVER, { movingForMs: 60_000 });
+      let moving = true;
+      refusal = () => (moving ? MOVING[0][1]() : ANSWERING[0][1]());
+      await sendMessage('chat', { text: 'go' });
+      await waiting(2);
+      expect((await chat()).queuedMessages[0].capacityWait?.movingSince).toEqual(expect.any(String));
+      moving = false;
+      await vi.waitFor(async () => {
+        const wait = (await chat()).queuedMessages[0].capacityWait;
+        expect(wait?.reason).toBe('capacity');
+        expect(wait?.movingSince).toBeUndefined();
+      }, { timeout: 5000 });
+      expect((await waitNotes()).map((e) => e.event.text)).toEqual([MOVING_SANDBOX_MESSAGE, 'Waiting for a free sandbox']);
+    });
+
+    it('runs the message on the old box when the move ends before the bound', async () => {
+      Object.assign(HOST_FAILOVER, { movingForMs: 60_000 });
+      refusal = MOVING[0][1];
+      await sendMessage('chat', { text: 'go' });
+      await waiting(2);
+      refusal = null;
+      await vi.waitFor(async () => expect(agentRuns).toBe(1), { timeout: 5000 });
+      expect(await workbench()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(scheduleProvision).not.toHaveBeenCalled();
+      expect(await failoverNotes()).toEqual([]);
+    });
+
+    it('fails the turn with the move words when no new box can start before the wait ends', async () => {
+      Object.assign(HOST_FAILOVER, { movingForMs: 0 });
+      Object.assign(PROVISION_CAPACITY_WAIT, { maxMs: 400 });
+      await testDb.db.insert(workbenchChats).values({
+        id: 'chat-b', workbenchId: 'wb', workspaceId: 'ws', title: 'Other', agent: 'claude', turnCount: 1, status: 'running',
+      });
+      refusal = MOVING[0][1];
+      await sendMessage('chat', { text: 'go' });
+      await vi.waitFor(async () => expect((await chat()).status).toBe('error'), { timeout: 5000 });
+      expect((await chat()).statusMessage).toBe(SANDBOX_DID_NOT_MOVE_TURN_MESSAGE);
+      expect(await workbench()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(scheduleProvision).not.toHaveBeenCalled();
+      await testDb.db.update(workbenchChats).set({ status: 'idle' }).where(eq(workbenchChats.id, 'chat-b'));
+    });
+
+    it.each([
+      [null, 'from the branch on GitHub'],
+      [new Date('2026-12-02T15:30:00Z'), 'from the checkpoint of 2026-12-02 15:30 UTC'],
+    ] as const)('writes a move note for checkpoint %s', (at, expected) => {
+      const text = hostFailoverNote(at, 'moving');
+      expect(text).toMatch(/^The fleet is still moving the sandbox to another host, because its host is full\. Talyn started a new sandbox /);
+      expect(text).toContain(expected);
+      expect(text).toContain('stay on the old sandbox');
+      expect(text).not.toContain('not answering');
+    });
   });
 });

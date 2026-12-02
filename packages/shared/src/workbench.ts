@@ -551,14 +551,22 @@ export interface WorkbenchCapacityWait {
    * fleet is restoring the box, or could not fetch its hibernated copy yet
    * ("Waking the sandbox"). `replacing`: the box was lost before the agent
    * started, and Talyn is starting a new one that runs the message when it is
-   * ready ("Starting a new sandbox").
+   * ready ("Starting a new sandbox"). `moving`: the box's host is full, and
+   * the fleet is moving the sleeping box to another host ("Moving the sandbox
+   * to another host").
    */
-  reason: 'capacity' | 'waking' | 'replacing';
+  reason: 'capacity' | 'waking' | 'replacing' | 'moving';
   /**
    * When the box's fleet host first did not answer in this wait. After a short
    * bound, Talyn replaces the box on another host. Absent when the last refusal came from a host that answers.
    */
   hostSilentSince?: string;
+  /**
+   * When the fleet first said in this wait that it moves the box to another
+   * host. After a bound, Talyn starts a new box instead. Absent when the last
+   * refusal was not a move.
+   */
+  movingSince?: string;
 }
 
 export interface WorkbenchChat {
