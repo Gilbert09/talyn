@@ -19,6 +19,7 @@ import {
   sandboxIdFor,
 } from './sandboxRuntime.js';
 import { writeSandboxFiles } from './sandboxFiles.js';
+import { antigravityConversationListLines } from './antigravityConversation.js';
 import { recordBoxSetupResults, type BoxTiming } from './setupLayers.js';
 import { runningScriptNames, startScript, stopAllScripts } from './scripts.js';
 import {
@@ -253,7 +254,7 @@ const REQUIRED_ARTIFACTS: readonly MoveArtifact[] = ['staged.patch.gz', 'unstage
 const CARRIED_REF = /^refs\/(?:heads\/[^\s~^:?*[\\]+|stash|talyn\/checkpoints\/[^\s~^:?*[\\]+)$/;
 
 export interface MoveSession {
-  agent: 'claude' | 'codex';
+  agent: FleetAgent;
   sessionId: string;
 }
 
@@ -332,7 +333,12 @@ export function moveExportScript(input: { workbenchId: string; sessions: MoveSes
   const prune = MOVE_SKIP_DIRS.map((d) => `-name ${shellQuote(d)}`).join(' -o ');
   const sessions = input.sessions.filter((s) => SESSION_ID.test(s.sessionId));
   const sessionLines = sessions.flatMap((s) =>
-    s.agent === 'codex'
+    s.agent === 'antigravity'
+      ? [
+          ...antigravityConversationListLines(s.sessionId, '"$d/agent.list"'),
+          `[ -n "$found" ] || echo ${shellQuote(`MISSING_SESSION ${s.sessionId}`)} >> "$d/manifest.extra"`,
+        ]
+      : s.agent === 'codex'
       ? [
           `found=; while IFS= read -r -d '' f; do printf '%s\\0' "\${f#/}" >> "$d/agent.list"; found=1; done < <(find "\${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name ${shellQuote(`*${s.sessionId}*.jsonl`)} -print0 2>/dev/null)`,
           `[ -n "$found" ] || echo ${shellQuote(`MISSING_SESSION ${s.sessionId}`)} >> "$d/manifest.extra"`,
@@ -836,8 +842,8 @@ async function runMove(row: WorkbenchRow, reason: MoveReason, opts: MoveOptions)
     recordWorkbenchEvent(claimed, 'move_start', `${reason}: ${from} → ${targetId}`);
     chats = await listChats(row.id);
     const sessions: MoveSession[] = chats
-      .filter((c) => c.agentSessionId && c.agent !== 'antigravity')
-      .map((c) => ({ agent: c.agent === 'codex' ? 'codex' : 'claude', sessionId: c.agentSessionId! }));
+      .filter((c) => c.agentSessionId)
+      .map((c) => ({ agent: c.agent as FleetAgent, sessionId: c.agentSessionId! }));
 
     step = 'stop';
     stopped = await stopOldBoxWork(claimed);

@@ -2,6 +2,24 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Antigravity conversations survive a new sandbox (2026-12-02)
+
+A restart, a resize or a lost box put an Antigravity chat on a new box without its `agy` conversation.
+The next turn failed with `conversation "<id>" not found`. Talyn then started a new conversation with a recap.
+
+`agy` 1.5.21 keeps a conversation in `~/.gemini/antigravity-cli/conversations/<id>.db` (SQLite, with a `-wal` file) and `brain/<id>/`.
+Older conversations can be `<id>.pb`. The CLI looks for both names.
+`antigravityConversation.ts` lists these files. It leaves out the `-shm` index, because SQLite makes it again.
+
+- **Move.** The export carries the files in `agent.tgz`. With no history file, it reports `MISSING_SESSION`, and the chat starts again with a recap and no error.
+- **Backup.** SQLite changes in place, so the append-only chunk backup does not apply.
+  The box packs the files into `~/.cache/talyn/agent-backups/<id>.tgz` (`gzip -n`, so the same files give the same digest).
+  Talyn stores the whole archive again when the digest changes. The digest is in `agent_backup.sha256`. No migration is necessary.
+  Talyn deletes the archive from the box after each backup.
+- **Restore.** `tar -xzf` at `/` puts the files back in the agent's home.
+
+Not verified on a signed-in box: a resume from a copied `.db`. If it fails, the resume-failure path still starts a new conversation with a recap.
+
 ## Google Antigravity sign-in stages (2026-12-01)
 
 The sign-in service sends Enter once when the official CLI shows its login menu.
