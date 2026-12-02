@@ -4,11 +4,12 @@ import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Workbench, WorkbenchChat } from '@talyn/shared';
-import { Composer } from '../components/workbench/Composer';
+import { Composer, WAITING_VIDEO_REFUSAL } from '../components/workbench/Composer';
 import { sandboxOps } from '../lib/workbenchOps';
 import { api, ApiError } from '../lib/api';
 import { downscaleImage } from '../lib/imageDownscale';
 import { useWorkbenchStore } from '../stores/workbenches';
+import { toast } from '../stores/toast';
 
 vi.mock('../lib/supabase', () => ({
   isSupabaseConfigured: () => false,
@@ -100,25 +101,86 @@ it('lets a surrounding drop zone attach images through attachRef', async () => {
   expect(upload).toHaveBeenCalledWith('wb-1', expect.any(Blob), 'shot.png');
 });
 
-it('shows the ready note without an upload or message change', async () => {
+it.each([
+  ['starting', { status: 'provisioning' as const }, false],
+  ['moving', { status: 'moving' as const }, true],
+  ['lost', { sandboxState: 'lost' as const }, false],
+])('keeps a pasted image in the message while the sandbox is %s', async (_label, patch, triesUpload) => {
   vi.mocked(downscaleImage).mockResolvedValue('data:image/png;base64,aGVsbG8=');
-  const upload = vi.spyOn(api.workbenches, 'uploadAttachment').mockResolvedValue(attachment);
-  const starting = { ...workbench, status: 'provisioning' as const };
-  render(
-    <Composer
-      workbench={starting}
-      chat={chat}
-      ops={sandboxOps(starting)}
-      todos={null}
-      contextUsage={null}
-      slashCommands={null}
-    />,
-  );
+  // The backend refuses an upload while the session moves.
+  const upload = vi.spyOn(api.workbenches, 'uploadAttachment').mockRejectedValue(new ApiError('Moving.', 409, 'not_ready'));
+  const send = vi.spyOn(api.workbenches, 'sendMessage').mockResolvedValue({ queued: true });
+  const waiting = { ...workbench, ...patch };
+  render(<Composer workbench={waiting} chat={chat} ops={sandboxOps(waiting)} todos={null} contextUsage={null} slashCommands={null} />);
   paste();
-  expect(screen.getByText('Files can be attached once the sandbox is ready.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
+  expect(screen.getByText('shot.png').querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,aGVsbG8=');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Send the message' }));
+
+  await waitFor(() => expect(send).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+    attachments: [{ name: 'shot.png', mimeType: 'image/png', dataBase64: 'aGVsbG8=' }],
+  })));
+  expect(upload).toHaveBeenCalledTimes(triesUpload ? 1 : 0);
+});
+
+it.each([
+  ['the sandbox is not ready', new ApiError('Not ready.', 409, 'not_ready')],
+  ['the sandbox is gone', new ApiError('Gone.', 409, 'sandbox_gone')],
+  ['the sandbox is waking', new ApiError('Waking.', 503, 'sandbox_waking')],
+  ['the fleet is busy', new ApiError('Busy.', 503, 'fleet_unavailable')],
+])('keeps the image in the message when the upload is refused because %s', async (_label, refusal) => {
+  vi.mocked(downscaleImage).mockResolvedValue('data:image/png;base64,aGVsbG8=');
+  const upload = vi.spyOn(api.workbenches, 'uploadAttachment').mockRejectedValue(refusal);
+  const error = vi.spyOn(toast, 'error');
+  render(<Composer workbench={workbench} chat={chat} ops={sandboxOps(workbench)} todos={null} contextUsage={null} slashCommands={null} />);
+  paste();
+  await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(error).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['a server failure', new ApiError('Boom.', 500)],
+  ['a bad type', new ApiError('Unsupported attachment type.', 415)],
+  ['a network failure', new Error('Failed to fetch')],
+])('shows the upload error for %s', async (_label, failure) => {
+  vi.mocked(downscaleImage).mockResolvedValue('data:image/png;base64,aGVsbG8=');
+  vi.spyOn(api.workbenches, 'uploadAttachment').mockRejectedValue(failure);
+  const error = vi.spyOn(toast, 'error');
+  render(<Composer workbench={workbench} chat={chat} ops={sandboxOps(workbench)} todos={null} contextUsage={null} slashCommands={null} />);
+  paste();
+  await waitFor(() => expect(error).toHaveBeenCalledWith('Could not attach the image', failure.message));
+  expect(screen.queryByText('shot.png')).not.toBeInTheDocument();
+});
+
+it('refuses a video while the sandbox starts', async () => {
+  const upload = vi.spyOn(api.workbenches, 'uploadAttachment');
+  const error = vi.spyOn(toast, 'error');
+  const starting = { ...workbench, status: 'provisioning' as const };
+  render(<Composer workbench={starting} chat={chat} ops={sandboxOps(starting)} todos={null} contextUsage={null} slashCommands={null} />);
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Message the agent' }), {
+    clipboardData: { items: [{ kind: 'file', getAsFile: () => new File(['video'], 'clip.mp4', { type: 'video/mp4' }) }] },
+  });
+  await waitFor(() => expect(error).toHaveBeenCalledWith('Could not attach the video', WAITING_VIDEO_REFUSAL));
   expect(upload).not.toHaveBeenCalled();
-  expect(screen.getByRole('textbox', { name: 'Message the agent' })).toHaveValue('');
-  expect(screen.getByRole('textbox', { name: 'Message the agent' })).toBeEnabled();
+});
+
+it('refuses an image that does not fit in the message', async () => {
+  // Each image is just under the size that turns a PNG into a JPEG, so two fill the message.
+  vi.mocked(downscaleImage).mockResolvedValue(`data:image/png;base64,${'AAAA'.repeat(174762)}`);
+  const error = vi.spyOn(toast, 'error');
+  const starting = { ...workbench, status: 'provisioning' as const };
+  render(<Composer workbench={starting} chat={chat} ops={sandboxOps(starting)} todos={null} contextUsage={null} slashCommands={null} />);
+  paste();
+  paste();
+  await waitFor(() => expect(screen.getAllByText('shot.png')).toHaveLength(2));
+  paste();
+  await waitFor(() => expect(error).toHaveBeenCalledWith(
+    'Could not attach the image',
+    'The message cannot carry more files. Send it, then attach the file to the next message.',
+  ));
+  expect(screen.getAllByText('shot.png')).toHaveLength(2);
 });
 
 it('encodes a large PNG as JPEG before upload', async () => {

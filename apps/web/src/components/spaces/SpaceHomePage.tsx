@@ -397,7 +397,6 @@ function SpaceComposer({ active }: { active: SpaceRef }) {
         <ImageAttachmentChips
           attachments={images.attachments}
           pendingUploads={images.pendingUploads}
-          imageNotReady={images.imageNotReady}
           onRemove={(index) => images.setAttachments((current) => current.filter((_, i) => i !== index))}
         />
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2">

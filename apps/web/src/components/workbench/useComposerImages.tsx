@@ -4,7 +4,6 @@ import {
   isWorkbenchTextContent,
   isWorkbenchTextFile,
   isWorkbenchVideoType,
-  workbenchQueuesMessages,
   WORKBENCH_ATTACHMENT_EXTENSIONS,
   WORKBENCH_IMAGE_TYPES,
   WORKBENCH_MAX_TEXT_BYTES,
@@ -13,7 +12,6 @@ import {
   WORKBENCH_TEXT_TYPE,
   WORKBENCH_VIDEO_TYPES,
   type WorkbenchAttachment,
-  type WorkbenchStatus,
 } from '@talyn/shared';
 import { downscaleImage } from '../../lib/imageDownscale';
 import { attachmentPreview, rememberAttachmentBlob, rememberAttachmentPreview } from '../../lib/attachmentPreviews';
@@ -21,6 +19,10 @@ import type { WorkbenchOps } from '../../lib/workbenchOps';
 import { toast } from '../../stores/toast';
 
 const LARGE_PNG_BYTES = 1.5 * 1024 * 1024;
+// A file in the message itself counts against the 2 MB JSON body of the send.
+const INLINE_PNG_BYTES = 512 * 1024;
+const INLINE_MESSAGE_BASE64 = 1.5 * 1024 * 1024;
+const MESSAGE_FULL = 'The message cannot carry more files. Send it, then attach the file to the next message.';
 const TEXT_TYPES = ['text/*', ...WORKBENCH_TEXT_EXTENSIONS.map((extension) => `.${extension}`)];
 const IMAGE_AND_TEXT_TYPES = [...WORKBENCH_IMAGE_TYPES, ...TEXT_TYPES].join(',');
 const ALL_TYPES = [...WORKBENCH_IMAGE_TYPES, ...WORKBENCH_VIDEO_TYPES, '.mov', '.m4v', ...TEXT_TYPES].join(',');
@@ -65,27 +67,76 @@ export async function readTextAttachment(file: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** `refusal` replaces the reason in the error when a file cannot be attached now. */
-export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchOps, status?: WorkbenchStatus, refusal?: string) {
+/**
+ * True when the sandbox could not take a file now (it is off, waking or being
+ * replaced). The message can still carry the file.
+ */
+export function sandboxNotReady(err: unknown): boolean {
+  const { status, code } = (err ?? {}) as { status?: unknown; code?: unknown };
+  if (status === 409) return code === 'not_ready' || code === 'sandbox_gone';
+  if (status === 503) return code === 'sandbox_waking' || code === 'fleet_unavailable';
+  return false;
+}
+
+/**
+ * `waiting` is set when the sandbox cannot take a file now, but the session
+ * still takes a message (archived, starting, moving or replaced). An image or
+ * a text file then goes inline in the message, and the backend writes it to
+ * the sandbox when the turn starts. A video is too large for a message, so
+ * `waiting.video` tells the person when to attach it.
+ */
+export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchOps, waiting?: { video: string }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<WorkbenchAttachment[]>([]);
   const [pendingUploads, setPendingUploads] = useState(0);
   const [failedUploads, setFailedUploads] = useState(0);
-  const [imageNotReady, setImageNotReady] = useState(false);
+  // The attachments with the ones added in this batch, before React renders them.
+  const latest = useRef(attachments);
+  latest.current = attachments;
+
+  const add = (attachment: WorkbenchAttachment) => {
+    latest.current = [...latest.current, attachment];
+    setAttachments((current) => [...current, attachment]);
+  };
+
+  /**
+   * Uploads the file to the sandbox, or keeps it in the message (`inline`).
+   * `blob`, when set, is the upload body.
+   */
+  const put = async (
+    { name, mimeType, dataBase64, blob }: { name: string; mimeType: string; dataBase64: string; blob?: Blob },
+    inline: boolean,
+  ): Promise<WorkbenchAttachment> => {
+    if (ops && !inline) return ops.attach(blob ? { name, mimeType, blob } : { name, mimeType, dataBase64 });
+    const carried = latest.current.reduce((total, current) => total + (current.dataBase64?.length ?? 0), 0);
+    if (runtime === 'sandbox' && carried + dataBase64.length > INLINE_MESSAGE_BASE64) throw new Error(MESSAGE_FULL);
+    return { name, mimeType, dataBase64 };
+  };
+
+  /** Runs `attach`, and again inline when the sandbox refuses the upload because it is not ready. */
+  const orInline = async (attach: (inline: boolean) => Promise<void>, inline: boolean) => {
+    try {
+      await attach(inline);
+    } catch (err) {
+      if (inline || runtime !== 'sandbox' || !sandboxNotReady(err)) throw err;
+      await attach(true);
+    }
+  };
 
   const attachFiles = async (files: File[]) => {
     if (files.length === 0) return;
-    if (ops && (ops.unavailable || !ops.canAttach)) {
-      if (runtime === 'sandbox' && status && workbenchQueuesMessages(status)) setImageNotReady(true);
-      else toast.error('Could not attach the file', refusal ?? ops.unavailable ?? 'Attachments are unavailable.');
+    const closed = Boolean(ops && (ops.unavailable || !ops.canAttach));
+    if (closed && !waiting) {
+      toast.error('Could not attach the file', ops?.unavailable ?? 'Attachments are unavailable.');
       return;
     }
-    setImageNotReady(false);
+    // Without ops (a new session) or while the sandbox waits, the file goes in the message.
+    const inline = !ops || closed;
     setPendingUploads((count) => count + files.length);
     for (const file of files) {
       if (isWorkbenchTextFile(file)) {
         try {
-          await attachText(file);
+          await orInline((asInline) => attachText(file, asInline), inline);
         } catch (err) {
           setFailedUploads((count) => count + 1);
           toast.error('Could not attach the file', err instanceof Error ? err.message : undefined);
@@ -102,6 +153,7 @@ export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchO
       }
       if (isVideoFile(file)) {
         try {
+          if (closed && waiting) throw new Error(waiting.video);
           await attachVideo(file);
         } catch (err) {
           setFailedUploads((count) => count + 1);
@@ -112,18 +164,7 @@ export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchO
         continue;
       }
       try {
-        let dataUrl = await downscaleImage(file, 1600);
-        let mimeType = 'image/png';
-        let name = file.name || 'pasted.png';
-        if (runtime === 'sandbox' && atob(dataUrl.slice(dataUrl.indexOf(',') + 1)).length > LARGE_PNG_BYTES) {
-          dataUrl = await attachmentJpeg(dataUrl);
-          mimeType = 'image/jpeg';
-          name = name.replace(/\.[^.]+$/, '') + '.jpg';
-        }
-        const dataBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-        const attachment = ops ? await ops.attach({ name, mimeType, dataBase64 }) : { name, mimeType, dataBase64 };
-        if (attachment.path) rememberAttachmentPreview(attachment.path, dataUrl);
-        setAttachments((current) => [...current, attachment]);
+        await orInline((asInline) => attachImage(file, asInline), inline);
       } catch (err) {
         setFailedUploads((count) => count + 1);
         toast.error('Could not attach the image', err instanceof Error ? err.message : undefined);
@@ -131,6 +172,23 @@ export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchO
         setPendingUploads((count) => count - 1);
       }
     }
+  };
+
+  // An image in the message is encoded smaller, because the message body has a size limit.
+  const attachImage = async (file: File, inline: boolean) => {
+    let dataUrl = await downscaleImage(file, 1600);
+    let mimeType = 'image/png';
+    let name = file.name || 'pasted.png';
+    const jpegAbove = inline ? INLINE_PNG_BYTES : LARGE_PNG_BYTES;
+    if (runtime === 'sandbox' && atob(dataUrl.slice(dataUrl.indexOf(',') + 1)).length > jpegAbove) {
+      dataUrl = await attachmentJpeg(dataUrl);
+      mimeType = 'image/jpeg';
+      name = name.replace(/\.[^.]+$/, '') + '.jpg';
+    }
+    const dataBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const attachment = await put({ name, mimeType, dataBase64 }, inline);
+    if (attachment.path) rememberAttachmentPreview(attachment.path, dataUrl);
+    add(attachment);
   };
 
   // A video goes up as it is: no re-encoding, and never inline, because the
@@ -144,18 +202,15 @@ export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchO
     const name = file.name || 'video';
     const attachment = await ops.attach({ name, mimeType, blob: file });
     if (attachment.path) rememberAttachmentBlob(attachment.path, file);
-    setAttachments((current) => [...current, attachment]);
+    add(attachment);
   };
 
   // A text file goes up as `text/plain` under its own name. The session gets
   // the path, and the agent reads the file.
-  const attachText = async (file: File) => {
+  const attachText = async (file: File, inline: boolean) => {
     const dataBase64 = await readTextAttachment(file);
     const name = file.name || 'pasted.txt';
-    const attachment = ops
-      ? await ops.attach({ name, mimeType: WORKBENCH_TEXT_TYPE, blob: file })
-      : { name, mimeType: WORKBENCH_TEXT_TYPE, dataBase64 };
-    setAttachments((current) => [...current, attachment]);
+    add(await put({ name, mimeType: WORKBENCH_TEXT_TYPE, dataBase64, blob: file }, inline));
   };
 
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -169,9 +224,9 @@ export function useComposerImages(runtime: 'sandbox' | 'local', ops?: WorkbenchO
   };
 
   return {
-    attachments, setAttachments, pendingUploads, failedUploads, imageNotReady, setImageNotReady,
+    attachments, setAttachments, pendingUploads, failedUploads,
     fileInputRef, attachFiles, onPaste,
-    clear: () => { setAttachments([]); setImageNotReady(false); },
+    clear: () => setAttachments([]),
   };
 }
 
@@ -280,16 +335,15 @@ export function ImageDropOverlay({ dragging, className }: { dragging: boolean; c
 }
 
 export function ImageAttachmentChips({
-  attachments, pendingUploads, imageNotReady, onRemove, sendHeld = false,
+  attachments, pendingUploads, onRemove, sendHeld = false,
 }: {
   attachments: WorkbenchAttachment[];
   pendingUploads: number;
-  imageNotReady: boolean;
   /** A send waits for the uploads to end. */
   sendHeld?: boolean;
   onRemove: (index: number) => void;
 }) {
-  if (attachments.length === 0 && pendingUploads === 0 && !imageNotReady) return null;
+  if (attachments.length === 0 && pendingUploads === 0) return null;
   return (
     <div className="flex flex-wrap gap-1 px-2 pt-2">
       {attachments.map((attachment, index) => (
@@ -302,7 +356,6 @@ export function ImageAttachmentChips({
         </span>
       ))}
       {pendingUploads > 0 && <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px]"><Loader2 className="h-3 w-3 animate-spin" /> {sendHeld ? 'Uploading… The message sends after the upload.' : 'Uploading…'}</span>}
-      {imageNotReady && <span className="text-[11px] text-warning">Files can be attached once the sandbox is ready.</span>}
     </div>
   );
 }
