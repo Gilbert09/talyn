@@ -1,7 +1,7 @@
 import { cloudProviders, environments, features, pullRequests, repositories, tasks, workbenches, workspaces, wsClient,
   type ClientLifecycle, type CodeReviewDismissReason, type CodeReviewFinding, type CodeReviewPreset, type CodeReviewPublic,
   type PRReviewEvent, type PRRow } from '@talyn/client/native';
-import type { CreateWorkbenchInput, Workbench, WorkbenchAgent, WorkbenchChat, WorkbenchEvent } from '@talyn/shared';
+import type { CreateWorkbenchInput, UpdateWorkbenchChatInput, Workbench, WorkbenchAgent, WorkbenchChat, WorkbenchEvent } from '@talyn/shared';
 
 import { cacheKey, canCompose, canStartSend, deliveryReducer, EMPTY_DELIVERY, EMPTY_RESOURCE, emptyTranscript, explicitSendFailure,
   failureState, mergeEvents, PAGE_CEILING, PAGE_SIZE, releaseOlder, sameScope, windowFull, selectWorkbenches, upsertWorkbench, withChat, workbenchKind, workbenchTitle,
@@ -538,6 +538,28 @@ export class WorkflowStore {
     await this.api.workbenches.cancel(chatId);
     this.refresh('workbench', workbenchId);
     this.refresh('transcript', chatId);
+  }
+  /**
+   * A chat setting such as effort, shown at once like web's `patchChat`. The server's chat replaces it.
+   * A failure puts the earlier value back and throws.
+   */
+  async updateChatSettings(workbenchId: string, chatId: string, patch: Pick<UpdateWorkbenchChatInput, 'effort'>) {
+    const changeChat = (change: (chat: WorkbenchChat) => WorkbenchChat) => {
+      const item = this.findWorkbench(workbenchId);
+      if (item?.chats?.some((chat) => chat.id === chatId)) {
+        this.applyWorkbench({ ...item, chats: item.chats.map((chat) => chat.id === chatId ? change(chat) : chat) });
+      }
+    };
+    const previous = this.findWorkbench(workbenchId)?.chats?.find((chat) => chat.id === chatId);
+    changeChat((chat) => ({ ...chat, ...patch }));
+    try {
+      const updated = await this.api.workbenches.updateChat(chatId, patch);
+      changeChat((chat) => ({ ...chat, ...updated }));
+    } catch (error) {
+      // Only when nothing newer replaced the value meanwhile.
+      if (previous) changeChat((chat) => chat.effort === patch.effort ? { ...chat, effort: previous.effort } : chat);
+      throw error;
+    }
   }
   async switchChatAgent(workbenchId: string, chatId: string, agent: WorkbenchAgent) {
     await this.api.workbenches.updateChat(chatId, { agent });
