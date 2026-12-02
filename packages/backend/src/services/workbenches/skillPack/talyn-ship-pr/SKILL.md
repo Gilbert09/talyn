@@ -104,3 +104,16 @@ talyn_set_merge_queue
 
 Give the pull request URL, its title, and the checks state from `talyn_get_pull_request`.
 Say whether it is in the merge queue. Say what is left.
+
+When work must continue after this pull request merges, turn this session into a thread.
+Examples: a second pull request that needs this one, a release or publish step, a version bump, or a staged rollout.
+Do not ask the person first. Talyn archives the session when its pull request merges, so a plan in your reply alone gets lost.
+
+```
+talyn_continue_as_thread
+  prompt: <each follow-up step, who must do it, and which steps wait for the merge>
+```
+
+Then end your turn. Talyn wakes the thread when the pull request merges.
+In a turn that ends with a `talyn-pr` block, call it before you write the block. Still end the reply with the block.
+When this session is in a thread already or another session started it, list the follow-up work in your reply instead.

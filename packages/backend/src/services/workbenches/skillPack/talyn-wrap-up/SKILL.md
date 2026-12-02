@@ -56,6 +56,11 @@ Leave it open when:
 - there are uncommitted changes,
 - you are not sure.
 
+When work must continue after the pull request merges, such as another pull request, a release or a rollout, do not leave it only in "Left".
+Turn this session into a thread with `talyn_continue_as_thread`. Put each follow-up step in its `prompt`, and say which steps wait for the merge.
+Do not ask the person first. Do not archive the session: the thread uses it.
+When this session is in a thread already or another session started it, list the follow-up work in "Left". The thread or that session reads it.
+
 Do not archive other sessions unless the person asked. Archive a child session that you started only when its work is merged or no longer needed.
 
 ## 4. Archive after the reply

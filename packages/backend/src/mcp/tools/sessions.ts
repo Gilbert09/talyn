@@ -922,15 +922,15 @@ export const SESSIONS = [
   ),
   defineTool(
     'continue_as_thread',
-    "Turn a session into a thread, for work that needs sessions on more than one repository. Talyn starts a new thread. Its first message recaps the session's conversation, then gives `prompt`. The session joins the thread and keeps its branch, changes and pull request. The thread starts sessions on the other repositories with talyn_create_session. " +
-      'Use it by default when the work needs changes in more than one repository: do not ask the person first. Also use it when the person asks for a thread. ' +
+    "Turn a session into a thread, for work that needs sessions on more than one repository or that must continue after the session's pull request merges. Talyn starts a new thread. Its first message recaps the session's conversation, then gives `prompt`. The session joins the thread and keeps its branch, changes and pull request. The thread starts sessions on the other repositories with talyn_create_session, and Talyn wakes it when the session's pull request merges. " +
+      'Use it by default when the work needs changes in more than one repository, or when follow-up work (another pull request, a release, a version bump, a rollout) must happen after this pull request merges: do not ask the person first. Also use it when the person asks for a thread. ' +
       'From a session token: only the calling session, and only when it is not in a thread already and no other session started it.',
     {
       session_id: { type: 'string', description: 'The session. Default: the calling session.' },
       prompt: {
         type: 'string',
         description:
-          'What the thread must do: the plan, the repositories, their order, and the decisions the person made. The thread reads it after the recap, so do not repeat the conversation.',
+          'What the thread must do: the plan, the repositories, their order, and the decisions the person made. For follow-up work, list each step, who must do it, and which steps wait for the merge. The thread reads it after the recap, so do not repeat the conversation.',
       },
     },
     [],
