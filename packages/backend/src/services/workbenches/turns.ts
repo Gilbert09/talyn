@@ -73,8 +73,8 @@ import {
 } from './execFailures.js';
 import { emitWorkbenchChat, emitWorkbenchEvents, emitWorkbenchUpdated } from './emit.js';
 import { notifyPrSessionChanged } from './prSessions.js';
-import { isHibernationFetchFailed, isHostSilentAnswer, isWakeRefusal, localRuntimeError, notReadyError, userFacingError, WorkbenchError } from './errors.js';
-import { HOST_FAILOVER, hostFailoverNote, hostNotAnswering } from './hostFailover.js';
+import { isFleetMoveRefusal, isFleetTimeout, isHibernationFetchFailed, isHostSilentAnswer, isWakeRefusal, localRuntimeError, notReadyError, userFacingError, WorkbenchError } from './errors.js';
+import { HOST_FAILOVER, hostFailoverNote, hostNotAnswering, type FailoverCause } from './hostFailover.js';
 import { capacityWaitDelayMs, PROVISION_CAPACITY_WAIT, WAITING_FOR_SANDBOX_MESSAGE } from './lifecycle.js';
 import { isSizeRefusal } from './sandboxSize.js';
 import { safeMarker } from './execFraming.js';
@@ -1249,7 +1249,9 @@ async function cancelledOutcome(events: EventBatcher, sawResult = false): Promis
 
 export const NO_FREE_SANDBOX_TURN_MESSAGE = 'No sandbox became free in 30 minutes. Retry the turn when the fleet has room.';
 export const WAKING_SANDBOX_MESSAGE = 'Waking the sandbox';
+export const MOVING_SANDBOX_MESSAGE = 'Moving the sandbox to another host';
 export const SANDBOX_DID_NOT_WAKE_TURN_MESSAGE = 'The sandbox did not wake in 30 minutes. Retry the turn shortly.';
+export const SANDBOX_DID_NOT_MOVE_TURN_MESSAGE = 'The fleet did not finish moving the sandbox to another host in 30 minutes. Retry the turn shortly.';
 
 /**
  * Why the box could not wake, in the wait's words. `waking` when the fleet
@@ -1308,7 +1310,8 @@ async function requeueForReplacement(
  * fails.
  *
  * A box whose host has not answered
- * for `HOST_FAILOVER.silentForMs` is replaced, and the message runs on the
+ * for `HOST_FAILOVER.silentForMs`, or that the fleet has moved to another host
+ * for `HOST_FAILOVER.movingForMs`, is replaced, and the message runs on the
  * new box (`failOverSilentHost`).
  */
 async function capacityWaitOutcome(
@@ -1326,17 +1329,27 @@ async function capacityWaitOutcome(
   // A turn that already failed over keeps the bound of its first wait, and does not fail over again.
   const failedOver = message.hostFailover?.turn === turn ? message.hostFailover : undefined;
   const startedAt = prior ? Date.parse(prior.startedAt) : failedOver ? Date.parse(failedOver.waitStartedAt) : now;
-  const hostSilent = wb !== null && (await hostNotAnswering(wb, err));
+  // The fleet holds a request for a box that moves about as long as Talyn waits for it, so a
+  // timeout after a move answer is the same move, not a silent host. A read of the box would wait for it too.
+  const moving = isFleetMoveRefusal(err) || (isFleetTimeout(err) && prior?.reason === 'moving');
+  const hostSilent = wb !== null && !moving && (await hostNotAnswering(wb, err));
   const hostSilentSince = hostSilent ? (prior?.hostSilentSince ? Date.parse(prior.hostSilentSince) : now) : null;
   if (wb && !failedOver && hostSilentSince !== null && now - hostSilentSince >= HOST_FAILOVER.silentForMs) {
     const replaced = await failOverSilentHost(wb, chat, message, turn, events, now - hostSilentSince, startedAt);
     if (replaced) return replaced;
   }
+  const movingSince = moving ? (prior?.movingSince ? Date.parse(prior.movingSince) : now) : null;
+  if (wb && !failedOver && movingSince !== null && now - movingSince >= HOST_FAILOVER.movingForMs) {
+    const replaced = await failOverSilentHost(wb, chat, message, turn, events, now - movingSince, startedAt, 'moving');
+    if (replaced) return replaced;
+  }
   const left = PROVISION_CAPACITY_WAIT.maxMs - (now - startedAt);
   // A silent host does not answer a read of the box either.
-  const reason = hostSilent ? 'capacity' : await wakeRefusalReason(wb, err);
+  const reason = moving ? 'moving' : hostSilent ? 'capacity' : await wakeRefusalReason(wb, err);
   if (left <= 0) {
-    const why = reason === 'waking' ? SANDBOX_DID_NOT_WAKE_TURN_MESSAGE : NO_FREE_SANDBOX_TURN_MESSAGE;
+    const why = reason === 'waking'
+      ? SANDBOX_DID_NOT_WAKE_TURN_MESSAGE
+      : reason === 'moving' ? SANDBOX_DID_NOT_MOVE_TURN_MESSAGE : NO_FREE_SANDBOX_TURN_MESSAGE;
     noteTurn('turn_capacity_gave_up', chatId, turn, `the box did not wake after ${prior?.attempts ?? 0} tries`, err);
     events.add(errorResultEvent('error_during_execution', `Talyn could not run this turn: ${why}`));
     await events.flush();
@@ -1346,7 +1359,7 @@ async function capacityWaitOutcome(
   const retryAfterMs = 'retryAfterMs' in err ? err.retryAfterMs : undefined;
   const delay = Math.min(capacityWaitDelayMs(attempts, retryAfterMs), left);
   if (prior?.reason !== reason) {
-    const text = reason === 'waking' ? WAKING_SANDBOX_MESSAGE : WAITING_FOR_SANDBOX_MESSAGE;
+    const text = reason === 'waking' ? WAKING_SANDBOX_MESSAGE : reason === 'moving' ? MOVING_SANDBOX_MESSAGE : WAITING_FOR_SANDBOX_MESSAGE;
     events.add({ type: 'system', subtype: 'sandbox_capacity_wait', text });
     if (wb) recordWorkbenchEvent(wb, 'sandbox_capacity_wait', `chat ${chatId.slice(0, 8)} turn ${turn}: ${text}`, false);
   }
@@ -1358,13 +1371,15 @@ async function capacityWaitOutcome(
       turn, startedAt: new Date(startedAt).toISOString(), retryAt: new Date(now + delay).toISOString(),
       attempts: attempts + 1, reason,
       ...(hostSilentSince !== null ? { hostSilentSince: new Date(hostSilentSince).toISOString() } : {}),
+      ...(movingSince !== null ? { movingSince: new Date(movingSince).toISOString() } : {}),
     },
   };
 }
 
 /**
- * The box's host has not answered for the failover bound, and nothing of the
- * turn ran. Replace the box from its last checkpoint, keep the old one, and
+ * The box's host has not answered for the failover bound, or the fleet's move
+ * of the box to another host has run past its bound, and nothing of the turn
+ * ran. Replace the box from its last checkpoint, keep the old one, and
  * give the message back to the queue with its turn: the new box runs it when
  * its provision ends. Null when no replacement starts; the turn then waits as
  * before.
@@ -1377,17 +1392,19 @@ async function failOverSilentHost(
   events: EventBatcher,
   silentMs: number,
   waitStartedAt: number,
+  cause: FailoverCause = 'silent',
 ): Promise<TurnOutcome | null> {
   // The row as it is now: a step of this turn can have moved the box.
   const current = (await getWorkbench(wb.id)) ?? wb;
   const checkpointAt = current.workCheckpointAt ?? null;
-  const replaced = await replaceSilentHostSandbox(current, chat.id).catch((err: unknown) => {
-    console.warn(`[workbench] replacing sandbox ${current.sandboxId} of a silent host failed:`, err);
+  const what = cause === 'moving' ? `the fleet still moves ${current.sandboxId}` : `the host of ${current.sandboxId} is silent`;
+  const replaced = await replaceSilentHostSandbox(current, chat.id, cause).catch((err: unknown) => {
+    console.warn(`[workbench] replacing sandbox ${current.sandboxId} (${cause}) failed:`, err);
     return null;
   });
   if (!replaced) {
     noteTurn('turn_host_failover_skipped', chat.id, turn,
-      `the host of ${current.sandboxId} is silent, but no new box started (another chat runs, or a recent replacement); waiting`);
+      `${what}, but no new box started (another chat runs, or a recent replacement); waiting`);
     return null;
   }
   // requeueForReplacement replaces the old box's wait with a 'replacing' marker.
@@ -1398,8 +1415,10 @@ async function failOverSilentHost(
   };
   return requeueForReplacement(chat, marked, turn, events, {
     subtype: 'sandbox_host_failover',
-    text: hostFailoverNote(checkpointAt),
-    detail: `the host of ${current.sandboxId} did not answer for ${Math.round(silentMs / 1000)} s before the agent started; the message waits for the new box`,
+    text: hostFailoverNote(checkpointAt, cause),
+    detail: cause === 'moving'
+      ? `the fleet moved ${current.sandboxId} to another host for ${Math.round(silentMs / 1000)} s before the agent started; the message waits for the new box`
+      : `the host of ${current.sandboxId} did not answer for ${Math.round(silentMs / 1000)} s before the agent started; the message waits for the new box`,
   });
 }
 

@@ -301,8 +301,11 @@ function activityOf(input: SandboxStatusInput): SandboxActivity[] {
     }
     const wait = chat.headWait;
     if (wait && typeof wait === 'object' && wait.startedAt) {
-      const waking = wait.reason === 'waking' || wait.reason === 'replacing';
-      const what = wait.reason === 'replacing' ? 'Starting a new sandbox' : waking ? 'Waking the sandbox' : 'Waiting for a free sandbox';
+      // A move is not a wait for room: the box has a host, and the fleet carries it to one with room.
+      const waking = wait.reason === 'waking' || wait.reason === 'replacing' || wait.reason === 'moving';
+      const what = wait.reason === 'replacing'
+        ? 'Starting a new sandbox'
+        : wait.reason === 'moving' ? 'Moving the sandbox to another host' : waking ? 'Waking the sandbox' : 'Waiting for a free sandbox';
       const tries = wait.attempts > 0 ? ` Try ${wait.attempts + 1}${wait.retryAt ? ` at ${checkpointTime(new Date(wait.retryAt))}` : ''}.` : '';
       out.push({
         kind: waking ? 'waking' : 'capacity_wait',
@@ -460,7 +463,9 @@ function stateOf(input: SandboxStatusInput, activity: SandboxActivity[]): StateA
   // The background sweep probes these jobs every 30 s, and each probe keeps the box awake.
   const awakeUntil = keptAwakeUntil(input);
   if (input.resuming || activity.some((a) => a.kind === 'waking')) {
-    return { ...base, state: 'waking', headline: 'Waking the sandbox.', since: parsed(sandbox?.suspendedAt) };
+    const moving = input.chats.some((c) => !c.closedAt && c.headWait?.reason === 'moving');
+    const headline = moving ? 'Moving the sandbox to another host.' : 'Waking the sandbox.';
+    return { ...base, state: 'waking', headline, since: parsed(sandbox?.suspendedAt) };
   }
   if (input.fleet?.ok && (input.fleet.terminal || input.fleet.retired || ['failed', 'stopped', 'cancelled'].includes(sandbox?.status ?? ''))) {
     return { ...base, state: 'lost', headline: 'The fleet no longer runs this sandbox. Talyn starts a new one at the next message.' };

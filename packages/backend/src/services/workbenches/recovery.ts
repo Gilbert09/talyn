@@ -112,6 +112,7 @@ export async function recoverLostSandbox(row: WorkbenchRow, err: unknown): Promi
 }
 
 export const SANDBOX_HOST_FAILOVER_MESSAGE = "The sandbox's host is not answering. Talyn is starting a new sandbox.";
+export const SANDBOX_MOVE_FAILOVER_MESSAGE = 'The fleet is still moving the sandbox to another host. Talyn is starting a new sandbox.';
 
 /**
  * Replace a box whose fleet host does not answer, before a turn's agent
@@ -126,7 +127,11 @@ export const SANDBOX_HOST_FAILOVER_MESSAGE = "The sandbox's host is not answerin
  * box can land on the same host until the fleet skips it), or the session
  * moved on.
  */
-export async function replaceSilentHostSandbox(row: WorkbenchRow, chatId: string): Promise<WorkbenchRow | null> {
+export async function replaceSilentHostSandbox(
+  row: WorkbenchRow,
+  chatId: string,
+  cause: 'silent' | 'moving' = 'silent',
+): Promise<WorkbenchRow | null> {
   if (!row.sandboxId || recovering.has(row.id)) return null;
   const now = Date.now();
   if (now - (attempts.get(row.id) ?? 0) < RETRY_WINDOW_MS) return null;
@@ -134,7 +139,8 @@ export async function replaceSilentHostSandbox(row: WorkbenchRow, chatId: string
   let claimed: WorkbenchRow | null = null;
   const work = runWithoutScope(async () => {
     const replacementId = nextSandboxId(row);
-    claimed = await claimLostWorkbench(row.id, sandboxId, replacementId, SANDBOX_HOST_FAILOVER_MESSAGE, {
+    const message = cause === 'moving' ? SANDBOX_MOVE_FAILOVER_MESSAGE : SANDBOX_HOST_FAILOVER_MESSAGE;
+    claimed = await claimLostWorkbench(row.id, sandboxId, replacementId, message, {
       keepSandboxIds: keptSandboxIdsFor(row),
       onlyRunningChatId: chatId,
     });
@@ -143,8 +149,11 @@ export async function replaceSilentHostSandbox(row: WorkbenchRow, chatId: string
     await stopSandboxScripts(row.id, sandboxId);
     await meterWorkbenchBoxGone(row, sandboxId, 'vanished');
     try {
-      recordWorkbenchEvent(claimed, 'sandbox_lost', `the host of sandbox ${sandboxId} does not answer; kept it for an operator`, false);
-      await recordBootMetric(claimed.id, 'lost', { sandboxId, reason: 'host' }).catch((error) =>
+      const detail = cause === 'moving'
+        ? `the fleet is still moving sandbox ${sandboxId} to another host; kept it for an operator`
+        : `the host of sandbox ${sandboxId} does not answer; kept it for an operator`;
+      recordWorkbenchEvent(claimed, 'sandbox_lost', detail, false);
+      await recordBootMetric(claimed.id, 'lost', { sandboxId, reason: cause === 'moving' ? 'moving' : 'host' }).catch((error) =>
         console.warn(`[workbench] recording the loss of ${sandboxId} failed:`, error));
       await emitWorkbenchUpdated(await publicWorkbench(claimed));
     } finally {
