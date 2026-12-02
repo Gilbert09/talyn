@@ -211,12 +211,16 @@ describe('withServerAttention', () => {
     ['a plan on an open PR row', state('pr_waiting'), 'plan', { kind: 'needs_reply', label: 'A plan waits for your approval' }],
     ['live work wins over an old plan', state('working'), 'plan', state('working')],
     ['a failure the row shows wins over a plan', state('failed', 'A chat failed'), 'plan', state('failed', 'A chat failed')],
+    ['a failed pull request on an idle row', state('idle'), 'pr', { kind: 'failed', label: 'Could not open the pull request' }],
+    ['a failed pull request on a row with changes', state('unshipped'), 'pr', { kind: 'failed', label: 'Could not open the pull request' }],
+    ['live work wins over a failed pull request', state('working'), 'pr', state('working')],
+    ['a failure the row shows wins over a failed pull request', state('failed', 'A chat failed'), 'pr', state('failed', 'A chat failed')],
     ['an unknown reason keeps the row', state('pr_waiting', '#4 open'), 'later' as never, state('pr_waiting', '#4 open')],
   ])('%s', (_label, given, reason, expected) => {
     expect(withServerAttention(given, reason)).toEqual(expected);
   });
 
-  it.each(['reply', 'plan', 'failed'] as const)('puts an idle row flagged for %s in the active group', (reason) => {
+  it.each(['reply', 'plan', 'failed', 'pr'] as const)('puts an idle row flagged for %s in the active group', (reason) => {
     expect(isActiveSessionState(withServerAttention(state('idle'), reason))).toBe(true);
   });
 });
@@ -280,6 +284,7 @@ describe('code review of the pull request', () => {
     ['reply', 'needs_reply'],
     ['plan', 'needs_reply'],
     ['failed', 'failed'],
+    ['pr', 'failed'],
   ] as const)('lets server %s attention win over a running review', (reason, kind) => {
     expect(withServerAttention({ kind: 'code_review', label: 'x' }, reason).kind).toBe(kind);
   });

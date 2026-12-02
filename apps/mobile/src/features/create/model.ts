@@ -1,8 +1,8 @@
 import type { WatchedRepo } from '@talyn/client/native';
 import { defaultFleetModelForAgent, FLEET_MODELS, storedFleetModelForAgent, type CreateWorkbenchInput, type WorkbenchAgent,
-  type WorkbenchReadiness, type WorkspaceSettings } from '@talyn/shared';
+  type WorkbenchEffort, type WorkbenchReadiness, type WorkspaceSettings } from '@talyn/shared';
 
-import { modelLabel as labelForModel } from '../../lib/models';
+import { effectiveEffort, effortShortLabel, modelLabel as labelForModel } from '../../lib/models';
 
 export type NewWorkMode = 'session' | 'thread';
 export const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
@@ -129,6 +129,8 @@ export interface NewWorkForm {
   repository: Pick<WatchedRepo, 'id' | 'fullName'> | null;
   agent: WorkbenchAgent;
   model: string;
+  /** Absent means the default. The create takes none; the first chat gets it after. */
+  effort?: WorkbenchEffort;
   baseBranch: string;
   internetAccess: boolean;
   /** Start from this pull request's branch instead of a new branch. */
@@ -191,7 +193,7 @@ export function effectiveBranch(baseBranch: string, repository: Pick<WatchedRepo
   return baseBranch.trim() || repository?.defaultBranch || 'main';
 }
 
-export type ComposerChip = 'mode' | 'repository' | 'branch' | 'internet' | 'model';
+export type ComposerChip = 'mode' | 'repository' | 'branch' | 'internet' | 'model' | 'effort';
 
 /**
  * The context row above the composer, and the controls inside it. A thread
@@ -199,7 +201,7 @@ export type ComposerChip = 'mode' | 'repository' | 'branch' | 'internet' | 'mode
  */
 export function composerChips(mode: NewWorkMode, repository: unknown): { context: ComposerChip[]; card: ComposerChip[] } {
   const context: ComposerChip[] = mode === 'thread' ? ['internet'] : repository ? ['repository', 'branch', 'internet'] : ['repository', 'internet'];
-  return { context, card: ['mode', 'model'] };
+  return { context, card: ['mode', 'model', 'effort'] };
 }
 
 export interface ChipState {
@@ -213,6 +215,7 @@ export interface ChipState {
   internetAccess: boolean;
   agent: WorkbenchAgent;
   model: string;
+  effort: WorkbenchEffort;
 }
 
 /** What a chip shows, and what a screen reader says for it. */
@@ -235,6 +238,10 @@ export function chipLabel(chip: ComposerChip, state: ChipState): { text: string;
     case 'model': {
       const label = labelForModel(state.model, state.agent);
       return { text: label, accessibilityLabel: `Model: ${label}, ${AGENT_SHORT[state.agent]}. Change model` };
+    }
+    case 'effort': {
+      const label = effortShortLabel(effectiveEffort(state.model, state.agent, state.effort));
+      return { text: label, accessibilityLabel: `Reasoning effort: ${label}. Change effort` };
     }
   }
 }

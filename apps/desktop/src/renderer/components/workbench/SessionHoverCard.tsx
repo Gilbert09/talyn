@@ -36,7 +36,8 @@ function useNeedsYouText(id: string, state: SessionState): string | null {
   const reason: ContextAttentionReason | undefined = useAttentionReason(id);
   if (!reason || state.kind === 'working' || state.kind === 'starting') return null;
   // As in withServerAttention, a failure that this client sees wins over an older reason.
-  return attentionReasonText(state.kind === 'failed' ? 'failed' : reason);
+  // A pull request that could not open shows as failed too, so keep its own text.
+  return attentionReasonText(state.kind === 'failed' && reason !== 'pr' ? 'failed' : reason);
 }
 
 function cardLabel(title: string, state: SessionState, needsYou: string | null): string {

@@ -118,7 +118,7 @@ describe('start validation', () => {
 
 describe('composer controls', () => {
   const chipState = (patch: Partial<ChipState> = {}): ChipState => ({ mode: 'session', repository: { fullName: 'PostHog/posthog' },
-    branch: 'master', internetAccess: true, agent: 'claude', model: 'claude-opus-5-5', ...patch });
+    branch: 'master', internetAccess: true, agent: 'claude', model: 'claude-opus-5-5', effort: 'high', ...patch });
 
   it.each<[string, Parameters<typeof composerChips>, ComposerChip[]]>([
     ['a session with a repository', ['session', { id: 'a' }], ['repository', 'branch', 'internet']],
@@ -126,7 +126,7 @@ describe('composer controls', () => {
     ['a thread', ['thread', { id: 'a' }], ['internet']],
     ['a thread without a repository', ['thread', null], ['internet']],
   ])('shows the context chips for %s', (_name, args, expected) => {
-    expect(composerChips(...args)).toEqual({ context: expected, card: ['mode', 'model'] });
+    expect(composerChips(...args)).toEqual({ context: expected, card: ['mode', 'model', 'effort'] });
   });
 
   it.each<[ComposerChip, Partial<ChipState>, string, string]>([
@@ -142,6 +142,11 @@ describe('composer controls', () => {
     ['internet', { internetAccess: false }, 'Internet off', 'Internet access'],
     ['model', {}, 'Opus 5.5', 'Model: Opus 5.5, Claude. Change model'],
     ['model', { agent: 'codex', model: 'gpt-6-luna' }, 'GPT-6 Luna', 'Model: GPT-6 Luna, Codex. Change model'],
+    ['effort', {}, 'High', 'Reasoning effort: High. Change effort'],
+    ['effort', { effort: 'low' }, 'Low', 'Reasoning effort: Low. Change effort'],
+    ['effort', { effort: 'medium' }, 'Medium', 'Reasoning effort: Medium. Change effort'],
+    ['effort', { effort: 'xhigh' }, 'Extra high', 'Reasoning effort: Extra high. Change effort'],
+    ['effort', { effort: 'max' }, 'Max', 'Reasoning effort: Max. Change effort'],
   ])('labels the %s chip with %j', (chip, patch, text, accessibilityLabel) =>
     expect(chipLabel(chip, chipState(patch))).toEqual({ text, accessibilityLabel }));
 

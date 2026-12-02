@@ -195,7 +195,13 @@ describe('toastPullRequestFailures', () => {
     seed(runtime);
     toastPullRequestFailures('chat1', events);
     expect(error).toHaveBeenCalledTimes(count);
-    if (count) expect(error).toHaveBeenCalledWith('Could not open the pull request', 'No commits');
+    if (count) {
+      expect(error).toHaveBeenCalledWith(
+        'Could not open the pull request',
+        'No commits',
+        expect.objectContaining({ label: 'Open session' }),
+      );
+    }
   });
 });
 
@@ -238,6 +244,35 @@ describe('personal space notification preferences', () => {
   });
 });
 
+
+describe('pull request failure toast', () => {
+  afterEach(() => {
+    setWorkbenchNavigator(null);
+    vi.restoreAllMocks();
+  });
+
+  it('opens the session and its chat from the toast button', () => {
+    const initial = useWorkbenchStore.getState();
+    const error = vi.spyOn(toast, 'error').mockReturnValue('toast');
+    vi.spyOn(window, 'focus').mockImplementation(() => {});
+    const navigate = vi.fn();
+    setWorkbenchNavigator(navigate);
+    useWorkbenchStore.setState({
+      workbenches: { wb1: { id: 'wb1', runtime: 'sandbox', spaceId: null } as Workbench },
+      chats: { wb1: [{ id: 'chat1', workbenchId: 'wb1', status: 'idle' } as WorkbenchChat] },
+    });
+    try {
+      toastPullRequestFailures('chat1', [event(1, { type: 'talyn_pr', ok: false, message: 'Could not push the branch.' })]);
+      const action = error.mock.calls[0][2];
+      expect(action?.label).toBe('Open session');
+      action?.onClick();
+      expect(navigate).toHaveBeenCalledWith('wb1');
+      expect(useWorkbenchStore.getState().selectedChatByWorkbench.wb1).toBe('chat1');
+    } finally {
+      useWorkbenchStore.setState(initial, true);
+    }
+  });
+});
 
 describe('space mutes for pull request failures', () => {
   it.each([

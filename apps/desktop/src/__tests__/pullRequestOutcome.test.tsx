@@ -5,6 +5,7 @@ import { pullRequestOutcomeEvent, type AgentEvent, type Workbench, type Workbenc
 import { AgentBlocks } from '../renderer/components/terminal/AgentConversation';
 import { toastPullRequestFailures } from '../renderer/lib/workbenchNotify';
 import { useWorkbenchStore } from '../renderer/stores/workbenches';
+import { useNavigationStore } from '../renderer/stores/navigation';
 import { toast } from '../renderer/stores/toast';
 import { openExternal } from '../renderer/lib/openExternal';
 
@@ -85,8 +86,23 @@ describe('toastPullRequestFailures', () => {
   ])('%s', (_name, runtime, list, toasts) => {
     withChat(runtime);
     toastPullRequestFailures('c1', list);
-    if (toasts) expect(toast.error).toHaveBeenCalledWith('Could not open the pull request', 'Could not push the branch.');
-    else expect(toast.error).not.toHaveBeenCalled();
+    if (toasts) {
+      expect(toast.error).toHaveBeenCalledWith(
+        'Could not open the pull request',
+        'Could not push the branch.',
+        expect.objectContaining({ label: 'Open session' }),
+      );
+    } else expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('opens the session and its chat from the toast button', () => {
+    withChat('sandbox');
+    useNavigationStore.getState().navigate({ view: 'history' });
+    toastPullRequestFailures('c1', events(pullRequestOutcomeEvent({ ok: false, message: 'Could not push the branch.' })));
+    const action = (toast.error as jest.Mock).mock.calls[0][2] as { onClick: () => void };
+    action.onClick();
+    expect(useNavigationStore.getState().route).toEqual({ view: 'workbench', id: 'wb1' });
+    expect(useWorkbenchStore.getState().selectedChatByWorkbench.wb1).toBe('c1');
   });
 
   it('ignores a chat it does not know', () => {

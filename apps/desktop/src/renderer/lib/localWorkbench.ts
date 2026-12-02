@@ -36,6 +36,7 @@ import { getDeviceId, getWorkbenchBridge, newClientId } from './workbenchBridge'
 import { ensureChatHistory } from './workbenchData';
 import { makeUserMessageEvent } from './workbenchFormat';
 import { adoptLocalPullRequest, FixablePullRequestError, openLocalPullRequest } from './localPullRequest';
+import { openFromNotification } from './workbenchNotify';
 import { toast } from '../stores/toast';
 import { lastSeq, lastTurn, useWorkbenchStore } from '../stores/workbenches';
 import { useWorkspaceStore } from '../stores/workspace';
@@ -657,7 +658,12 @@ export class LocalTurnController {
       }
     }
     this.record(chatId, run.turn, pullRequestOutcomeEvent(outcome) as AgentEventDraft);
-    if (!outcome.ok) toast.error('Could not open the pull request', outcome.message);
+    if (!outcome.ok) {
+      toast.error('Could not open the pull request', outcome.message, {
+        label: 'Open session',
+        onClick: () => openFromNotification({ id: chatId, workbenchId: run.workbenchId }),
+      });
+    }
     return fixableError;
   }
 

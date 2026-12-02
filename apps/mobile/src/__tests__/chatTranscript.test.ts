@@ -2,7 +2,7 @@ import { codeReviewTranscriptEvent, messageTriggerText, PLAN_APPROVED_MESSAGE, t
 
 import { diffTone, humanToolName, looksLikeDiff, preview, readableOutput, shortenPath, toolLine, unescapeText } from '../features/chat/toolFormat';
 import { rowLabel, transcriptRows, userMessageText, type TranscriptRow } from '../features/chat/transcript';
-import { agentLabel, chatDetailsLine, effortLabel, modelLabel } from '../lib/models';
+import { agentLabel, chatDetailsLine, effectiveEffort, effortChoicesFor, effortLabel, modelLabel } from '../lib/models';
 import { ROW_TEXT_LIMIT } from '../workflow/model';
 import { event } from './workflowFixtures';
 
@@ -43,6 +43,22 @@ describe('model and agent labels', () => {
     [{ agent: 'antigravity' as const, model: null, effort: 'max' as const, planMode: false }, null, 'Antigravity · Gemini 4 Hydrogen · Extra-high effort'],
     [{ agent: 'antigravity' as const, model: 'gemini-4-hydrogen-medium', effort: 'medium' as const, planMode: false }, null, 'Antigravity · Gemini 4 Hydrogen · Medium effort'],
   ])('builds one details line %#', (chat, fallback, expected) => expect(chatDetailsLine(chat, fallback)).toBe(expected));
+  it.each([
+    ['gemini-4-hydrogen', null, ['low', 'medium', 'high', 'xhigh']],
+    ['gemini-4-neon', null, ['xhigh']],
+    [null, 'antigravity', ['low', 'medium', 'high', 'xhigh']],
+    ['claude-opus-5-5', null, ['low', 'medium', 'high', 'xhigh', 'max']],
+    [null, 'codex', ['low', 'medium', 'high', 'xhigh', 'max']],
+  ] as const)('offers model %s for agent %s the efforts %j', (model, agent, expected) =>
+    expect(effortChoicesFor(model, agent).map((choice) => choice.value)).toEqual(expected));
+  it.each([
+    ['gemini-4-carbon', null, 'low', 'xhigh'],
+    ['gemini-4-hydrogen', null, 'max', 'xhigh'],
+    [null, 'antigravity', null, 'high'],
+    ['claude-opus-5-5', null, 'max', 'max'],
+    [null, null, 'low', 'low'],
+  ] as const)('runs model %s for agent %s at %s as %s', (model, agent, effort, expected) =>
+    expect(effectiveEffort(model, agent, effort)).toBe(expected));
 });
 
 describe('tool lines and output', () => {
