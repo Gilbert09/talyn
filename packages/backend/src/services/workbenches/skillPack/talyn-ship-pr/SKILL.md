@@ -116,4 +116,4 @@ talyn_continue_as_thread
 
 Then end your turn. Talyn wakes the thread when the pull request merges.
 In a turn that ends with a `talyn-pr` block, call it before you write the block. Still end the reply with the block.
-When this session is in a thread already or another session started it, list the follow-up work in your reply instead.
+When this session is in a thread already, or `talyn_continue_as_thread` refuses because of the spawn-depth limit, list the follow-up work in your reply instead.
