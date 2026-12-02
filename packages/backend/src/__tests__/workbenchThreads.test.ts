@@ -697,7 +697,7 @@ describe('threads', () => {
         expect(text).toContain('[Database] Which database?');
         expect(text).toContain('   - SQLite: One file');
         expect(text).toContain('talyn_send_session_message');
-        expect(text).toContain('talyn_ask_user');
+        expect(text).toContain('do not ask the person again with `talyn_ask_user`');
       });
 
       it("labels the thread's answer as the thread's, and ignores a thread id that is not the session's", async () => {

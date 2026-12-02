@@ -94,16 +94,19 @@ The message names one session. Other sessions may also have changed.
 
 A session asks with `talyn_ask_user`, and then waits. Talyn wakes you with
 its questions and their options. The person sees the same questions in the
-session and can also answer them.
+session, and the session shows in their "Needs you" list. The person can
+answer them there.
 
 1. Find the answer in the plan, in the brief, in what the person told you, or
    in the code. Do not invent a requirement that the person did not give.
 2. If you know the answer, send it with `talyn_send_session_message`. Repeat
    each question and give its answer, for example `Which database?\n→ Postgres`.
    Talyn shows the message in the session as sent by this thread.
-3. If you do not know the answer, ask the person with `talyn_ask_user`. Name
-   the session, and copy its questions and options. When the person answers,
-   send the answer to the session.
+3. If you do not know the answer, do not ask the person with `talyn_ask_user`.
+   The person then gets the same question twice: in the session and in this
+   thread. Instead, say in your reply that the session waits for the person's
+   answer. Add only the facts you know that help them choose, then end your
+   turn. Talyn wakes you again when the session continues.
 4. If the session already started a new turn, the person answered it. Do not
    send a second answer.
 

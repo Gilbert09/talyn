@@ -93,9 +93,12 @@ export function threadWakeText(event: ThreadSessionEvent, question?: WorkbenchQu
       '',
       questionText(question),
       '',
-      'The person sees these questions in the session too. If the plan, the brief or the person\'s earlier messages give the answer, ' +
+      'The person sees these questions in the session, and the session shows in their "Needs you" list. ' +
+        'If the plan, the brief or the person\'s earlier messages give the answer, ' +
         'send it with `talyn_send_session_message`: repeat each question with its answer. ' +
-        'If they do not, ask the person with `talyn_ask_user`, then send their answer to the session. ' +
+        'If they do not, do not ask the person again with `talyn_ask_user`: that shows them the same question twice. ' +
+        'Say in your reply that the session waits for the person\'s answer, and add only what you know that helps them choose. ' +
+        'Talyn wakes you again when the session continues. ' +
         'Other sessions of this thread may have changed too: see them all with `talyn_list_thread_sessions`.',
     ].join('\n');
   }
