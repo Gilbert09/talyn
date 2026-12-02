@@ -45,6 +45,7 @@ describe('talyn_continue_as_thread', () => {
     expect(schema.required).toEqual([]);
     expect(Object.keys(schema.properties).sort()).toEqual(['prompt', 'session_id']);
     expect(tool('continue_as_thread').description).toContain('do not ask the person first');
+    expect(tool('continue_as_thread').description).toContain("must continue after the session's pull request merges");
   });
 
   it.each([

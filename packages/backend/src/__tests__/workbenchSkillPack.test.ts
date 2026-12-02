@@ -159,6 +159,15 @@ describe('session skill pack', () => {
         expect(text).toContain('Do not ask the person first.');
         expect(text).not.toMatch(/ask them if they want one/);
       }
+      // Work that must continue after the pull request merges also becomes a thread, with no question first.
+      for (const text of [skillText('talyn-ship-pr'), skillText('talyn-wrap-up'), TALYN_BRIEFING]) {
+        expect(text).toContain('talyn_continue_as_thread');
+        expect(text).toMatch(/after (this|the|this session's) pull request merges/);
+        expect(text).toContain('Do not ask the person first.');
+        expect(text).toContain('which steps wait for the merge');
+      }
+      // The thread holds those steps until Talyn's merge wake.
+      expect(skillText('talyn-thread')).toContain('Talyn wakes you when the pull request merges.');
       // The depth limit on starting sessions.
       for (const name of ['talyn-multi-repo', 'talyn-delegate']) {
         expect(skillText(name)).toContain('2 levels');

@@ -65,6 +65,12 @@ Limits:
 Start only the sessions that can run now. When a change must wait for
 another, start it after the first one finishes.
 
+When this thread continues a session, some steps can wait for that
+session's pull request to merge. Do not start them now. Say which steps
+wait, and end your turn. Talyn wakes you when the pull request merges.
+For a step that a person must do, such as a manual release, tell the
+person when it is time.
+
 ## 4. End your turn
 
 After you start the sessions, say what you started and end your turn.
@@ -82,7 +88,7 @@ The message names one session. Other sessions may also have changed.
 3. Read its pull request diff with `talyn_get_pull_request_diff`, or its changes with `talyn_get_session_diff`.
 4. Check the work against the brief and the acceptance commands.
 5. If a session went wrong, tell it what to change with `talyn_send_session_message`.
-6. Start the sessions that were waiting for this one.
+6. Start the sessions that were waiting for this one, or for its pull request to merge.
 
 ### When a session asks a question
 
