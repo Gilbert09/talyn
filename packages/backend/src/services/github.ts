@@ -1657,10 +1657,30 @@ class GitHubService extends EventEmitter {
     repo: string,
     treeish: string
   ): Promise<{ entries: GitTreeEntry[]; truncated: boolean } | null> {
+    return this.getTree(workspaceId, owner, repo, treeish, true);
+  }
+
+  /** One level of a tree: its files and its subdirectories, with the sha of each. */
+  async getTreeLevel(
+    workspaceId: string,
+    owner: string,
+    repo: string,
+    treeish: string
+  ): Promise<{ entries: GitTreeEntry[]; truncated: boolean } | null> {
+    return this.getTree(workspaceId, owner, repo, treeish, false);
+  }
+
+  private async getTree(
+    workspaceId: string,
+    owner: string,
+    repo: string,
+    treeish: string,
+    recursive: boolean
+  ): Promise<{ entries: GitTreeEntry[]; truncated: boolean } | null> {
     try {
       const tree = await this.apiRequest<GitTreeResponse>(
         workspaceId,
-        `/repos/${owner}/${repo}/git/trees/${encodeGitTreeish(treeish)}?recursive=1`
+        `/repos/${owner}/${repo}/git/trees/${encodeGitTreeish(treeish)}${recursive ? '?recursive=1' : ''}`
       );
       return { entries: tree.tree ?? [], truncated: Boolean(tree.truncated) };
     } catch (err) {
