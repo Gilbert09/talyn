@@ -283,15 +283,14 @@ export const MEMORY = [
       const evicted = result.evicted ?? [];
       if (context.workbenchId) {
         await recordMemoryUse(entry.id, context.workbenchId, 'wrote');
-        for (const change of [{ action: outcome, entry }, ...evicted.map((e) => ({ action: 'forgotten' as const, entry: e }))]) {
-          await announceMemoryChange(context.workbenchId, {
-            action: change.action,
-            memoryId: change.entry.id,
-            name: change.entry.name,
-            memoryType: change.entry.type,
-            scope: change.entry.scope,
-          });
-        }
+        // Entries evicted at the cap get no card: only an explicit memory_forget shows one.
+        await announceMemoryChange(context.workbenchId, {
+          action: outcome,
+          memoryId: entry.id,
+          name: entry.name,
+          memoryType: entry.type,
+          scope: entry.scope,
+        });
       }
       const lines = [`${outcome === 'created' ? 'Saved' : 'Updated'} memory entry:\n${entryLine(entry)}`];
       if (evicted.length > 0) {
