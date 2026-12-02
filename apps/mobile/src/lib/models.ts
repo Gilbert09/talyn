@@ -1,5 +1,5 @@
 import {
-  DEFAULT_WORKBENCH_EFFORT, FLEET_MODELS, POSTHOG_CODE_MODELS, defaultFleetModelForAgent, resolveFleetModel,
+  DEFAULT_WORKBENCH_EFFORT, FLEET_MODELS, POSTHOG_CODE_MODELS, defaultFleetModelForAgent, effortForFleetModel, resolveFleetModel,
   type WorkbenchChat, type WorkbenchEffort,
 } from '@talyn/shared';
 
@@ -22,8 +22,11 @@ export function agentLabel(agent: string | null | undefined): string {
  * No model means the agent's default, which is what the session runs.
  * An id outside the catalogue is made readable rather than shown raw.
  */
+const modelOrDefault = (model: string | null | undefined, agent?: string | null): string =>
+  model || (agent === 'codex' || agent === 'claude' || agent === 'antigravity' ? defaultFleetModelForAgent(agent) : '');
+
 export function modelLabel(model: string | null | undefined, agent?: string | null): string {
-  const id = model || (agent === 'codex' || agent === 'claude' || agent === 'antigravity' ? defaultFleetModelForAgent(agent) : '');
+  const id = modelOrDefault(model, agent);
   if (!id) return '';
   const known = knownLabel(id) ?? knownLabel(resolveFleetModel(id));
   if (known) return known;
@@ -41,6 +44,8 @@ export function effortLabel(effort: WorkbenchEffort | null | undefined): string 
 /** One compact line for a chat: "Claude · Opus 5.5 · High effort · Plan mode". */
 export function chatDetailsLine(chat: Pick<WorkbenchChat, 'agent' | 'model' | 'effort' | 'planMode'> | undefined, fallbackAgent?: string | null): string {
   const agent = chat?.agent ?? fallbackAgent ?? null;
-  return [agentLabel(agent), modelLabel(chat?.model, agent), effortLabel(chat?.effort), chat?.planMode ? 'Plan mode' : '']
+  // A model with fewer efforts (Antigravity) runs at the nearest one it has.
+  const effort = effortForFleetModel(modelOrDefault(chat?.model, agent), chat?.effort ?? DEFAULT_WORKBENCH_EFFORT);
+  return [agentLabel(agent), modelLabel(chat?.model, agent), effortLabel(effort), chat?.planMode ? 'Plan mode' : '']
     .filter(Boolean).join(' · ');
 }

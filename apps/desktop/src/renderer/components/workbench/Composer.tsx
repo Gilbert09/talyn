@@ -497,7 +497,7 @@ export function Composer({
           {!creating && <ImageAttachButton inputRef={fileInputRef} onFiles={(files) => void attachFiles(files)} videos />}
           <AgentPicker value={agent} onChange={(next) => void patchChat({ agent: next, model: fleetModelForAgentSwitch(model, next) })} disabled={creating || !owner || !chat || Boolean(ops.unavailable) || ops.runtime === 'local'} />
           <ModelPicker agent={agent} value={model} onChange={(m) => void patchChat({ model: m })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
-          <EffortPicker value={effort} onChange={(v) => void patchChat({ effort: v })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
+          <EffortPicker model={model} value={effort} onChange={(v) => void patchChat({ effort: v })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
           <PlanToggle on={planMode} onToggle={() => void patchChat({ planMode: !planMode })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
           <TodoChip todos={todos} />
           {!creating && owner && chat && <WakeLaterPopover workbenchId={workbench.id} chatId={chat.id} />}

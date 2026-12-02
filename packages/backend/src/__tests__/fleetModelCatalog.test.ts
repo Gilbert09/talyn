@@ -5,11 +5,14 @@ import {
   DEFAULT_FLEET_ANTIGRAVITY_MODEL_ID,
   DEFAULT_FLEET_MODEL_ID,
   FLEET_MODELS,
+  WORKBENCH_EFFORTS,
   RETIRED_FLEET_MODELS,
   bundledFleetModelCatalog,
   cloudModelLabel,
   defaultFleetModelForAgent,
+  effortForFleetModel,
   fleetAgentForModel,
+  fleetModelEfforts,
   fleetModelForAgentSwitch,
   fleetProviderForModel,
   getFleetModelCatalog,
@@ -22,6 +25,7 @@ import {
   topFleetModelForModel,
   type FleetModel,
   type FleetModelCatalog,
+  type WorkbenchEffort,
 } from '@talyn/shared';
 
 const model = (over: Partial<FleetModel> & { id: string }): FleetModel => ({
@@ -192,5 +196,54 @@ describe('setFleetModelCatalog', () => {
     unsubscribe();
     setFleetModelCatalog(bundledFleetModelCatalog());
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('model efforts', () => {
+  it.each<[string, unknown, WorkbenchEffort[] | undefined]>([
+    ['a list in any order', ['xhigh', 'low'], ['low', 'xhigh']],
+    ['unknown efforts beside known ones', ['ultra', 'medium'], ['medium']],
+    ['only unknown efforts', ['ultra'], undefined],
+    ['an empty list', [], undefined],
+    ['not a list', 'high', undefined],
+    ['nothing', undefined, undefined],
+  ])('parses %s', (_name, efforts, expected) => {
+    const parsed = parseFleetModelCatalog({ ...served(), models: [{ ...served().models[0], efforts }] });
+    expect(parsed?.models[0].efforts).toEqual(expected);
+  });
+
+  it.each<[string, WorkbenchEffort[]]>([
+    ['gemini-4-hydrogen', ['low', 'medium', 'high', 'xhigh']],
+    ['gemini-4-neon', ['xhigh']],
+    ['gemini-4-carbon', ['xhigh']],
+    ['gemini-4-neon-xhigh', ['xhigh']],
+    ['claude-sonnet-5-5', [...WORKBENCH_EFFORTS]],
+    ['gpt-6.1-terra', [...WORKBENCH_EFFORTS]],
+    ['not-a-model', [...WORKBENCH_EFFORTS]],
+  ])('offers %s the efforts %j', (modelId, expected) => {
+    expect(fleetModelEfforts(modelId)).toEqual(expected);
+  });
+
+  it.each<[string | null, WorkbenchEffort, WorkbenchEffort]>([
+    ['gemini-4-hydrogen', 'medium', 'medium'],
+    ['gemini-4-hydrogen', 'max', 'xhigh'],
+    ['gemini-4-neon', 'low', 'xhigh'],
+    ['gemini-4-carbon', 'max', 'xhigh'],
+    ['claude-opus-5-5', 'max', 'max'],
+    [null, 'low', 'low'],
+  ])('runs %s at %s as %s', (modelId, effort, expected) => {
+    expect(effortForFleetModel(modelId, effort)).toBe(expected);
+  });
+
+  it('takes the efforts from a served catalogue', () => {
+    setFleetModelCatalog({ ...served(), models: [...served().models, model({ id: 'gemini-9', provider: 'google', efforts: ['low', 'high'] })] });
+    expect(fleetModelEfforts('gemini-9')).toEqual(['low', 'high']);
+    expect(effortForFleetModel('gemini-9', 'medium')).toBe('low');
+    expect(effortForFleetModel('gemini-9', 'max')).toBe('high');
+  });
+
+  it('lists one Antigravity model for each family, with no effort in the id', () => {
+    expect(BUNDLED_FLEET_MODELS.filter((m) => m.provider === 'google').map((m) => m.id)).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']);
+    expect(defaultFleetModelForAgent('antigravity')).toBe('gemini-4-hydrogen');
   });
 });

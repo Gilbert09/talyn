@@ -516,6 +516,7 @@ export function Composer({
             disabled={creating || !owner || !chat || Boolean(ops.unavailable)}
           />
           <EffortPicker
+            model={model}
             value={effort}
             onChange={(v) => void patchChat({ effort: v })}
             disabled={creating || !owner || !chat || Boolean(ops.unavailable)}

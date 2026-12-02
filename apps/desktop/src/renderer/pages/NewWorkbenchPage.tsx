@@ -512,7 +512,7 @@ export function NewWorkbenchPage() {
               )}
               <AgentPicker value={agent} onChange={(next) => setAgentSelection({ agent: next, ...(next === agent && { model }) })} choiceFor={choiceFor} onConnect={connectAgent} />
               <ModelPicker agent={agent} value={model} onChange={(next) => setAgentSelection({ agent, model: next })} unconnected={missingAgents.map((m) => m.agent)} />
-              <EffortPicker value={effort} onChange={setEffort} />
+              <EffortPicker model={model} value={effort} onChange={setEffort} />
               {showImport && (
                 <ControlChip
                   onClick={() => useClaudeImportDialog.getState().setOpen(true)}

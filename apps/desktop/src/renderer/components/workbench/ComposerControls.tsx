@@ -3,8 +3,9 @@ import React, { useState } from 'react';
 import { CheckCircle2, ChevronDown, Circle, ListTodo, Loader2, NotebookPen } from 'lucide-react';
 import {
   FLEET_MODELS,
-  WORKBENCH_EFFORTS,
   defaultFleetModelForAgent,
+  effortForFleetModel,
+  fleetModelEfforts,
   resolveFleetModel,
   type WorkbenchAgent,
   type WorkbenchContextUsage,
@@ -143,24 +144,28 @@ const EFFORT_LABEL: Record<WorkbenchEffort, string> = {
   max: 'Max effort',
 };
 
+/** Offers only the efforts that `model` accepts, and shows the effort a turn on it runs at. */
 export function EffortPicker({
+  model,
   value,
   onChange,
   disabled,
 }: {
+  model?: string | null;
   value: WorkbenchEffort;
   onChange: (effort: WorkbenchEffort) => void;
   disabled?: boolean;
 }) {
+  useFleetModelCatalog();
   return (
     <PickerSelect
-      value={value}
+      value={effortForFleetModel(model, value)}
       onChange={(e) => onChange(e.target.value as WorkbenchEffort)}
       disabled={disabled}
       title="Reasoning effort"
       aria-label="Reasoning effort"
     >
-      {WORKBENCH_EFFORTS.map((e) => (
+      {fleetModelEfforts(model).map((e) => (
         <option key={e} value={e}>
           {EFFORT_LABEL[e]}
         </option>

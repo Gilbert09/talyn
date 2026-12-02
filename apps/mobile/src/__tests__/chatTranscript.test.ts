@@ -39,6 +39,9 @@ describe('model and agent labels', () => {
     [{ agent: 'claude' as const, model: 'claude-opus-5-5', effort: null, planMode: false }, null, 'Claude · Opus 5.5 · High effort'],
     [{ agent: 'codex' as const, model: null, effort: 'low' as const, planMode: true }, null, 'Codex · GPT-6.1 Terra · Low effort · Plan mode'],
     [undefined, 'claude', 'Claude · Sonnet 5.5 · High effort'],
+    [{ agent: 'antigravity' as const, model: 'gemini-4-neon', effort: 'low' as const, planMode: false }, null, 'Antigravity · Gemini 4 Neon · Extra-high effort'],
+    [{ agent: 'antigravity' as const, model: null, effort: 'max' as const, planMode: false }, null, 'Antigravity · Gemini 4 Hydrogen · Extra-high effort'],
+    [{ agent: 'antigravity' as const, model: 'gemini-4-hydrogen-medium', effort: 'medium' as const, planMode: false }, null, 'Antigravity · Gemini 4 Hydrogen · Medium effort'],
   ])('builds one details line %#', (chat, fallback, expected) => expect(chatDetailsLine(chat, fallback)).toBe(expected));
 });
 

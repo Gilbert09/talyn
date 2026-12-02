@@ -1,18 +1,49 @@
 import { validateCodeReviewStart } from '@talyn/shared';
 import { describe, expect, it } from 'vitest';
-import { ANTIGRAVITY_STATE_PATHS, antigravityAuthenticationRequired, buildAntigravityArgv, createAgentStreamParser,
-  createAntigravityStreamParser, fleetAgentForModel, fleetProviderForModel, FEATURE_FLAGS, ACCOUNT_FEATURE_FLAGS } from '@talyn/shared';
+import { ANTIGRAVITY_STATE_PATHS, antigravityAuthenticationRequired, antigravityCliModel, buildAntigravityArgv, createAgentStreamParser,
+  createAntigravityStreamParser, fleetAgentForModel, fleetProviderForModel, isStoredFleetModelId, resolveFleetModel, FEATURE_FLAGS, ACCOUNT_FEATURE_FLAGS,
+  type WorkbenchEffort } from '@talyn/shared';
 
 const init = { event: 'init', conversation_id: 'conversation', init: { model: 'gemini-4-hydrogen-low', cwd: '/tmp', tools: ['run_command'], permission_mode: 'always-proceed' } };
 const step = (payload: object) => JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'conversation', ...payload } });
 
 describe('Antigravity runtime', () => {
   it('builds unattended and resumed argv without a shell', () => {
-    expect(buildAntigravityArgv({ prompt: 'hello; $(secret)', model: 'gemini-4-hydrogen-low', effort: 'high', resumeSessionId: 'conversation' })).toEqual([
+    expect(buildAntigravityArgv({ prompt: 'hello; $(secret)', model: 'gemini-4-hydrogen', effort: 'low', resumeSessionId: 'conversation' })).toEqual([
       'agy', '-p', 'hello; $(secret)', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-4-hydrogen-low', '--conversation', 'conversation',
     ]);
   });
-  it.each(['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-neon-xhigh', 'gemini-4-carbon-xhigh'])(
+  it('sends no --effort and no --model without a model', () => {
+    expect(buildAntigravityArgv({ prompt: 'p', effort: 'high', planMode: true })).toEqual([
+      'agy', '-p', 'p', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--mode', 'plan',
+    ]);
+  });
+  it.each<[string, WorkbenchEffort | undefined, string]>([
+    ['gemini-4-hydrogen', 'low', 'gemini-4-hydrogen-low'],
+    ['gemini-4-hydrogen', 'medium', 'gemini-4-hydrogen-medium'],
+    ['gemini-4-hydrogen', 'high', 'gemini-4-hydrogen-high'],
+    ['gemini-4-hydrogen', 'xhigh', 'gemini-4-hydrogen-xhigh'],
+    ['gemini-4-hydrogen', 'max', 'gemini-4-hydrogen-xhigh'],
+    ['gemini-4-hydrogen', undefined, 'gemini-4-hydrogen-high'],
+    ['gemini-4-neon', 'low', 'gemini-4-neon-xhigh'],
+    ['gemini-4-neon', 'max', 'gemini-4-neon-xhigh'],
+    ['gemini-4-carbon', 'medium', 'gemini-4-carbon-xhigh'],
+    ['gemini-4-carbon', undefined, 'gemini-4-carbon-xhigh'],
+    ['gemini-4-hydrogen-medium', 'xhigh', 'gemini-4-hydrogen-medium'],
+    ['gemini-5-future', 'max', 'gemini-5-future-xhigh'],
+    ['gemini-5-future', 'low', 'gemini-5-future-low'],
+  ])('runs %s at %s as %s', (model, effort, expected) => {
+    expect(antigravityCliModel(model, effort)).toBe(expected);
+  });
+  it.each([
+    ['gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen'], ['gemini-4-hydrogen-high', 'gemini-4-hydrogen'],
+    ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen'], ['gemini-4-hydrogen-low', 'gemini-4-hydrogen'],
+    ['gemini-4-neon-xhigh', 'gemini-4-neon'], ['gemini-4-carbon-xhigh', 'gemini-4-carbon'],
+  ])('moves the old id %s to %s', (old, model) => {
+    expect(isStoredFleetModelId(old)).toBe(true);
+    expect(resolveFleetModel(old)).toBe(model);
+  });
+  it.each(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen-low', 'gemini-4-neon-xhigh'])(
     'routes %s to Google', (model) => { expect(fleetProviderForModel(model)).toBe('google'); expect(fleetAgentForModel(model)).toBe('antigravity'); },
   );
   it('normalizes init, streamed text, usage, and the result across adoption', () => {

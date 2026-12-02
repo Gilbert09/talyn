@@ -182,14 +182,16 @@ describe('retired Codex models', () => {
     expect(resolveFleetModel(undefined)).toBeUndefined();
   });
 
-  it('still routes a retired Codex id at OpenAI', () => {
+  it("still routes a retired id at its replacement's vendor", () => {
     // fleetProviderForModel falls back to 'anthropic', and the fleet builds the
     // microVM's egress table from the answer. A retired pin that answered
     // 'anthropic' would send a Codex run at a workspace's Claude credential —
     // or refuse it for a credential that workspace never connected.
-    for (const dead of Object.keys(RETIRED_FLEET_MODELS)) {
-      expect(fleetProviderForModel(dead)).toBe('openai');
-      expect(fleetAgentForModel(dead)).toBe('codex');
+    for (const [dead, replacement] of Object.entries(RETIRED_FLEET_MODELS)) {
+      expect(fleetProviderForModel(dead)).toBe(fleetProviderForModel(replacement));
+      expect(fleetAgentForModel(dead)).toBe(fleetAgentForModel(replacement));
+      if (dead.startsWith('gpt-')) expect(fleetAgentForModel(dead)).toBe('codex');
+      if (dead.startsWith('gemini-')) expect(fleetAgentForModel(dead)).toBe('antigravity');
     }
   });
 
