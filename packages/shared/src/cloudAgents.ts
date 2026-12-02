@@ -168,12 +168,15 @@ export function fleetReconnectMessage(provider: {
 /**
  * The agent a single-agent session box lacks, when the workspace can run it now.
  * Null when the box has both, or the missing agent is not connected or needs
- * sign-in: a restart would not add it, so offering one would mislead.
+ * sign-in: a restart would not add it, so offering one would mislead. Null for
+ * an Antigravity box too: it holds only its own credential, and a switch to
+ * Claude or Codex moves the session to a fresh box by itself.
  */
 export function addableBoxAgent(
   boxAgents: readonly string[],
   provider: { connectedAgents?: readonly string[]; reauthAgents?: readonly string[] } | undefined,
 ): FleetAgent | null {
+  if (boxAgents.includes('antigravity')) return null;
   const missing = (['claude', 'codex'] as const).find((agent) => !boxAgents.includes(agent));
   if (!missing) return null;
   return provider?.connectedAgents?.includes(missing) && !provider.reauthAgents?.includes(missing) ? missing : null;
