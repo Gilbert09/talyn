@@ -48,6 +48,7 @@ export function SessionStateIcon({ state }: { state: SessionState }) {
     case 'merged': return icon(PR_ICON.merged, c.merged);
     case 'closed': return icon({ ios: 'xmark.circle', android: 'cancel' }, c.destructive);
     case 'unshipped': return <View accessibilityLabel={state.label}><Dot color={c.muted} size={10} dashed /></View>;
+    case 'waiting_ci': return icon(PR_ICON.clock, c.information);
     case 'wakeup': return icon(TIMER, c.muted);
     default: return <View accessibilityLabel={state.label}><Dot color={c.muted} size={9} /></View>;
   }

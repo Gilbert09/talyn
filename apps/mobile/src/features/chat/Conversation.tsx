@@ -47,9 +47,11 @@ function TranscriptList({ ref, positionKey, ...props }: Omit<FlatListProps<Row>,
  * the newest message, so it opens at the newest message with no scroll after
  * layout. Older history loads by itself when the reader reaches the top.
  */
-export function Conversation({ item, ready, canSwitchAgent, header, top, bottom, find = 0, onCloseFind, firstMessage }: {
+export function Conversation({ item, ready, canSwitchAgent, header, top, bottom, aboveComposer, find = 0, onCloseFind, firstMessage }: {
   firstMessage?: SendWorkbenchMessageInput;
   item: Workbench; ready: boolean; canSwitchAgent: boolean; header?: ReactNode;
+  /** Chips between the transcript and the composer, such as running background jobs and scheduled wake-ups. */
+  aboveComposer?: ReactNode;
   /** Content below the newest message, while no turn runs. */
   bottom?: ReactNode;
   /** 0 hides the find bar. Each new value opens it and focuses its field. */
@@ -277,6 +279,7 @@ export function Conversation({ item, ready, canSwitchAgent, header, top, bottom,
       <StatusDot state="running" />
       <AppText variant="caption" tone="muted">{runningAgents} {runningAgents === 1 ? 'subagent' : 'subagents'} running</AppText>
     </Pressable> : null}
+    {aboveComposer}
     {chat ? <Composer item={item} chatId={chat.id} ready={ready} inputRef={inputRef} creating={Boolean(firstMessage)} />
       : startHint ? null : <AppText variant="meta" tone="muted" style={local_.empty}>No conversation is available for this item.</AppText>}
     {messageMenu.elements}

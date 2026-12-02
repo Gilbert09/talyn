@@ -5,6 +5,7 @@ import {
   type ContextAttentionReason,
   type ExternalQueueState,
   type Workbench,
+  type WorkbenchBackground,
   type WorkbenchChat,
 } from '@talyn/shared';
 import type { PRBlockingReason, PRChecks, PRCiStatus, PRReviewDecision, PRRow, PRState } from '@talyn/client/native';
@@ -13,12 +14,13 @@ import type { PRBlockingReason, PRChecks, PRCiStatus, PRReviewDecision, PRRow, P
 export type StatusTone = 'success' | 'warning' | 'destructive' | 'information' | 'muted' | 'merged';
 
 // ---------------------------------------------------------------------------
-// Session state. Ports web `lib/sessionState.ts` without unread and background
-// job input, which mobile does not hold yet.
+// Session state. Ports web `lib/sessionState.ts` without unread input, which
+// mobile does not hold yet. Only the session screen loads background jobs and
+// wake-ups, so list rows do not show them.
 // ---------------------------------------------------------------------------
 
 export type SessionStateKind = 'failed' | 'starting' | 'working' | 'needs_reply' | 'background_job' | 'pr_opened' | 'pr_attention'
-  | 'ready_to_merge' | 'pr_waiting' | 'draft' | 'merged' | 'closed' | 'unshipped' | 'wakeup' | 'idle';
+  | 'ready_to_merge' | 'pr_waiting' | 'draft' | 'merged' | 'closed' | 'unshipped' | 'waiting_ci' | 'wakeup' | 'idle';
 export const PLAN_LABEL = 'A plan waits for your approval';
 export interface SessionState { kind: SessionStateKind; label: string }
 
@@ -45,8 +47,9 @@ export function sessionPr(workbench: Pick<Workbench, 'pr'>, row?: PRRow | null):
 
 type StateWorkbench = Pick<Workbench, 'status' | 'sandboxState' | 'diffStat' | 'archivedAt'> & Partial<Pick<Workbench, 'committedStats' | 'kind'>>;
 type StateChat = Pick<WorkbenchChat, 'id' | 'status'> & { queuedMessages?: WorkbenchChat['queuedMessages'] };
+export type StateBackground = Pick<WorkbenchBackground, 'jobs' | 'wakeups'>;
 
-export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: SessionPr | null): SessionState {
+export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: SessionPr | null, background?: StateBackground | null): SessionState {
   if (workbench.status === 'error' || workbench.sandboxState === 'error') return { kind: 'failed', label: 'Failed to start' };
   if (chats.some((chat) => chat.status === 'error')) return { kind: 'failed', label: 'A chat failed' };
   if (workbench.status === 'provisioning' || workbench.sandboxState === 'creating') return { kind: 'starting', label: 'Starting' };
@@ -56,9 +59,14 @@ export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: 
     return { kind: 'working', label: 'A message waits for the sandbox' };
   }
   if (chats.some((chat) => chat.status === 'awaiting_input')) return { kind: 'needs_reply', label: 'Waiting for your answer' };
+  if (background?.jobs.some((job) => job.status === 'running')) return { kind: 'background_job', label: 'Background job running' };
   if (pr && !workbench.archivedAt && workbench.kind !== 'thread') {
     if (pr.state === 'merged') return { kind: 'merged', label: `Done: #${pr.number} merged` };
     if (pr.state === 'closed') return { kind: 'closed', label: `#${pr.number} closed` };
+    // The agent asked to be woken when CI finishes: say that, not "waiting on checks or review".
+    if (background?.wakeups.some((wakeup) => wakeup.status === 'scheduled' && wakeup.ci)) {
+      return { kind: 'waiting_ci', label: `#${pr.number}: waiting for CI, then the agent continues` };
+    }
     if (pr.summary.draft) return { kind: 'draft', label: `Draft PR #${pr.number}` };
     const next = nextWorkbenchAction({
       hasChanges: true,
@@ -69,6 +77,7 @@ export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: 
     if (next === 'merge') return { kind: 'ready_to_merge', label: `#${pr.number} is ready to merge` };
     return { kind: 'pr_waiting', label: `#${pr.number} open, waiting on checks or review` };
   }
+  if (background?.wakeups.some((wakeup) => wakeup.status === 'scheduled')) return { kind: 'wakeup', label: 'Wake-up scheduled' };
   if ((workbench.diffStat?.files ?? 0) > 0 || (workbench.committedStats?.files ?? 0) > 0) {
     return { kind: 'unshipped', label: 'Changes with no pull request yet' };
   }
@@ -81,8 +90,8 @@ export function withPlanAttention(state: SessionState, reason: ContextAttentionR
   return { kind: 'needs_reply', label: PLAN_LABEL };
 }
 
-export function workbenchState(item: Workbench, row?: PRRow | null): SessionState {
-  return sessionState(item, item.chats ?? [], sessionPr(item, row));
+export function workbenchState(item: Workbench, row?: PRRow | null, background?: StateBackground | null): SessionState {
+  return sessionState(item, item.chats ?? [], sessionPr(item, row), background);
 }
 
 // ---------------------------------------------------------------------------

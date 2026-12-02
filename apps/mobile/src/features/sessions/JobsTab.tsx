@@ -78,14 +78,31 @@ function JobRow({ workbenchId, job, divider, onStopped }: { workbenchId: string;
   </View>;
 }
 
-function WakeupRow({ wakeup, now, divider }: { wakeup: WorkbenchWakeup; now: number; divider: boolean }) {
+function WakeupRow({ workbenchId, wakeup, now, divider, onCancelled }: {
+  workbenchId: string; wakeup: WorkbenchWakeup; now: number; divider: boolean; onCancelled(wakeup: WorkbenchWakeup): void;
+}) {
+  const { workflow } = useMobileRuntime();
   const c = useTheme();
+  const offline = useNetwork() === 'offline';
+  const [cancelling, setCancelling] = useState(false);
   const scheduled = wakeup.status === 'scheduled';
+  const cancel = () => Alert.alert('Cancel this wake-up?', 'The agent does not continue at this time.', [
+    { text: 'Keep', style: 'cancel', isPreferred: true },
+    { text: 'Cancel wake-up', style: 'destructive', onPress: () => {
+      setCancelling(true);
+      workflow.api.workbenches.cancelWakeup(workbenchId, wakeup.id).then(onCancelled,
+        (error: unknown) => showActionError('Could not cancel the wake-up', error)).finally(() => setCancelling(false));
+    } },
+  ]);
   return <View style={[styles.wakeup, { borderBottomColor: divider ? c.border : 'transparent' }]}>
     <AppText variant="meta" tone={scheduled ? 'default' : 'muted'}>{wakeup.reason}</AppText>
     <AppText variant="caption" tone="muted">{[...(scheduled ? wakeupWhen(wakeup, now) : [wakeup.status[0].toUpperCase() + wakeup.status.slice(1)]),
       wakeup.createdBy === 'user' ? 'Set by you' : 'Set by the agent'].join(' · ')}</AppText>
     {wakeup.status === 'failed' && wakeup.failureDetail ? <AppText variant="caption" tone="destructive">{wakeup.failureDetail}</AppText> : null}
+    {scheduled ? <View style={{ alignSelf: 'flex-start' }}>
+      <Button variant="quiet" size="sm" title={cancelling ? 'Cancelling' : 'Cancel'} loading={cancelling} disabled={cancelling || offline}
+        accessibilityLabel={`Cancel wake-up: ${wakeup.reason}`} onPress={cancel} />
+    </View> : null}
   </View>;
 }
 
@@ -99,6 +116,9 @@ export function JobsTab({ workbenchId, background }: { workbenchId: string; back
   const onStopped = (job: WorkbenchBackgroundJob) => {
     if (data) background.set({ ...data, jobs: data.jobs.map((item) => item.id === job.id ? job : item) });
   };
+  const onCancelled = (wakeup: WorkbenchWakeup) => {
+    if (data) background.set({ ...data, wakeups: data.wakeups.map((item) => item.id === wakeup.id ? wakeup : item) });
+  };
   return <ScrollView contentContainerStyle={styles.content}
     refreshControl={<RefreshControl refreshing={background.refreshing && data !== undefined} onRefresh={() => { void background.refresh(); }}
       tintColor={c.muted} colors={[c.primaryAction]} progressBackgroundColor={c.elevated} />}>
@@ -108,7 +128,8 @@ export function JobsTab({ workbenchId, background }: { workbenchId: string; back
       : <AppText variant="meta" tone="muted">No background jobs yet.</AppText>}
     {wakeups.length ? <>
       <SectionLabel title="Wake-ups" />
-      <View accessibilityRole="list">{wakeups.map((wakeup, index) => <WakeupRow key={wakeup.id} wakeup={wakeup} now={now} divider={index < wakeups.length - 1} />)}</View>
+      <View accessibilityRole="list">{wakeups.map((wakeup, index) => <WakeupRow key={wakeup.id} workbenchId={workbenchId} wakeup={wakeup} now={now}
+        divider={index < wakeups.length - 1} onCancelled={onCancelled} />)}</View>
     </> : null}
   </ScrollView>;
 }

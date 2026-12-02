@@ -66,11 +66,12 @@ const workbenchKindOf = (item: Pick<Workbench, 'kind'>) => item.kind ?? 'session
  * when a PR is linked or one can be created, Jobs when the session has
  * background jobs.
  */
-export function sessionTabs(item: Workbench, options: { jobs?: number } = {}): SessionTab[] {
+/** `jobs` and `wakeups` count every job and wake-up of the background view, ended ones too. */
+export function sessionTabs(item: Workbench, options: { jobs?: number; wakeups?: number } = {}): SessionTab[] {
   if (workbenchKindOf(item) === 'thread') return ['chat'];
   const tabs: SessionTab[] = ['chat', 'changes'];
   if (item.pullRequestId || canCreatePullRequest(item)) tabs.push('pr');
-  if ((options.jobs ?? 0) > 0) tabs.push('jobs');
+  if ((options.jobs ?? 0) + (options.wakeups ?? 0) > 0) tabs.push('jobs');
   return tabs;
 }
 

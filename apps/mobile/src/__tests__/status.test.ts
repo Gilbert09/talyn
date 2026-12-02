@@ -46,6 +46,32 @@ describe('session state', () => {
   it('shows no PR state for a thread', () => expect(workbenchState(session({ kind: 'thread', pr: linked() })).kind).toBe('idle'));
 });
 
+describe('session state with background work', () => {
+  const job = (status: string) => ({ id: `job-${status}`, status }) as never;
+  const wakeup = (status: string, ci: unknown = null) => ({ id: `wakeup-${status}`, status, ci }) as never;
+  const ci = { pullRequestId: 'pr-one', headSha: 'abc1234' };
+  it.each<[string, Parameters<typeof session>[0], { jobs: never[]; wakeups: never[] }, SessionStateKind, string]>([
+    ['a running job', {}, { jobs: [job('running')], wakeups: [] }, 'background_job', 'Background job running'],
+    ['a running job before a PR', { pr: linked() }, { jobs: [job('running')], wakeups: [] }, 'background_job', 'Background job running'],
+    ['an ended job', {}, { jobs: [job('exited')], wakeups: [] }, 'idle', 'Idle'],
+    ['a scheduled wake-up', {}, { jobs: [], wakeups: [wakeup('scheduled')] }, 'wakeup', 'Wake-up scheduled'],
+    ['a scheduled wake-up before unshipped changes', { diffStat: { files: 2 } as never }, { jobs: [], wakeups: [wakeup('scheduled')] }, 'wakeup', 'Wake-up scheduled'],
+    ['a fired wake-up', {}, { jobs: [], wakeups: [wakeup('fired')] }, 'idle', 'Idle'],
+    ['a cancelled CI wake-up on a PR', { pr: linked() }, { jobs: [], wakeups: [wakeup('cancelled', ci)] }, 'ready_to_merge', '#7 is ready to merge'],
+    ['a CI wake-up on a PR', { pr: linked({ ciStatus: 'pending' }) }, { jobs: [], wakeups: [wakeup('scheduled', ci)] }, 'waiting_ci', '#7: waiting for CI, then the agent continues'],
+    ['a timed wake-up on a PR', { pr: linked() }, { jobs: [], wakeups: [wakeup('scheduled')] }, 'ready_to_merge', '#7 is ready to merge'],
+    ['a CI wake-up on a merged PR', { pr: linked({ state: 'merged' }) }, { jobs: [], wakeups: [wakeup('scheduled', ci)] }, 'merged', 'Done: #7 merged'],
+    ['nothing', {}, { jobs: [], wakeups: [] }, 'idle', 'Idle'],
+  ])('reads %s', (_name, patch, background, kind, label) => {
+    expect(workbenchState(session(patch), null, background)).toEqual({ kind, label });
+  });
+  it('prefers live work and questions over background work', () => {
+    const background = { jobs: [job('running')], wakeups: [wakeup('scheduled')] };
+    expect(sessionState(session(), [chat({ status: 'running' })], null, background).kind).toBe('working');
+    expect(sessionState(session(), [chat({ status: 'awaiting_input' })], null, background).kind).toBe('needs_reply');
+  });
+});
+
 describe('PR status pill', () => {
   it.each([
     ['merged', { state: 'merged' as const }, 'Merged', 'merged'],

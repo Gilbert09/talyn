@@ -12,7 +12,7 @@ import { NativeText } from '../../components/Workflow';
 import { trackEvent } from '../../lib/analytics';
 import { showActionError } from '../../lib/errors';
 import { chatDetailsLine } from '../../lib/models';
-import { prRowStatus, workbenchState } from '../../lib/status';
+import { prRowStatus, workbenchState, type StateBackground } from '../../lib/status';
 import { longTime, relativeTimeLabel, useNow } from '../../lib/time';
 import { pullRequestRoute, threadRoute } from '../../navigation/routes';
 import { useTheme } from '../../theme/tokens';
@@ -204,12 +204,12 @@ export function SessionNextAction({ item, row, action, busy, run, onDetails, onC
 }
 
 /** The native title opens session details. Threads still show the state icon. */
-export function HeaderTitle({ item, row, showRepository = false, onPress }: {
-  item: Workbench; row: PRRow | null; showRepository?: boolean; onPress?(): void;
+export function HeaderTitle({ item, row, background, showRepository = false, onPress }: {
+  item: Workbench; row: PRRow | null; background?: StateBackground | null; showRepository?: boolean; onPress?(): void;
 }) {
   const { width } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext);
-  const state = workbenchState(item, row);
+  const state = workbenchState(item, row, background);
   const title = workbenchTitle(item);
   const kind = workbenchKind(item);
   const session = kind === 'session';
@@ -237,8 +237,8 @@ export function HeaderTitle({ item, row, showRepository = false, onPress }: {
 /**
  * Shows the full session title, metadata, and related work.
  */
-export function SessionDetailsSheet({ visible, onClose, item, row, readiness, onRetry, retrying }: {
-  visible: boolean; onClose(): void; item: Workbench; row: PRRow | null; readiness?: WorkbenchReadiness;
+export function SessionDetailsSheet({ visible, onClose, item, row, background, readiness, onRetry, retrying }: {
+  visible: boolean; onClose(): void; item: Workbench; row: PRRow | null; background?: StateBackground | null; readiness?: WorkbenchReadiness;
   onRetry(): void; retrying: boolean;
 }) {
   const { workflow } = useMobileRuntime();
@@ -246,7 +246,7 @@ export function SessionDetailsSheet({ visible, onClose, item, row, readiness, on
   const router = useRouter();
   const now = useNow();
   const kind = workbenchKind(item);
-  const state = workbenchState(item, row);
+  const state = workbenchState(item, row, background);
   const selected = workflow.local(`selected:${item.id}`).selectedChat;
   const chat = (item.chats ?? []).find((value) => value.id === selected) ?? item.chats?.at(-1);
   const agent = chatDetailsLine(chat, item.agent);
