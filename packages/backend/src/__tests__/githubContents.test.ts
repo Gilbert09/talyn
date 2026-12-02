@@ -236,6 +236,21 @@ describe('githubService git trees API', () => {
     expect(seen[0]).toContain('/git/trees/HEAD:docs/my%20skills?recursive=1');
   });
 
+  it('reads one level of a tree without the recursive flag', async () => {
+    const seen: string[] = [];
+    global.fetch = vi.fn(async (input: FetchInput) => {
+      seen.push(typeof input === 'string' ? input : input.toString());
+      return new Response(
+        JSON.stringify({ truncated: false, tree: [{ path: 'products', type: 'tree', mode: '040000', sha: 'p1' }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const tree = await githubService.getTreeLevel('ws1', 'acme', 'widgets', 'HEAD');
+    expect(tree?.entries).toEqual([{ path: 'products', type: 'tree', mode: '040000', sha: 'p1' }]);
+    expect(seen[0]).toMatch(/\/git\/trees\/HEAD$/);
+  });
+
   it('surfaces a truncated tree rather than a partial directory', async () => {
     global.fetch = mockFetch({
       '/git/trees/': { truncated: true, tree: [{ path: 'a/SKILL.md', type: 'blob', mode: '100644', sha: 'a' }] },

@@ -38,7 +38,7 @@ import {
 import { prMonitorService, RepoNotReadableError } from '../services/prMonitor.js';
 import { GitHubRateLimitError } from '../services/githubRateGate.js';
 import { refreshWebhookIndex } from '../services/webhookIndex.js';
-import { githubService } from '../services/github.js';
+import { listRepositoryFilePaths } from '../services/repositoryFiles.js';
 import {
   assertUser,
   handleAccessError,
@@ -166,10 +166,7 @@ export function repositoryRoutes(): Router {
     if (!owner || !name || rest.length > 0) {
       return res.status(404).json({ success: false, error: 'Repository not found.' });
     }
-    const tree = await githubService.getTreeRecursive(row.workspaceId, owner, name, 'HEAD');
-    const paths = tree?.entries
-      .filter((entry) => entry.type === 'blob')
-      .map((entry) => entry.path) ?? [];
+    const paths = await listRepositoryFilePaths(row.workspaceId, owner, name);
     res.json({ success: true, data: { paths } });
   });
 
