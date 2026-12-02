@@ -19,8 +19,10 @@ Rules:
   Call `talyn_continue_as_thread` with a `prompt` that holds the plan: the repositories, their order and the decisions made.
   Then end your turn. The thread starts the sessions.
 - Do the same when the person asks to turn this session into a thread.
-- When this session is in a thread already or another session started it, it cannot become a thread.
-  Do not follow the steps below. Report the other repository's change in your reply. The thread or the session that started you reads it.
+- When this session is in a thread already, it cannot become a thread.
+  Do not follow the steps below. Report the other repository's change in your reply. The thread reads it.
+- A session that another session started can also become a thread. When `talyn_continue_as_thread` refuses because of the spawn-depth limit,
+  do not follow the steps below. Report the other repository's change in your reply. The session that started you reads it.
 - Follow the steps below only when the person told you to keep the work in this session.
 
 ## 1. Find the repository

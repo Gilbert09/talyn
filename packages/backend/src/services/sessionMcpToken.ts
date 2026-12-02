@@ -252,6 +252,28 @@ export async function recordSessionSpawn(
     .where(eq(sessionMcpTokens.workbenchId, childWorkbenchId));
 }
 
+/**
+ * A session that another session started turned itself into `threadId`. The
+ * thread keeps the session's depth, so the sessions it starts stay inside the
+ * spawn-depth limit. A thread has no parent, so its token would otherwise mint
+ * at depth 0.
+ */
+export async function inheritSpawnDepth(threadId: string, from: SessionMcpBinding): Promise<void> {
+  if (from.depth <= 0) return;
+  const db = getPoolDbClient();
+  const [thread] = await db
+    .select({ id: workbenches.id, workspaceId: workbenches.workspaceId })
+    .from(workbenches)
+    .where(eq(workbenches.id, threadId))
+    .limit(1);
+  if (!thread) return;
+  await ensureSessionMcpToken(thread);
+  await db
+    .update(sessionMcpTokens)
+    .set({ spawnDepth: sql`GREATEST(${sessionMcpTokens.spawnDepth}, ${from.depth})` })
+    .where(eq(sessionMcpTokens.workbenchId, threadId));
+}
+
 /** The session a chat belongs to, for the self-call guards. */
 export async function chatWorkbenchId(chatId: string): Promise<string | null> {
   const [row] = await getPoolDbClient()

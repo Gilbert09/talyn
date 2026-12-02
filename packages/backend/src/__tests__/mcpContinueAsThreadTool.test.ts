@@ -1,11 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TOOLS, type McpCallContext, type McpToolDefinition } from '../mcp/tools/index.js';
+import { inheritSpawnDepth } from '../services/sessionMcpToken.js';
+
+vi.mock('../services/sessionMcpToken.js', async (original) => ({
+  ...(await original<typeof import('../services/sessionMcpToken.js')>()),
+  inheritSpawnDepth: vi.fn(async () => undefined),
+}));
 
 /** `talyn_continue_as_thread`: which session may turn itself into a thread, what it sends, and what it tells the agent. */
 
 const OWNER = 'user-test';
 const FROM_SESSION: McpCallContext = { session: { tokenId: 'token-1', workbenchId: 's1', depth: 0 } };
 const FROM_CHILD: McpCallContext = { session: { tokenId: 'token-2', workbenchId: 's1', depth: 1 } };
+const FROM_GRANDCHILD: McpCallContext = { session: { tokenId: 'token-3', workbenchId: 's1', depth: 2 } };
 
 function tool(name: string): McpToolDefinition {
   const t = TOOLS.find((x) => x.name === `talyn_${name}`);
@@ -37,7 +44,10 @@ const session = (overrides: Record<string, unknown> = {}) => ({
 });
 const thread = { id: 't1', workspaceId: 'ws1', name: 'address-fix-2', title: 'Address review', kind: 'thread', threadId: null };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(inheritSpawnDepth).mockClear();
+});
 
 describe('talyn_continue_as_thread', () => {
   it('has no required argument', () => {
@@ -46,6 +56,25 @@ describe('talyn_continue_as_thread', () => {
     expect(Object.keys(schema.properties).sort()).toEqual(['prompt', 'session_id']);
     expect(tool('continue_as_thread').description).toContain('do not ask the person first');
     expect(tool('continue_as_thread').description).toContain("must continue after the session's pull request merges");
+  });
+
+  it.each([
+    ['a session a person started', FROM_SESSION],
+    ['a session another session started', FROM_CHILD],
+  ])('turns %s into a thread, and the thread keeps its spawn depth', async (_name, ctx) => {
+    const { calls } = mockApi({
+      'GET /api/v1/workbenches/s1': () => session(),
+      'POST /api/v1/workbenches/s1/thread': () => thread,
+    });
+    const text = await tool('continue_as_thread').handler(OWNER, { prompt: 'Release after the merge.' }, ctx);
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      'GET /api/v1/workbenches/s1',
+      'POST /api/v1/workbenches/s1/thread',
+    ]);
+    expect(inheritSpawnDepth).toHaveBeenCalledTimes(1);
+    expect(inheritSpawnDepth).toHaveBeenCalledWith('t1', ctx.session);
+    expect(text).toContain('Started thread t1');
+    expect(text).toContain('End your turn now.');
   });
 
   it.each([
@@ -70,7 +99,7 @@ describe('talyn_continue_as_thread', () => {
 
   it.each([
     ['another session', FROM_SESSION, { session_id: 's2' }, 'A session can turn only itself into a thread.'],
-    ['a session another session started', FROM_CHILD, {}, 'Another session started this session'],
+    ['a session at the spawn-depth limit', FROM_GRANDCHILD, {}, 'this session is at that limit'],
   ])('refuses %s before it reads anything', async (_name, ctx, args, message) => {
     const { calls } = mockApi({});
     await expect(tool('continue_as_thread').handler(OWNER, args, ctx)).rejects.toThrow(message);
@@ -94,6 +123,7 @@ describe('talyn_continue_as_thread', () => {
     const text = await tool('continue_as_thread').handler(OWNER, { session_id: 's2' }, undefined);
     expect(calls.map((c) => c.method)).toEqual(['GET', 'POST']);
     expect(text).not.toContain('End your turn');
+    expect(inheritSpawnDepth).not.toHaveBeenCalled();
   });
 
   it('needs a session from a person token', async () => {

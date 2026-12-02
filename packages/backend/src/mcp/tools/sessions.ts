@@ -37,6 +37,8 @@ import {
 } from '@talyn/shared';
 import {
   chatWorkbenchId,
+  inheritSpawnDepth,
+  MAX_SESSION_SPAWN_DEPTH,
   recordSessionSpawn,
   reserveSessionCreate,
 } from '../../services/sessionMcpToken.js';
@@ -924,7 +926,8 @@ export const SESSIONS = [
     'continue_as_thread',
     "Turn a session into a thread, for work that needs sessions on more than one repository or that must continue after the session's pull request merges. Talyn starts a new thread. Its first message recaps the session's conversation, then gives `prompt`. The session joins the thread and keeps its branch, changes and pull request. The thread starts sessions on the other repositories with talyn_create_session, and Talyn wakes it when the session's pull request merges. " +
       'Use it by default when the work needs changes in more than one repository, or when follow-up work (another pull request, a release, a version bump, a rollout) must happen after this pull request merges: do not ask the person first. Also use it when the person asks for a thread. ' +
-      'From a session token: only the calling session, and only when it is not in a thread already and no other session started it.',
+      'From a session token: only the calling session, and only when it is not in a thread already. A session that another session started can also become a thread: ' +
+      'the thread keeps its spawn depth, and the session that started it still hears from this session.',
     {
       session_id: { type: 'string', description: 'The session. Default: the calling session.' },
       prompt: {
@@ -941,11 +944,11 @@ export const SESSIONS = [
         const sessionId = str(args.session_id) ?? binding?.workbenchId;
         if (!sessionId) throw new Error('session_id is required');
         if (binding && sessionId !== binding.workbenchId) throw new Error('A session can turn only itself into a thread.');
-        // A thread starts sessions at depth 0 again, so a session that another
-        // session started would escape the spawn-depth limit.
-        if (binding && binding.depth > 0) {
+        // The thread keeps the session's spawn depth. At the limit it could not start sessions.
+        if (binding && binding.depth >= MAX_SESSION_SPAWN_DEPTH) {
           throw new Error(
-            'Another session started this session, so it cannot become a thread. Report in your reply; the session that started you reads it.'
+            `Sessions started by sessions stop at ${MAX_SESSION_SPAWN_DEPTH} levels, and this session is at that limit, so a thread from it could not start sessions. ` +
+              'Report in your reply; the session that started you reads it.'
           );
         }
         const wb = await loadSession(ownerId, sessionId);
@@ -958,6 +961,7 @@ export const SESSIONS = [
         const body: Record<string, unknown> = {};
         if (str(args.prompt)) body.prompt = str(args.prompt);
         const thread = await callApi<Workbench>(ownerId, 'POST', `/workbenches/${encodeURIComponent(sessionId)}/thread`, body);
+        if (binding) await inheritSpawnDepth(thread.id, binding);
         return continueAsThreadText(sessionId, thread, sessionId === binding?.workbenchId);
       }),
     FEATURE

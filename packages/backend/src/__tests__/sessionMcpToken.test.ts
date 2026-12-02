@@ -8,6 +8,7 @@ import { createToken } from '../services/mcpToken.js';
 import {
   chatWorkbenchId,
   ensureSessionMcpToken,
+  inheritSpawnDepth,
   MAX_SESSION_SPAWN_DEPTH,
   readSessionMcpToken,
   recordSessionSpawn,
@@ -239,6 +240,46 @@ describe('session MCP tokens', () => {
       await recordSessionSpawn('child', parent);
       expect(await readSessionMcpToken('child')).toBe(minted);
       expect((await rowFor('child')).spawnDepth).toBe(2);
+    });
+
+    it.each([
+      ['depth 0 leaves the thread at 0', 0, false, 0],
+      ['depth 1 gives the thread depth 1', 1, false, 1],
+      ['depth 2 gives the thread depth 2', 2, false, 2],
+      ['depth 1 raises a token that provisioning minted first', 1, true, 1],
+    ])('a session at %s', async (_name, depth, mintFirst, expected) => {
+      const from = await binding(depth);
+      await seedSession('thread', 'ws', { kind: 'thread', repositoryId: null, repoFullName: '', branch: '', baseBranch: '' });
+      if (mintFirst) await ensureSessionMcpToken({ id: 'thread', workspaceId: 'ws' });
+      await inheritSpawnDepth('thread', from);
+      const row = await rowFor('thread');
+      if (depth === 0 && !mintFirst) {
+        expect(row).toBeUndefined();
+        return;
+      }
+      expect(row).toMatchObject({ parentWorkbenchId: null, spawnDepth: expected });
+      const thread = (await validateSessionMcpToken((await readSessionMcpToken('thread'))!))!.session;
+      expect(thread.depth).toBe(expected);
+      // Its sessions are checked against the inherited depth.
+      if (expected >= MAX_SESSION_SPAWN_DEPTH) {
+        await expect(reserveSessionCreate(thread)).rejects.toBeInstanceOf(SessionSpawnRefusedError);
+      } else {
+        await expect(reserveSessionCreate(thread)).resolves.toEqual({ parentId: 'thread', threadId: 'thread', spaceId: null });
+      }
+    });
+
+    it('never lowers a deeper thread token', async () => {
+      const from = await binding(1);
+      await seedSession('thread', 'ws', { kind: 'thread', repositoryId: null, repoFullName: '', branch: '', baseBranch: '' });
+      await ensureSessionMcpToken({ id: 'thread', workspaceId: 'ws' });
+      await testDb.db.update(sessionMcpTokens).set({ spawnDepth: 2 }).where(eq(sessionMcpTokens.workbenchId, 'thread'));
+      await inheritSpawnDepth('thread', from);
+      expect((await rowFor('thread')).spawnDepth).toBe(2);
+    });
+
+    it('does nothing for a thread that is gone', async () => {
+      await expect(inheritSpawnDepth('missing', await binding(1))).resolves.toBeUndefined();
+      expect(await rowFor('missing')).toBeUndefined();
     });
 
     it('keeps the child token when the parent session is deleted', async () => {
