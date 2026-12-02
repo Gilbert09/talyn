@@ -6,6 +6,7 @@ import { shellQuote } from '@talyn/shared';
 import { getPoolDbClient, runWithoutScope } from '../../db/client.js';
 import { workbenchAgentBackups as backups, workbenchChats as chats, workbenches } from '../../db/schema.js';
 import { debugBus } from '../debugBus.js';
+import { antigravityConversationListLines } from './antigravityConversation.js';
 import { boxSessionPath, MAX_IMPORTED_SESSION_BYTES } from './claudeImport.js';
 import { shellPath, writeSandboxFiles } from './sandboxFiles.js';
 import { fleetClientFor, repoDirFor, runCapture } from './sandboxRuntime.js';
@@ -85,10 +86,43 @@ export function backupAgentSession(chatId: string): Promise<boolean> {
   return work;
 }
 
+/**
+ * Where a box keeps the Antigravity snapshot while its chunks upload. A disk path:
+ * /dev/shm is a quarter of the memory, and the history can be larger.
+ */
+function antigravitySnapshotPath(sessionId: string): string {
+  return `$HOME/.cache/talyn/agent-backups/${sessionId}.tgz`;
+}
+
+/**
+ * Antigravity keeps its history in SQLite, which changes in place. So the backup
+ * packs the conversation's files into one archive and stores all of it again
+ * when the archive digest changes. The digest is the third output line.
+ */
+function antigravityLocateScript(id: string): string {
+  const snapshot = antigravitySnapshotPath(id);
+  return [
+    'set -eo pipefail',
+    `f="${snapshot}"`,
+    'mkdir -p "$(dirname "$f")"',
+    'list=$(mktemp /dev/shm/talyn-backup-list.XXXXXX)',
+    'trap \'rm -f "$list" "$f.part"\' EXIT',
+    ...antigravityConversationListLines(id, '"$list"'),
+    `[ -n "$found" ] || exit ${BACKUP_FILE_MISSING_EXIT}`,
+    // Without the gzip time stamp, the same files give the same digest.
+    'tar -C / -cf - --null -T "$list" | gzip -n > "$f.part"',
+    'mv -f "$f.part" "$f"',
+    'printf "%s\\n" "$f"',
+    'stat -c %s -- "$f"',
+    'sha256sum "$f" | cut -d " " -f 1',
+  ].join('\n');
+}
+
 /** Find Codex's rollout under its configured home, as the move export does. */
 export function backupLocateScript(wb: WorkbenchRow, chat: ChatRow): string {
   const id = chat.agentSessionId!;
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid agent session ID.');
+  if (chat.agent === 'antigravity') return antigravityLocateScript(id);
   const locate = chat.agent === 'codex'
     ? `f=$(find "\${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name ${shellQuote(`*${id}*.jsonl`)} -print -quit)`
     : `f=${shellPath(boxSessionPath(repoDirFor(wb), id))}`;
@@ -119,7 +153,6 @@ export async function verifyBackupChunk(data: Buffer, length: number, sha256: st
 async function backupSession(chatId: string): Promise<boolean> {
   const chat = await getChat(chatId);
   const wb = chat ? await getWorkbench(chat.workbenchId) : null;
-  if (chat?.agent === 'antigravity') return true;
   if (!chat?.agentSessionId || !wb?.sandboxId || wb.runtime !== 'sandbox' || wb.status !== 'ready') return false;
   const db = getPoolDbClient();
   const sessionId = chat.agentSessionId;
@@ -129,64 +162,78 @@ async function backupSession(chatId: string): Promise<boolean> {
   const located = await runCapture(wb, backupLocateScript(wb, chat), execOptions);
   if (located.exitCode === BACKUP_FILE_MISSING_EXIT) throw new BackupFileMissingError();
   if (located.exitCode !== 0 || located.truncated) throw new Error('Cannot locate the agent conversation.');
-  const [path, sizeText] = located.stdout.trim().split('\n');
+  const [path, sizeText, digestText] = located.stdout.trim().split('\n');
   const size = Number(sizeText);
   if (!path?.startsWith('/') || !/^\d+$/.test(sizeText ?? '') || !Number.isSafeInteger(size)) {
     throw new Error('Invalid conversation file size or path.');
   }
+  // A snapshot changes in place, so it is never appended to: a new digest stores it all again.
+  const snapshot = chat.agent === 'antigravity';
+  if (snapshot && !/^[0-9a-f]{64}$/.test(digestText ?? '')) throw new Error('Invalid conversation snapshot digest.');
   let offset = 0;
   let seq = 0;
   const generation = randomUUID();
-  const metadata = { sessionId, path, byteLen: size, generation, capped: size > MAX_IMPORTED_SESSION_BYTES };
-  const prepared = await db.transaction(async (tx) => {
-    const [current] = await tx.select({ sessionId: chats.agentSessionId, backup: chats.agentBackup })
-      .from(chats).where(and(eq(chats.id, chatId), currentBox)).for('update');
-    if (current?.sessionId !== sessionId || (metadata.capped && current.backup?.capped)) return false;
-    const [totals] = await tx.select(BACKUP_TOTAL_COLUMNS).from(backups).where(where);
-    offset = totals.bytes;
-    seq = totals.nextSeq;
-    if (size < offset || (current.backup && current.backup.path !== path)) {
-      await tx.delete(backups).where(where);
-      offset = 0;
-      seq = 0;
-    }
-    await tx.update(chats).set({ agentBackup: metadata }).where(eq(chats.id, chatId));
-    return true;
-  });
-  if (!prepared) return metadata.capped;
-  if (metadata.capped) {
-    report(chat, 'agent_backup_limit', 'The conversation exceeds the 256 MiB backup limit. Backup stopped.');
-    return true;
-  }
-  // Each write checks its generation. No database lock stays open during box I/O.
-  const deadline = Date.now() + 4 * 60_000;
-  while (offset < size) {
-    if (Date.now() >= deadline) throw new Error('The agent memory backup timed out.');
-    const length = Math.min(BACKUP_CHUNK_BYTES, size - offset);
-    const result = await runCapture(wb, backupReadScript(path, offset, length), execOptions);
-    if (result.exitCode !== 0 || result.truncated) throw new Error('Cannot read the complete backup chunk.');
-    const newline = result.stdout.indexOf('\n');
-    const sha256 = result.stdout.slice(0, newline).trim();
-    const data = Buffer.from(result.stdout.slice(newline + 1), 'base64');
-    await verifyBackupChunk(data, length, sha256);
-    const inserted = await db.transaction(async (tx) => {
+  const metadata = { sessionId, path, byteLen: size, generation, capped: size > MAX_IMPORTED_SESSION_BYTES,
+    ...(snapshot ? { sha256: digestText } : {}) };
+  try {
+    let unchanged = false;
+    const prepared = await db.transaction(async (tx) => {
       const [current] = await tx.select({ sessionId: chats.agentSessionId, backup: chats.agentBackup })
         .from(chats).where(and(eq(chats.id, chatId), currentBox)).for('update');
-      if (current?.sessionId !== sessionId || current.backup?.generation !== generation) return false;
-      await tx.insert(backups).values({ chatId, sessionId, agent: chat.agent, seq, startOffset: offset,
-        data, byteLen: length, sha256 });
+      if (current?.sessionId !== sessionId || (metadata.capped && current.backup?.capped)) return false;
+      const [totals] = await tx.select(BACKUP_TOTAL_COLUMNS).from(backups).where(where);
+      if (snapshot && current.backup?.sha256 === metadata.sha256 && current.backup?.byteLen === size && totals.bytes === size) {
+        unchanged = true;
+        return false;
+      }
+      offset = totals.bytes;
+      seq = totals.nextSeq;
+      if (snapshot || size < offset || (current.backup && current.backup.path !== path)) {
+        await tx.delete(backups).where(where);
+        offset = 0;
+        seq = 0;
+      }
+      await tx.update(chats).set({ agentBackup: metadata }).where(eq(chats.id, chatId));
       return true;
     });
-    if (!inserted) return false;
-    offset += length;
-    seq++;
+    if (!prepared) return metadata.capped || unchanged;
+    if (metadata.capped) {
+      report(chat, 'agent_backup_limit', 'The conversation exceeds the 256 MiB backup limit. Backup stopped.');
+      return true;
+    }
+    // Each write checks its generation. No database lock stays open during box I/O.
+    const deadline = Date.now() + 4 * 60_000;
+    while (offset < size) {
+      if (Date.now() >= deadline) throw new Error('The agent memory backup timed out.');
+      const length = Math.min(BACKUP_CHUNK_BYTES, size - offset);
+      const result = await runCapture(wb, backupReadScript(path, offset, length), execOptions);
+      if (result.exitCode !== 0 || result.truncated) throw new Error('Cannot read the complete backup chunk.');
+      const newline = result.stdout.indexOf('\n');
+      const sha256 = result.stdout.slice(0, newline).trim();
+      const data = Buffer.from(result.stdout.slice(newline + 1), 'base64');
+      await verifyBackupChunk(data, length, sha256);
+      const inserted = await db.transaction(async (tx) => {
+        const [current] = await tx.select({ sessionId: chats.agentSessionId, backup: chats.agentBackup })
+          .from(chats).where(and(eq(chats.id, chatId), currentBox)).for('update');
+        if (current?.sessionId !== sessionId || current.backup?.generation !== generation) return false;
+        await tx.insert(backups).values({ chatId, sessionId, agent: chat.agent, seq, startOffset: offset,
+          data, byteLen: length, sha256 });
+        return true;
+      });
+      if (!inserted) return false;
+      offset += length;
+      seq++;
+    }
+    return true;
+  } finally {
+    // The snapshot only feeds this upload. The next backup makes it again.
+    if (snapshot) await runCapture(wb, `rm -f -- ${shellQuote(path)}`, execOptions).catch(() => undefined);
   }
-  return true;
 }
 
 /** Restore one chat at a time. Only this path fetches compressed bytes. */
 export async function restoreAgentSession(wb: WorkbenchRow, chat: ChatRow): Promise<boolean> {
-  if (chat.agent === 'antigravity' || !chat.agentSessionId) return false;
+  if (!chat.agentSessionId) return false;
   const db = getPoolDbClient();
   const [state] = await db.select({ backup: chats.agentBackup }).from(chats).where(eq(chats.id, chat.id));
   const metadata = state?.backup;
@@ -214,8 +261,7 @@ export async function restoreAgentSession(wb: WorkbenchRow, chat: ChatRow): Prom
       seq++;
     }
     if (offset !== bytes) throw new Error('Invalid restored conversation size.');
-    const target = chat.agent === 'codex' ? shellQuote(metadata.path) : shellPath(boxSessionPath(repoDirFor(wb), chat.agentSessionId));
-    const result = await runCapture(wb, `set -e\nmkdir -p "$(dirname ${target})"\ncp ${shellQuote(`${staging}/session`)} ${target}`, execOptions);
+    const result = await runCapture(wb, installScript(wb, chat.agent, chat.agentSessionId, metadata.path, `${staging}/session`), execOptions);
     if (result.exitCode !== 0) throw new Error('Cannot install the restored conversation.');
     return true;
   } catch (error) {
@@ -226,6 +272,15 @@ export async function restoreAgentSession(wb: WorkbenchRow, chat: ChatRow): Prom
   }
 }
 
+/** Put the restored bytes where the agent reads them. */
+export function installScript(wb: WorkbenchRow, agent: ChatRow['agent'], sessionId: string, path: string, staged: string): string {
+  if (agent === 'antigravity') {
+    // The archive holds paths relative to / under the agent's home, as the backup packed them.
+    return `set -e\ntar -xzf ${shellQuote(staged)} -C / --no-same-owner`;
+  }
+  const target = agent === 'codex' ? shellQuote(path) : shellPath(boxSessionPath(repoDirFor(wb), sessionId));
+  return `set -e\nmkdir -p "$(dirname ${target})"\ncp ${shellQuote(staged)} ${target}`;
+}
 
 interface BackupClaim { id: string; session_id: string; turn_count: number; backup_failures: number; backup_token: string }
 

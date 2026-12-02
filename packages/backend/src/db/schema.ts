@@ -2623,7 +2623,7 @@ export const workbenchChats = pgTable(
     backupToken: text('backup_token'),
     agentBackupPending: boolean('agent_backup_pending').notNull().default(false),
     recapPending: boolean('recap_pending').notNull().default(false),
-    agentBackup: jsonb('agent_backup').$type<{ sessionId: string; path: string; byteLen: number; generation: string; capped?: boolean }>(),
+    agentBackup: jsonb('agent_backup').$type<{ sessionId: string; path: string; byteLen: number; generation: string; capped?: boolean; sha256?: string }>(),
     /** `WorkbenchChatStatus`. */
     status: text('status').notNull().default('idle'),
     resumeAt: timestamp('resume_at', { withTimezone: true }),

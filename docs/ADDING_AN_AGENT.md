@@ -61,6 +61,9 @@ comm -23 \
 5. **Box, egress and runtime.** `services/workbenches/lifecycle.ts` (`recordSandboxAgents`), `sandboxRuntime.ts`, `boxCredentials.ts`, `services/selfHosted/sandboxRun.ts`.
    Decide if the agent can share a box with other agents. Antigravity cannot, so `switchChatAgent` (`sessionOps.ts`) moves the session to a new box.
    Decide if the warm pool can hold the agent (`warmPool.ts`). The egress routes and the pinned CLI version live in YAS, not in this repository.
+   Find where the CLI saves a conversation. A move (`move.ts`, `moveExportScript`) and the agent memory backup (`agentBackups.ts`) must carry it.
+   Without it, a resume after a restart or a lost box fails (Antigravity: `conversation "<id>" not found`, fixed 2026-12-02).
+   An append-only file (Claude, Codex) uses the chunk backup. A file that changes in place (SQLite) needs a full snapshot, as Antigravity has.
 6. **CLI runner and stream parser.** `packages/shared/src/agentStream.ts` builds the command line and parses the output. `services/workbenches/turns.ts` runs the turn.
    Send only flags that the CLI accepts. Check each flag on a real box.
 7. **Product rules.** Decide where the agent is supported: sessions, threads, tasks, loops, automations, code review.

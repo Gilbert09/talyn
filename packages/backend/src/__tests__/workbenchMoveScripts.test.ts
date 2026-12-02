@@ -56,6 +56,7 @@ describe('the export script', () => {
       { agent: 'claude', sessionId: '4f1c2b9e-1111-4222-8333-944455556666' },
       { agent: 'codex', sessionId: '0199aabb-ccdd-7eef-8000-112233445566' },
       { agent: 'claude', sessionId: 'x; rm -rf /' },
+      { agent: 'antigravity', sessionId: '43a11f96-7115-4000-afac-ed66a993eeab' },
     ],
   });
 
@@ -133,6 +134,14 @@ describe('the export script', () => {
     expect(script).toContain('-name 4f1c2b9e-1111-4222-8333-944455556666.jsonl ');
     expect(script).toContain(`"\${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name '*0199aabb-ccdd-7eef-8000-112233445566*.jsonl'`);
     expect(script).not.toContain('rm -rf /');
+  });
+
+  it('carries an Antigravity history, less its -shm index, with its brain folder', () => {
+    const id = '43a11f96-7115-4000-afac-ed66a993eeab';
+    expect(script).toContain(`for agy_file in "$agy_home/conversations/${id}".*; do`);
+    expect(script).toContain('case "$agy_file" in *-shm) continue ;; esac');
+    expect(script).toContain(`"\${agy_home#/}/brain/${id}" >> "$d/agent.list"`);
+    expect(script).toContain(`[ -n "$found" ] || echo 'MISSING_SESSION ${id}' >> "$d/manifest.extra"`);
   });
 
   it('ends the manifest with END, after everything else', () => {

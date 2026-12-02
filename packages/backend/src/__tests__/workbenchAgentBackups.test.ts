@@ -76,7 +76,10 @@ describe('agent memory backups', () => {
       scripts.push(script);
       envs.push(opts?.env);
       let stdout = '';
-      if (script.includes('stat -c %s -- "$f"')) stdout = `${sourcePath}\n${reportedSize ?? source.length}\n`;
+      if (script.includes('stat -c %s -- "$f"')) {
+        stdout = `${sourcePath}\n${reportedSize ?? source.length}\n`;
+        if (script.includes('sha256sum "$f"')) stdout += `${digest(source)}\n`;
+      }
       else if (script.includes('git commit-tree')) stdout = 'a'.repeat(40);
       else if (script.includes('tail -c +')) {
         const [, offset, length] = /tail -c \+(\d+)[^\n]+head -c (\d+)/.exec(script)!;
@@ -438,6 +441,75 @@ describe('agent memory backups', () => {
     for (const query of queries) expect(query.toSQL().sql).not.toContain('"data"');
     expect(backupTotalsQuery('chat', SESSION).toSQL().sql).toContain('sum(');
     expect(testDb.db.select(CHAT_COLUMNS).from(chats).toSQL().sql).not.toContain('agent_backup');
+  });
+
+  describe('Antigravity snapshots', () => {
+    const snapshotPath = `/home/fleet/.cache/talyn/agent-backups/${SESSION}.tgz`;
+    beforeEach(async () => {
+      await updateChat('chat', { agent: 'antigravity' });
+      sourcePath = snapshotPath;
+      source = Buffer.from('snapshot one');
+    });
+    const removals = () => scripts.filter((script) => script === `rm -f -- ${snapshotPath}`);
+
+    it('packs the history and brain folder, less the -shm index, and reports a missing history', async () => {
+      const script = backupLocateScript((await getWorkbench('wb'))!, (await getChat('chat'))!);
+      expect(script).toContain('set -eo pipefail');
+      expect(script).toContain(`f="$HOME/.cache/talyn/agent-backups/${SESSION}.tgz"`);
+      expect(script).toContain(`for agy_file in "$agy_home/conversations/${SESSION}".*; do`);
+      expect(script).toContain('case "$agy_file" in *-shm) continue ;; esac');
+      expect(script).toContain(`"\${agy_home#/}/brain/${SESSION}"`);
+      expect(script).toContain('[ -n "$found" ] || exit 44');
+      expect(script).toContain('tar -C / -cf - --null -T "$list" | gzip -n > "$f.part"');
+      expect(script).toContain('sha256sum "$f" | cut -d " " -f 1');
+    });
+
+    it('stores a changed snapshot whole, skips an unchanged one, and removes it from the box', async () => {
+      await backupAgentSession('chat');
+      expect((await state()).backup).toMatchObject({ path: snapshotPath, byteLen: source.length, sha256: digest(source) });
+      await backupAgentSession('chat');
+      expect(ranges).toEqual([{ offset: 0, length: source.length }]);
+      // A database changes in place: a larger snapshot is not an append.
+      source = Buffer.from('snapshot two, longer');
+      await backupAgentSession('chat');
+      expect(ranges).toEqual([{ offset: 0, length: 12 }, { offset: 0, length: source.length }]);
+      expect(Buffer.concat((await rows()).map((row) => gunzipSync(row.data)))).toEqual(source);
+      expect((await rows()).every((row) => row.agent === 'antigravity')).toBe(true);
+      expect(removals()).toHaveLength(3);
+    });
+
+    it('removes the snapshot from the box when a chunk read fails', async () => {
+      const capture = vi.mocked(runtime.runCapture).getMockImplementation()!;
+      vi.mocked(runtime.runCapture).mockImplementation(async (...args) => args[1].includes('tail -c +')
+        ? { exitCode: 1, stdout: '', stderr: '', stdoutBytes: Buffer.alloc(0) }
+        : capture(...args));
+      await expect(backupAgentSession('chat')).rejects.toThrow('backup chunk');
+      expect(removals()).toHaveLength(1);
+    });
+
+    it('refuses a snapshot without a digest', async () => {
+      const capture = vi.mocked(runtime.runCapture).getMockImplementation()!;
+      vi.mocked(runtime.runCapture).mockImplementation(async (...args) => {
+        const result = await capture(...args);
+        if (!args[1].includes('sha256sum "$f"')) return result;
+        const stdout = result.stdout.split('\n').slice(0, 2).join('\n');
+        return { ...result, stdout, stdoutBytes: Buffer.from(stdout) };
+      });
+      await expect(backupAgentSession('chat')).rejects.toThrow('digest');
+      expect(await rows()).toHaveLength(0);
+    });
+
+    it('restores the snapshot by unpacking it at the root, and keeps the session ID', async () => {
+      await backupAgentSession('chat');
+      await recordRecoveredTranscript((await getWorkbench('wb'))!);
+      expect(Buffer.concat(restored)).toEqual(source);
+      expect((await getChat('chat'))?.agentSessionId).toBe(SESSION);
+      expect((await state()).pending).toBe(false);
+      expect((await listEvents('chat', 0, 10)).events[0].event.text).toContain(AGENT_MEMORY_RESTORED_NOTE);
+      const install = scripts.find((script) => script.includes('tar -xzf'))!;
+      expect(install).toMatch(/^set -e\ntar -xzf \/dev\/shm\/talyn-memory-[0-9a-f-]+\/session -C \/ --no-same-owner$/);
+      expect(scripts.some((script) => script.includes('\ncp '))).toBe(false);
+    });
   });
 
   it('finds Codex rollouts under CODEX_HOME and rejects invalid session IDs', async () => {

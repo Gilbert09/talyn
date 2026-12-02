@@ -468,6 +468,21 @@ describe('moving a session to a fresh sandbox', () => {
       expect(await store.getChat('chat-a')).toMatchObject({ agentSessionId: null });
     });
 
+    it.each([
+      ['carries', [] as string[], SESSION, false],
+      ['forgets', [`MISSING_SESSION ${SESSION}`], null, true],
+    ])('%s an Antigravity conversation', async (_name, extra, sessionId, lost) => {
+      await store.updateChat('chat-a', { agent: 'antigravity' });
+      replies.export = { stdout: manifest({ extra }) };
+      await move.moveWorkbenchToFreshSandbox(await row(), 'stale_golden');
+      const exported = fleet.execs.find((e) => kindOf(e.script) === 'export')!.script;
+      expect(exported).toContain(`for agy_file in "$agy_home/conversations/${SESSION}".*; do`);
+      expect(exported).toContain(`"\${agy_home#/}/brain/${SESSION}"`);
+      expect(await store.getChat('chat-a')).toMatchObject({ agentSessionId: sessionId });
+      const text = (await events()).find((e) => e.subtype === 'sandbox_moved')?.text ?? '';
+      expect(text.includes('the agent conversation could not be restored')).toBe(lost);
+    });
+
     it('says when it stopped scripts and terminals first', async () => {
       replies.stop = { stdout: '2' };
       await move.moveWorkbenchToFreshSandbox(await row(), 'stale_golden');

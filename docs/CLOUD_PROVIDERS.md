@@ -677,4 +677,6 @@ A completion claim prevents duplicate submissions. Maintenance deletes expired l
 
 A vendor switch moves the session to a new box with the target vendor and its egress policy.
 The move keeps the repository work and supplies a transcript recap.
-Antigravity does not yet support native conversation backups or uploaded instruction files.
+Antigravity does not yet support uploaded instruction files.
+A move and the agent memory backup carry the `agy` conversation: `~/.gemini/antigravity-cli/conversations/<id>.*` (not `-shm`) and `brain/<id>/`.
+The backup stores a full archive of these files when its digest changes, because SQLite history changes in place.
