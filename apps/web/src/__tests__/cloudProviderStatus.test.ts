@@ -101,6 +101,8 @@ describe('addableBoxAgent', () => {
     ['the missing agent is not connected', ['claude'], { connectedAgents: ['claude'] }, null],
     ['the missing agent needs sign-in', ['codex'], { connectedAgents: ['claude', 'codex'], reauthAgents: ['claude'] }, null],
     ['no provider loaded', ['codex'], undefined, null],
+    ['an Antigravity box', ['antigravity'], { connectedAgents: ['claude', 'codex', 'antigravity'] }, null],
+    ['an Antigravity box with only Codex connected', ['antigravity'], { connectedAgents: ['codex', 'antigravity'] }, null],
   ] as const)('%s', (_name, box, provider, expected) => {
     expect(addableBoxAgent(box, provider)).toBe(expected);
   });
