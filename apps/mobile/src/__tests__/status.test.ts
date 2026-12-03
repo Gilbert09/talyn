@@ -1,6 +1,6 @@
 import type { ContextAttentionReason, WorkbenchPullRequestSummary } from '@talyn/shared';
 
-import { PLAN_LABEL, PR_FAILED_LABEL, prNumberTone, prReview, prRowStatus, prStatus, sessionPr, sessionState, withPlanAttention, workbenchState,
+import { PLAN_LABEL, PR_FAILED_LABEL, prNumberTone, prReview, prRowStatus, prStatus, sessionPr, sessionState, stateLine, stateTone, withPlanAttention, workbenchState,
   type SessionState, type SessionStateKind } from '../lib/status';
 import { chat, pr, session } from './workflowFixtures';
 
@@ -23,7 +23,7 @@ describe('session state', () => {
     ['a merged PR', session({ pr: linked({ state: 'merged' }) }), 'merged'],
     ['a closed PR', session({ pr: linked({ state: 'closed' }) }), 'closed'],
     ['conflicts', session({ pr: linked({ mergeable: 'conflicting' }) }), 'pr_attention'],
-    ['failing checks', session({ pr: linked({ ciStatus: 'failure' }) }), 'pr_waiting'],
+    ['failing checks', session({ pr: linked({ ciStatus: 'failure' }) }), 'checks_failing'],
     ['a green PR', session({ pr: linked() }), 'ready_to_merge'],
     ['pending checks', session({ pr: linked({ ciStatus: 'pending' }) }), 'pr_waiting'],
     ['unknown mergeability', session({ pr: linked({ mergeable: 'unknown' }) }), 'pr_waiting'],
@@ -44,6 +44,39 @@ describe('session state', () => {
     expect(sessionPr(session({ pr: null }))).toBeNull();
   });
   it('shows no PR state for a thread', () => expect(workbenchState(session({ kind: 'thread', pr: linked() })).kind).toBe('idle'));
+});
+
+describe('row status line', () => {
+  it.each<[string, Parameters<typeof session>[0], string, string]>([
+    ['conflicts', { pr: linked({ mergeable: 'conflicting' }) }, 'Has conflicts', 'warning'],
+    ['failing checks', { pr: linked({ ciStatus: 'failure' }) }, 'Checks are failing', 'destructive'],
+    ['a green PR', { pr: linked() }, 'Ready to merge', 'success'],
+    ['pending checks', { pr: linked({ ciStatus: 'pending' }) }, 'Waiting on checks or review', 'muted'],
+    ['a merged PR', { pr: linked({ state: 'merged' }) }, 'Merged', 'merged'],
+    ['a closed PR', { pr: linked({ state: 'closed' }) }, 'Closed', 'destructive'],
+    ['a question', { chats: [chat({ status: 'awaiting_input' })] }, 'Waiting for your answer', 'information'],
+    ['a running chat', { chats: [chat({ status: 'running' })] }, 'Working', 'warning'],
+    ['a failed start', { status: 'error' }, 'Failed to start', 'destructive'],
+    ['provisioning', { status: 'provisioning' }, 'Starting', 'information'],
+    ['unshipped changes', { diffStat: { files: 2, additions: 3, deletions: 1 } as never }, 'Changes with no pull request yet', 'muted'],
+    ['nothing', {}, 'Idle', 'muted'],
+  ])('words and tone for %s', (_name, patch, line, tone) => {
+    const state = workbenchState(session(patch));
+    expect(stateLine(state)).toBe(line);
+    expect(stateTone(state.kind)).toBe(tone);
+  });
+  it.each<[SessionStateKind, string, string]>([
+    ['draft', 'Draft PR #7', 'Draft'],
+    ['waiting_ci', '#7: waiting for CI, then the agent continues', 'Waiting for CI, then the agent continues'],
+    ['background_job', 'Background job running', 'Background job running'],
+    ['wakeup', 'Wake-up scheduled', 'Wake-up scheduled'],
+    ['needs_reply', PLAN_LABEL, PLAN_LABEL],
+  ])('drops the PR number from %s', (kind, label, line) => expect(stateLine({ kind, label })).toBe(line));
+  it('never shows a PR number in the words', () => {
+    for (const patch of [{ pr: linked({ mergeable: 'conflicting' }) }, { pr: linked() }, { pr: linked({ ciStatus: 'failure' }) }, { pr: linked({ state: 'merged' }) }]) {
+      expect(stateLine(workbenchState(session(patch)))).not.toMatch(/#7/);
+    }
+  });
 });
 
 describe('session state with background work', () => {

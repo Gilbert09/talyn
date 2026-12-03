@@ -1,10 +1,10 @@
 import { SymbolView } from 'expo-symbols';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 
-import { prNumberTone, prReview, type PrIcon, type PrPillVariant, type SessionState } from '../lib/status';
+import { prNumberTone, prReview, stateLine, stateTone, type PrIcon, type PrPillVariant, type SessionState } from '../lib/status';
 import type { PRReviewDecision, PRState } from '@talyn/client/native';
-import { useTheme } from '../theme/tokens';
-import { Dot, Pill, PrNumber, type Symbol, type Tone } from './UI';
+import { mono, sans, type, useTheme } from '../theme/tokens';
+import { Dot, Pill, PrNumber, toneColor, type Symbol, type Tone } from './UI';
 
 export const PR_ICON: Record<Exclude<PrIcon, 'spinner'>, Symbol> = {
   check: { ios: 'checkmark.circle', android: 'check_circle' },
@@ -43,6 +43,7 @@ export function SessionStateIcon({ state }: { state: SessionState }) {
     case 'background_job': return icon(TIMER, c.success);
     case 'pr_opened': case 'pr_waiting': return icon(PR_OPEN, c.success);
     case 'pr_attention': return icon({ ios: 'exclamationmark.triangle', android: 'warning' }, c.warning);
+    case 'checks_failing': return icon(PR_ICON.failed, c.destructive);
     case 'ready_to_merge': return icon(PR_ICON.check, c.success);
     case 'draft': return icon(PR_DRAFT, c.muted);
     case 'merged': return icon(PR_ICON.merged, c.merged);
@@ -52,6 +53,21 @@ export function SessionStateIcon({ state }: { state: SessionState }) {
     case 'wakeup': return icon(TIMER, c.muted);
     default: return <View accessibilityLabel={state.label}><Dot color={c.muted} size={9} /></View>;
   }
+}
+
+/**
+ * The line under a row's title: the state in words, in the state's colour,
+ * then the PR number and, when given, where the work is. A state that asks
+ * for a look is a little bolder.
+ */
+export function StatusLine({ state, pr, place }: { state: SessionState; pr?: number | null; place?: string | null }) {
+  const c = useTheme();
+  const tone = stateTone(state.kind);
+  return <Text numberOfLines={1} style={[type.meta, { color: c.muted }]}>
+    <Text style={[sans(tone === 'muted' ? 400 : 500), { color: toneColor(c, tone as Tone) }]}>{stateLine(state)}</Text>
+    {pr ? <>{' · '}<Text style={[mono(400), { fontSize: 12 }]}>#{pr}</Text></> : null}
+    {place ? ` · ${place}` : null}
+  </Text>;
 }
 
 /** One compact PR status pill, from `prStatus` / `prRowStatus`. */

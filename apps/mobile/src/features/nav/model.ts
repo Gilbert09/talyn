@@ -1,7 +1,7 @@
 import type { ContextAttentionReason, Workbench, WorkbenchTranscriptMatch } from '@talyn/shared';
 import type { LegacyPanGesture } from 'react-native-gesture-handler';
 
-import { withPlanAttention, workbenchState, type SessionStateKind } from '../../lib/status';
+import { stateLine, withPlanAttention, workbenchState, type SessionState, type SessionStateKind } from '../../lib/status';
 import type { PullsTab } from '../prs/lists';
 import { compareWorkbenches, groupByRepository, workbenchTitle } from '../../workflow/model';
 
@@ -34,7 +34,8 @@ export type DrawerSection = 'needs' | 'threads' | 'sessions' | 'transcripts';
 export type DrawerEntry =
   | { type: 'heading'; key: string; section: DrawerSection; title: string }
   | { type: 'group'; key: string; repo: string; expanded: boolean; hidden: number; attention: boolean }
-  | { type: 'thread'; key: string; item: Workbench; expanded: boolean; childCount: number; running: number }
+  /** `sessions` holds the state of every session in the thread, in list order, for the row's summary. */
+  | { type: 'thread'; key: string; item: Workbench; expanded: boolean; childCount: number; running: number; sessions: SessionState[] }
   | { type: 'row'; key: string; item: Workbench; indent: boolean }
   | { type: 'notice'; key: string; text: string }
   /** A session or thread whose transcript holds the search, with the text around the match. */
@@ -82,7 +83,8 @@ export function drawerEntries({ sessions, threads, query: raw, collapsedGroups, 
     if (!own && !shown.length) continue;
     const expanded = searching || !collapsedThreads.has(thread.id);
     threadEntries.push({ type: 'thread', key: `thread:${thread.id}`, item: thread, expanded,
-      childCount: shown.length, running: children.filter(running).length });
+      childCount: shown.length, running: children.filter(running).length,
+      sessions: children.map((item) => withPlanAttention(workbenchState(item), reasons[item.id])) });
     if (expanded) for (const item of shown) threadEntries.push({ type: 'row', key: `child:${thread.id}:${item.id}`, item, indent: true });
   }
   if (threadEntries.length || (!searching && threads !== undefined)) {
@@ -131,6 +133,15 @@ export function withTranscriptMatches(entries: DrawerEntry[], matches: readonly 
       ...extra.map((match): DrawerEntry => ({ type: 'transcript', key: `transcript:${match.workbench.id}`, match }))];
   }
   return loading && !named ? [...rest, { type: 'notice', key: 'notice:transcripts', text: 'Searching transcripts…' }] : entries;
+}
+
+/** The sessions of a thread as words, for screen readers: "2 sessions: 1 Ready to merge, 1 Checks are failing." */
+export function sessionsSummary(states: readonly SessionState[]): string {
+  if (!states.length) return '';
+  const counts = new Map<string, number>();
+  for (const state of states) counts.set(stateLine(state), (counts.get(stateLine(state)) ?? 0) + 1);
+  const parts = [...counts].map(([line, count]) => `${count} ${line}`);
+  return `${states.length} ${states.length === 1 ? 'session' : 'sessions'}: ${parts.join(', ')}.`;
 }
 
 /** How many sessions and threads wait on the person. Drives the menu button's dot. */

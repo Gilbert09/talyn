@@ -2,7 +2,8 @@ import type { Workbench, WorkbenchTranscriptMatch } from '@talyn/shared';
 import { Gesture } from 'react-native-gesture-handler';
 
 import { activeTarget, badgeText, configureDrawerSwipe, DRAWER_SWIPE_VERTICAL_SLOP, drawerEntries, drawerWidth, matchesQuery, needsYou,
-  needsYouCount, normalizeQuery, toggled, withTranscriptMatches, type DrawerEntry, type DrawerInput } from '../features/nav/model';
+  needsYouCount, normalizeQuery, sessionsSummary, toggled, withTranscriptMatches, type DrawerEntry, type DrawerInput } from '../features/nav/model';
+import type { SessionState, SessionStateKind } from '../lib/status';
 import { chat, session, thread } from './workflowFixtures';
 
 const none = new Set<string>();
@@ -98,6 +99,20 @@ describe('drawer entries', () => {
     const queued = session({ id: 'queued', threadId: 'thread-one', chats: [chat({ queuedMessages: [{ id: 'q' }] as never })] });
     const entry = drawerEntries(input({ sessions: [busy, queued], threads: [thread()] })).find((item) => item.type === 'thread');
     expect(entry).toMatchObject({ running: 2, childCount: 2 });
+  });
+
+  it('carries the state of every session on a thread, with its plan, even when search hides some', () => {
+    const green = session({ id: 'green', title: 'Green', threadId: 'thread-one', pr: { number: 3, url: 'u', state: 'open', mergeable: 'mergeable', ciStatus: 'success' } as never });
+    const planned = session({ id: 'planned', title: 'Planned', threadId: 'thread-one' });
+    const entry = drawerEntries(input({ sessions: [green, planned], threads: [thread()], query: 'green', reasons: { planned: 'plan' } }))
+      .find((item) => item.type === 'thread');
+    expect(entry).toMatchObject({ childCount: 1 });
+    expect(entry?.type === 'thread' ? entry.sessions.map((state) => state.kind).sort() : null).toEqual(['needs_reply', 'ready_to_merge']);
+  });
+
+  it('gives a thread with no sessions an empty summary', () => {
+    const entry = drawerEntries(input({ threads: [thread()] })).find((item) => item.type === 'thread');
+    expect(entry).toMatchObject({ sessions: [] });
   });
 
   it('collapses a group and a thread, and marks a group that hides work that needs the person', () => {
@@ -208,4 +223,15 @@ describe('small helpers', () => {
     expect([...toggled(before, 'a')]).toEqual([]);
     expect([...before]).toEqual(['a']);
   });
+});
+
+describe('sessions summary', () => {
+  const state = (kind: SessionStateKind, label: string = kind): SessionState => ({ kind, label });
+  it.each<[string, SessionState[], string]>([
+    ['nothing', [], ''],
+    ['one session', [state('working', 'Working')], '1 session: 1 Working.'],
+    ['sessions in the same state', [state('merged'), state('merged')], '2 sessions: 2 Merged.'],
+    ['mixed states, in first-seen order', [state('ready_to_merge'), state('checks_failing'), state('ready_to_merge')],
+      '3 sessions: 2 Ready to merge, 1 Checks are failing.'],
+  ])('%s', (_name, states, text) => expect(sessionsSummary(states)).toBe(text));
 });
