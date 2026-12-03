@@ -536,13 +536,13 @@ async function runTurnLoopBody(
       await archiveIdleSession(fin.chat.workbenchId);
       await suspendIfOutOfBudget(fin.chat.workbenchId);
     }
-    if (fin && outcome.status === 'error') await captureTurnFailed(fin.chat, next.message, heldTurn, outcome);
     if (fin) {
       scheduleAgentBackup(chatId);
       // The time report and setup learning: in the background, never in the turn's way.
       scheduleTurnInsights(chatId, heldTurn);
       scheduleTurnUsage(chatId, heldTurn);
       const wb = await getWorkbench(fin.chat.workbenchId);
+      if (wb && outcome.status === 'error') captureTurnFailed(wb, fin.chat, next.message, heldTurn, outcome);
       if (wb?.sandboxId) await removeTurnLogs(wb, chatId, heldTurn);
     }
     void afterTurn(fin?.chat ?? null, outcome.succeeded);
@@ -560,32 +560,26 @@ async function runTurnLoopBody(
   }
 }
 
-/** `session_failed` for a turn that ended in `error`. Never fails the turn. */
-async function captureTurnFailed(chat: ChatRow, message: WorkbenchQueuedMessage, turn: number, outcome: TurnOutcome): Promise<void> {
-  try {
-    const wb = await getWorkbench(chat.workbenchId);
-    if (!wb) return;
-    const why = outcome.statusMessage ?? '';
-    const reason: WorkbenchFailureReason = outcome.credentialsUnavailable ? 'credentials'
-      : outcome.diskFull || outcome.agentSaysDiskFull ? 'disk_full'
-        : why && chatLimitAgent(chat, why) ? 'usage_limit'
-          : why && chatOutageAgent(chat, why) ? 'provider_outage'
-            : outcome.failure ?? 'agent_error';
-    captureWorkbenchFailed({
-      workspaceId: chat.workspaceId,
-      workbenchId: wb.id,
-      chatId: chat.id,
-      reason,
-      agent: chat.agent,
-      requestedModel: requestedTurnModel(message, chat, wb),
-      runtime: wb.runtime,
-      kind: wb.kind,
-      turn,
-      message: outcome.statusMessage,
-    });
-  } catch (err) {
-    console.warn(`[workbench] recording the failure of chat ${chat.id} turn ${turn} failed:`, err);
-  }
+/** `session_failed` for a turn that ended in `error`. */
+function captureTurnFailed(wb: WorkbenchRow, chat: ChatRow, message: WorkbenchQueuedMessage, turn: number, outcome: TurnOutcome): void {
+  const why = outcome.statusMessage ?? '';
+  const reason: WorkbenchFailureReason = outcome.credentialsUnavailable ? 'credentials'
+    : outcome.diskFull || outcome.agentSaysDiskFull ? 'disk_full'
+      : why && chatLimitAgent(chat, why) ? 'usage_limit'
+        : why && chatOutageAgent(chat, why) ? 'provider_outage'
+          : outcome.failure ?? 'agent_error';
+  captureWorkbenchFailed({
+    workspaceId: chat.workspaceId,
+    workbenchId: wb.id,
+    chatId: chat.id,
+    reason,
+    agent: chat.agent,
+    requestedModel: requestedTurnModel(message, chat, wb),
+    runtime: wb.runtime,
+    kind: wb.kind,
+    turn,
+    message: outcome.statusMessage,
+  });
 }
 
 /**
