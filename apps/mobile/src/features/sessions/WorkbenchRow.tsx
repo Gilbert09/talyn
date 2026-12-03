@@ -9,14 +9,23 @@ import { relativeTimeLabel, shortTime } from '../../lib/time';
 import { sessionRoute, threadRoute } from '../../navigation/routes';
 import { workbenchKind, workbenchTitle } from '../../workflow/model';
 
-/** One session or thread: state mark, title, PR number, and when it last changed. */
-export function WorkbenchRow({ item, now, divider = true, onLongPress }: { item: Workbench; now: number; divider?: boolean; onLongPress?(item: Workbench): void }) {
+/**
+ * One session or thread: state mark, title, PR number, and when it last changed.
+ * `details` adds the repository and state label under the title.
+ * `onPress` replaces the link, for a row that must close a sheet first.
+ */
+export function WorkbenchRow({ item, now, divider = true, details = false, onPress, onLongPress }: {
+  item: Workbench; now: number; divider?: boolean; details?: boolean; onPress?(item: Workbench): void; onLongPress?(item: Workbench): void;
+}) {
   const state = usePlanState(item.id, workbenchState(item));
   const title = workbenchTitle(item);
   const updated = relativeTimeLabel(item.updatedAt, now);
-  return <Row href={workbenchKind(item) === 'thread' ? threadRoute(item.id) : sessionRoute(item.id)} title={title} divider={divider}
+  const subtitle = details ? [item.repoFullName, state.label].filter(Boolean).join(' · ') : undefined;
+  return <Row href={onPress ? undefined : workbenchKind(item) === 'thread' ? threadRoute(item.id) : sessionRoute(item.id)}
+    onPress={onPress ? () => onPress(item) : undefined} title={title} subtitle={subtitle} divider={divider}
     onLongPress={onLongPress ? () => onLongPress(item) : undefined} longPressLabel={`Actions for ${title}`}
-    accessibilityLabel={[`${title}.`, `${state.label}.`, item.pr ? `Pull request ${item.pr.number}.` : '', updated ? `Updated ${updated}.` : '']
+    accessibilityLabel={[`${title}.`, details && item.repoFullName ? `${item.repoFullName}.` : '', `${state.label}.`,
+      item.pr ? `Pull request ${item.pr.number}.` : '', updated ? `Updated ${updated}.` : '']
       .filter(Boolean).join(' ')}
     leading={<SessionStateIcon state={state} />}
     trailing={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
