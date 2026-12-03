@@ -20,6 +20,7 @@ vi.mock('../stores/toast', () => ({ toast: { error: toastError, success: vi.fn()
 const { SessionPreviewLinks } = await import('../components/workbench/SessionPreviewLinks');
 const { useWorkspaceStore } = await import('../stores/workspace');
 const { useWorkbenchStore } = await import('../stores/workbenches');
+const { usePreviewStatusStore } = await import('../stores/previewStatus');
 
 const workbench = {
   id: 'wb1', repositoryId: 'r1', runtime: 'sandbox', status: 'ready', archivedAt: null,
@@ -45,6 +46,7 @@ describe('SessionPreviewLinks', () => {
     tab = { closed: false, opener: window, close: vi.fn(), location: { replace: vi.fn() }, document: document.implementation.createHTMLDocument() };
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
     setFeatures(true);
+    usePreviewStatusStore.setState({ ports: {}, picked: {}, runStarting: {} });
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -104,10 +106,38 @@ describe('SessionPreviewLinks', () => {
     expect(previewLink).not.toHaveBeenCalled();
   });
 
-  it('labels each port when there are several', async () => {
-    previewGet.mockResolvedValue({ target: 'sandbox', ports: [{ port: 3000, label: 'web' }, { port: 8000 }] });
+  it('shows one button for the main port and lists every port with its source in a menu', async () => {
+    previewGet.mockResolvedValue({
+      target: 'sandbox',
+      ports: [{ port: 3000, label: 'web', primary: true }, { port: 8000 }],
+      reasons: ['Found port 3000 in .talyn/settings.toml.', 'Found published port 8000 in compose.yml.'],
+      source: 'detected',
+    });
     render(<SessionPreviewLinks workbench={workbench} ops={ops()} />);
     expect(await screen.findByRole('button', { name: 'Open preview (web)' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open preview (8000)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open preview (8000)' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Choose a preview port (2 ports)' }), { key: 'Enter' });
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Found port 3000 in .talyn/settings.toml.'),
+      expect.stringContaining('Found published port 8000 in compose.yml.'),
+    ]);
+    expect(items[0].textContent).toContain('main');
+  });
+
+  it('opens a port from the menu and keeps it on the button', async () => {
+    useWorkbenchStore.setState({ scriptOutput: { wb1: { run: { running: true } } } } as never);
+    previewGet.mockResolvedValue({ target: 'sandbox', ports: [{ port: 3000, primary: true }, { port: 8000 }], reasons: [], source: 'file' });
+    render(<SessionPreviewLinks workbench={workbench} ops={ops()} />);
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Choose a preview port (2 ports)' }), { key: 'Enter' });
+    fireEvent.click(screen.getAllByRole('menuitem')[1]);
+    await waitFor(() => expect(previewLink).toHaveBeenCalledWith('wb1', 8000));
+    expect(await screen.findByRole('button', { name: 'Open preview (8000)' })).toBeTruthy();
+  });
+
+  it('shows no menu for one port', async () => {
+    render(<SessionPreviewLinks workbench={workbench} ops={ops()} />);
+    await screen.findByRole('button', { name: 'Open preview' });
+    expect(screen.queryByRole('button', { name: /Choose a preview port/ })).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { workbenchesOffered, type PreviewPort, type RepositoryPreviewResponse, type Workbench } from '@talyn/shared';
+import { DEFAULT_PREVIEW_PORT, workbenchesOffered, type PreviewPort, type RepositoryPreviewResponse, type Workbench } from '@talyn/shared';
 import { api } from '../lib/api';
 import { isArchivedWorkbench } from '../lib/workbenchActions';
 import { previewKey, usePreviewStatusStore } from '../stores/previewStatus';
@@ -7,7 +7,7 @@ import { useWorkbenchStore } from '../stores/workbenches';
 import { useWorkspaceStore } from '../stores/workspace';
 
 export type PreviewActivity = { status: 'idle' | 'starting' | 'running' | 'failed'; label: string };
-const DEFAULT_PORTS: PreviewPort[] = [{ port: 3000 }];
+const DEFAULT_PORTS: PreviewPort[] = [{ port: DEFAULT_PREVIEW_PORT }];
 
 export function usePreviewActivity(workbench: Workbench): PreviewActivity & {
   config: RepositoryPreviewResponse | null;

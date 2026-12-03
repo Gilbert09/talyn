@@ -243,7 +243,8 @@ export function detectPreview(input: { files: Record<string, string | null>; pat
           : /\b(?:next|react-scripts|nuxt|remix)\b/.test(command) ? 3000
           : /\bastro\b/.test(command) ? 4321
           : /\bsvelte-kit\b/.test(command) ? 5173 : null;
-        addPort(override ?? defaultPort, 'Found a development port in package.json.');
+        const port = override ?? defaultPort;
+        addPort(port, `Found port ${port} in the package.json dev script.`);
       }
     } catch {
       // An invalid package file supplies no ports.
@@ -260,7 +261,7 @@ export function detectPreview(input: { files: Record<string, string | null>; pat
   const web = procfile?.match(/^web:\s*(.+)$/m)?.[1];
   if (web) {
     const port = commandPort(web) ?? Number(web.match(/:(\d+)\b/)?.[1]);
-    addPort(port, 'Found a web port in Procfile.');
+    addPort(port, `Found port ${port} in the Procfile web process.`);
   }
   for (const path of ['mprocs.yaml', 'bin/mprocs.yaml']) {
     const source = files[path];
@@ -325,4 +326,36 @@ export interface EffectivePreview {
 export interface RepositoryPreviewResponse extends EffectivePreview {
   user: RepositoryPreviewChoice;
   detected: NonNullable<RepositorySettings['preview']>['detected'] | null;
+}
+
+/** The port a session previews when the repository names none: `TALYN_PORT`. */
+export const DEFAULT_PREVIEW_PORT = 3000;
+
+/** Says where a preview port came from, so a person can see why it is in the list. */
+export function previewPortSource(
+  config: Pick<EffectivePreview, 'ports' | 'reasons' | 'source'>,
+  port: number,
+): string {
+  if (!config.ports.some((item) => item.port === port)) return 'Talyn default port ($TALYN_PORT).';
+  if (config.source === 'user') return 'Set in the repository preview settings.';
+  if (config.source === 'file') return 'Set in .talyn/settings.toml.';
+  const pattern = new RegExp(`\\bport ${port}\\b`);
+  return (config.reasons ?? []).find((reason) => pattern.test(reason)) ?? 'Detected in the repository files.';
+}
+
+/**
+ * The port a one-click preview opens: the one that starts, then the one the
+ * person picked last, then a live one, then the primary one.
+ */
+export function focusPreviewPort(
+  ports: PreviewPort[],
+  phase: (port: number) => 'starting' | 'live' | null,
+  picked?: number | null,
+): PreviewPort | null {
+  const primary = ports.find((item) => item.primary) ?? ports[0] ?? null;
+  return ports.find((item) => phase(item.port) === 'starting')
+    ?? ports.find((item) => item.port === picked)
+    ?? (primary && phase(primary.port) === 'live' ? primary : undefined)
+    ?? ports.find((item) => phase(item.port) === 'live')
+    ?? primary;
 }

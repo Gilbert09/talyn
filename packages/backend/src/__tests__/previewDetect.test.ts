@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectPreview, PREVIEW_DETECT_PATHS } from '@talyn/shared';
+import { detectPreview, focusPreviewPort, PREVIEW_DETECT_PATHS, previewPortSource, type PreviewPort } from '@talyn/shared';
 
 type Input = Parameters<typeof detectPreview>[0];
 
@@ -126,5 +126,72 @@ describe('detectPreview', () => {
     expect(PREVIEW_DETECT_PATHS).toContain('.talyn/settings.toml');
     expect(PREVIEW_DETECT_PATHS).toContain('main.tf');
     expect(PREVIEW_DETECT_PATHS).toContain('bin/mprocs.yaml');
+  });
+});
+
+describe('previewPortSource', () => {
+  const detected = detect({
+    '.talyn/settings.toml': '[preview]\nports = [5001]',
+    'package.json': JSON.stringify({ scripts: { dev: 'next dev -p 3130' } }),
+    'docker-compose.yml': 'services:\n  web:\n    ports:\n      - "8080:80"',
+    Procfile: 'web: node server --port 4010',
+    'mprocs.yaml': 'web: npm run dev -- --port 4020',
+  });
+  const detectedConfig = { ports: detected.ports, reasons: detected.reasons, source: 'detected' as const };
+
+  it.each([
+    [5001, 'Found port 5001 in .talyn/settings.toml.'],
+    [3130, 'Found port 3130 in the package.json dev script.'],
+    [8080, 'Found published port 8080 in docker-compose.yml.'],
+    [4010, 'Found port 4010 in the Procfile web process.'],
+    [4020, 'Found port 4020 in mprocs.yaml.'],
+  ])('says detected port %i came from its file', (port, reason) => {
+    expect(previewPortSource(detectedConfig, port)).toBe(reason);
+  });
+
+  it.each([
+    ['user', 'Set in the repository preview settings.'],
+    ['file', 'Set in .talyn/settings.toml.'],
+  ] as const)('says a %s port is set by hand', (source, text) => {
+    expect(previewPortSource({ ports: [{ port: 3000 }], reasons: [], source }, 3000)).toBe(text);
+  });
+
+  it.each([
+    ['an old cached reason without the port', ['Found a development port in package.json.']],
+    ['no reasons', []],
+    ['a reason for a longer port number', ['Found port 30001 in mprocs.yaml.']],
+  ])('falls back to a general text for %s', (_name, reasons) => {
+    expect(previewPortSource({ ports: [{ port: 3000 }], reasons, source: 'detected' }, 3000)).toBe('Detected in the repository files.');
+  });
+
+  it.each([
+    ['no ports', []],
+    ['other ports', [{ port: 5001 }]],
+  ])('names the Talyn default port when the config has %s', (_name, ports) => {
+    expect(previewPortSource({ ports, reasons: [], source: 'none' }, 3000)).toBe('Talyn default port ($TALYN_PORT).');
+  });
+});
+
+describe('focusPreviewPort', () => {
+  const ports: PreviewPort[] = [{ port: 5001 }, { port: 3130, primary: true }, { port: 8080 }];
+  const phases = (map: Record<number, 'starting' | 'live'>) => (port: number) => map[port] ?? null;
+
+  it.each([
+    ['the primary port when nothing runs', {}, null, 3130],
+    ['a starting port first', { 8080: 'starting', 3130: 'live' }, 5001, 8080],
+    ['the port picked last', { 3130: 'live' }, 5001, 5001],
+    ['the live primary port over another live port', { 5001: 'live', 3130: 'live' }, null, 3130],
+    ['a live port over an idle primary port', { 8080: 'live' }, null, 8080],
+    ['the primary port when the picked port is not in the list', {}, 9999, 3130],
+  ] as const)('opens %s', (_name, map, picked, expected) => {
+    expect(focusPreviewPort(ports, phases(map), picked)?.port).toBe(expected);
+  });
+
+  it('opens the first port when none is primary', () => {
+    expect(focusPreviewPort([{ port: 4000 }, { port: 4001 }], () => null)?.port).toBe(4000);
+  });
+
+  it('returns null for no ports', () => {
+    expect(focusPreviewPort([], () => null)).toBeNull();
   });
 });

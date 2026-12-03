@@ -67,6 +67,10 @@ ports = [3000, { port = 6006, label = "Storybook" }]
 
 Ports must be from 1024 to 65535. The first port is the main one, unless you mark another with `primary = true`.
 
+With no `ports` list, Talyn finds ports in your repository files, for example the `dev` script in `package.json` and the published ports in a Compose file. It can find more than one port.
+
+The preview button in the session header opens one port. It opens the port that is starting, then the port you opened last, then the main port. When the repository has more than one port, the arrow next to the button shows a menu. The menu lists each port, its state and the file where Talyn found it. Select a port to start and open it. On mobile, the Preview sheet shows the same list.
+
 ### Coming from Conductor
 
 Talyn reads `conductor.json` and `.conductor/settings.toml` too, so a repository set up for Conductor works with no changes. If there is more than one file, Talyn uses the first that it can read, in this order: `.talyn/settings.toml`, `conductor.json`, `.conductor/settings.toml`. Each `TALYN_*` variable also has a `CONDUCTOR_*` name.
