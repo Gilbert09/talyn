@@ -204,7 +204,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
         </ScrollView>}
     </KeyboardAvoidingView>
     {item && !creation ? <>
-      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} background={background.data} readiness={readiness.data} onRetry={retry} retrying={retrying} />
+      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} background={background.data} readiness={readiness.data} onRetry={retry} retrying={retrying} sessions={childItems} />
       <SheetModal visible={view === 'changes'} onClose={close} title="Changes" full>
         {view === 'changes' ? <ChangesTab item={item} /> : null}
       </SheetModal>

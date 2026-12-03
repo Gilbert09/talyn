@@ -7,20 +7,21 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { useMobileRuntime, useNetwork } from '../../auth/AuthProvider';
 import { PrPill, PrStatusPill, SessionStateIcon } from '../../components/Status';
-import { AppText, Banner, ChipButton, Dot, Row, SheetModal, toneColor, type SheetAction, type Symbol, type Tone } from '../../components/UI';
+import { AppText, Banner, ChipButton, Dot, Row, SectionLabel, SheetModal, toneColor, type SheetAction, type Symbol, type Tone } from '../../components/UI';
 import { NativeText } from '../../components/Workflow';
 import { trackEvent } from '../../lib/analytics';
 import { showActionError } from '../../lib/errors';
 import { chatDetailsLine } from '../../lib/models';
 import { prRowStatus, workbenchState, type StateBackground } from '../../lib/status';
 import { longTime, relativeTimeLabel, useNow } from '../../lib/time';
-import { pullRequestRoute, threadRoute } from '../../navigation/routes';
+import { pullRequestRoute, sessionRoute, threadRoute } from '../../navigation/routes';
 import { useTheme } from '../../theme/tokens';
 import { workbenchKind, workbenchTitle } from '../../workflow/model';
 import { queueStateLabel } from '../prs/actions';
 import { CodeReviewSummary } from '../prs/CodeReviewSection';
 import { canRetry, isArchived, type SessionActionKind } from './actions';
 import { readinessProblem } from './model';
+import { WorkbenchRow } from './WorkbenchRow';
 import { canQueue, cycleActions, cycleDisabledReason, cycleLabel, diffTotals, type QuickAction, type QuickActionKind } from './quickActions';
 import { runPromptAction, sendCreatePullRequest } from './sessionPrActions';
 
@@ -236,10 +237,11 @@ export function HeaderTitle({ item, row, background, showRepository = false, onP
 
 /**
  * Shows the full session title, metadata, and related work.
+ * `sessions` lists the sessions that this thread or session started.
  */
-export function SessionDetailsSheet({ visible, onClose, item, row, background, readiness, onRetry, retrying }: {
+export function SessionDetailsSheet({ visible, onClose, item, row, background, readiness, onRetry, retrying, sessions }: {
   visible: boolean; onClose(): void; item: Workbench; row: PRRow | null; background?: StateBackground | null; readiness?: WorkbenchReadiness;
-  onRetry(): void; retrying: boolean;
+  onRetry(): void; retrying: boolean; sessions?: Workbench[];
 }) {
   const { workflow } = useMobileRuntime();
   const offline = useNetwork() === 'offline';
@@ -290,6 +292,11 @@ export function SessionDetailsSheet({ visible, onClose, item, row, background, r
       {automation ? <Row divider={false} chevron title={`${automation.label} automation`} subtitle="Started this session"
         accessibilityLabel={`Open the ${automation.label} automation that started this session`}
         onPress={() => go({ pathname: '/integrations/[kind]/[id]', params: { kind: automation.kind, id: automation.id } })} /> : null}
+      {sessions?.length ? <View>
+        <SectionLabel title={`${kind === 'thread' ? 'Sessions' : 'Sessions started'} (${sessions.length})`} />
+        {sessions.map((child, index) => <WorkbenchRow key={child.id} item={child} now={now} details divider={index < sessions.length - 1}
+          onPress={() => go(workbenchKind(child) === 'thread' ? threadRoute(child.id) : sessionRoute(child.id))} />)}
+      </View> : null}
     </ScrollView>
   </SheetModal>;
 }

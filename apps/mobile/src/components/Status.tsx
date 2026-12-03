@@ -57,14 +57,16 @@ export function SessionStateIcon({ state }: { state: SessionState }) {
 
 /**
  * The line under a row's title: the state in words, in the state's colour,
- * then the PR number. A state that asks for a look is a little bolder.
+ * then the PR number and, when given, where the work is. A state that asks
+ * for a look is a little bolder.
  */
-export function StatusLine({ state, pr }: { state: SessionState; pr?: number | null }) {
+export function StatusLine({ state, pr, place }: { state: SessionState; pr?: number | null; place?: string | null }) {
   const c = useTheme();
   const tone = stateTone(state.kind);
   return <Text numberOfLines={1} style={[type.meta, { color: c.muted }]}>
     <Text style={[sans(tone === 'muted' ? 400 : 500), { color: toneColor(c, tone as Tone) }]}>{stateLine(state)}</Text>
     {pr ? <>{' · '}<Text style={[mono(400), { fontSize: 12 }]}>#{pr}</Text></> : null}
+    {place ? ` · ${place}` : null}
   </Text>;
 }
 
