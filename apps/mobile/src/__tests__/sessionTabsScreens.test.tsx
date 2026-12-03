@@ -382,6 +382,30 @@ describe('mobile session header', () => {
     expect(screen.queryByRole('button', { name: /^Pull request|^Changes:/ })).toBeNull();
     expect(screen.queryByLabelText('Quick actions')).toBeNull();
   });
+  it('lists the child sessions in the thread details sheet and opens one', async () => {
+    mockParams = { id: 'thread-one' };
+    mockActive.api.workbenches.get.mockResolvedValue(thread());
+    mockActive.api.workbenches.threadSessions.mockResolvedValue([
+      session({ id: 'child-one', threadId: 'thread-one', title: 'Fix the loader', pr: { number: 7, state: 'merged' } as Workbench['pr'] }),
+      session({ id: 'child-two', threadId: 'thread-one', title: 'Update the dashboard', repoFullName: 'example/admin' }),
+    ]);
+    await render(<WorkbenchDetailScreen kind="thread" />);
+    await fireEvent.press(await screen.findByRole('header', { name: /^Planning work\./ }));
+    expect(await screen.findByRole('header', { name: 'Thread details' })).toBeVisible();
+    expect(await screen.findByRole('header', { name: 'Sessions (2)' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Fix the loader\. example\/project\. .*Pull request 7\./ })).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: /^Update the dashboard\. example\/admin\./ }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/sessions/[id]', params: { id: 'child-two' } });
+  });
+  it('shows no sessions section in the thread details sheet without child sessions', async () => {
+    mockParams = { id: 'thread-one' };
+    mockActive.api.workbenches.get.mockResolvedValue(thread());
+    mockActive.api.workbenches.threadSessions.mockResolvedValue([]);
+    await render(<WorkbenchDetailScreen kind="thread" />);
+    await fireEvent.press(await screen.findByRole('header', { name: /^Planning work\./ }));
+    expect(await screen.findByRole('header', { name: 'Thread details' })).toBeVisible();
+    expect(screen.queryByRole('header', { name: /^Sessions/ })).toBeNull();
+  });
   it('hides the action row when there is nothing to do', async () => {
     mockActive.api.workbenches.get.mockResolvedValue(noPr({ diffStat: null }));
     await render(<WorkbenchDetailScreen kind="session" />);
