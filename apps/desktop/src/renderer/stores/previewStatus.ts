@@ -7,6 +7,9 @@ interface PreviewStatusState {
   /** Keyed `${workbenchId}:${port}`. */
   ports: Record<string, PreviewPortState>;
   runStarting: Record<string, boolean>;
+  /** The port the person opened last, per workbench. The one-click preview opens it. */
+  picked: Record<string, number>;
+  pick: (workbenchId: string, port: number) => void;
   setRunStarting: (workbenchId: string, starting: boolean) => void;
   set: (workbenchId: string, port: number, state: PreviewPortState | null) => void;
   clearWorkbench: (workbenchId: string) => void;
@@ -17,6 +20,8 @@ export const previewKey = (workbenchId: string, port: number) => `${workbenchId}
 export const usePreviewStatusStore = create<PreviewStatusState>((set) => ({
   ports: {},
   runStarting: {},
+  picked: {},
+  pick: (workbenchId, port) => set((s) => (s.picked[workbenchId] === port ? s : { picked: { ...s.picked, [workbenchId]: port } })),
   setRunStarting: (workbenchId, starting) => set((s) => ({
     runStarting: { ...s.runStarting, [workbenchId]: starting },
   })),

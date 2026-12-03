@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { workbenchesOffered, type PreviewPort, type RepositoryPreviewResponse, type Workbench } from '@talyn/shared';
+import { DEFAULT_PREVIEW_PORT, workbenchesOffered, type PreviewPort, type RepositoryPreviewResponse, type Workbench } from '@talyn/shared';
 import { api, ApiError, API_BASE_URL, getAccessToken } from '../lib/api';
 import { openExternal } from '../lib/openExternal';
 import { getWorkbenchBridge } from '../lib/workbenchBridge';
@@ -11,8 +11,7 @@ import { useWorkbenchStore } from '../stores/workbenches';
 import { usePreviewStatusStore, previewKey, type PreviewPortState } from '../stores/previewStatus';
 import { useWorkspaceStore } from '../stores/workspace';
 
-// The backend sets TALYN_PORT to 3000. It does not export SANDBOX_PORT_BASE.
-const DEFAULT_PORTS: PreviewPort[] = [{ port: 3000 }];
+const DEFAULT_PORTS: PreviewPort[] = [{ port: DEFAULT_PREVIEW_PORT }];
 const NO_PORTS: PreviewPort[] = [];
 const PROBE_EVERY_MS = 1500;
 /** A first run installs dependencies before the dev server starts. */
@@ -107,6 +106,7 @@ export function useSessionPreview(workbench: Workbench) {
     opening.current = true;
     setBusy(true);
     const statuses = usePreviewStatusStore.getState();
+    statuses.pick(workbench.id, port);
     try {
       if (!(await getAccessToken())) throw new Error('Sign in to open the preview.');
       if (statuses.ports[previewKey(workbench.id, port)] !== 'live') {

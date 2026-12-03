@@ -1,5 +1,5 @@
 import { ApiError } from '@talyn/client/native';
-import type { PreviewPort, Workbench } from '@talyn/shared';
+import { previewPortSource, type EffectivePreview, type PreviewPort, type Workbench } from '@talyn/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
 
@@ -12,7 +12,12 @@ const PROBE_INTERVAL_MS = 1500;
 const STOPPED_GRACE_MS = 10_000;
 const START_TIMEOUT_MS = 10 * 60_000;
 
-export function PreviewSheet({ item, ports, onClose }: { item: Workbench; ports: PreviewPort[]; onClose(): void }) {
+export function PreviewSheet({ item, ports, config, onClose }: {
+  item: Workbench;
+  ports: PreviewPort[];
+  config?: Pick<EffectivePreview, 'ports' | 'reasons' | 'source'> | null;
+  onClose(): void;
+}) {
   const { workflow } = useMobileRuntime();
   const api = workflow.api.workbenches;
   const offline = useNetwork() === 'offline';
@@ -91,13 +96,28 @@ export function PreviewSheet({ item, ports, onClose }: { item: Workbench; ports:
   return <SheetModal visible title="Preview" onClose={close}>
     <ScrollView contentContainerStyle={workflowStyles.content}>
       {offline ? <Banner message="Connect to the internet to open a preview." /> : null}
-      {ports.map(({ port, label }) => <Row key={port}
+      {ports.map(({ port, label, primary }) => <Row key={port}
         title={label ?? `Port ${port}`}
-        subtitle={opening === port ? 'Waiting for the app to start…' : label ? `Port ${port}` : undefined}
+        subtitle={opening === port ? 'Waiting for the app to start…' : portSubtitle(port, label, primary, ports.length, config)}
         trailing={opening === port ? <Spinner /> : undefined}
         chevron={opening !== port}
         disabled={offline || opening !== null}
         onPress={() => { void open(port); }} />)}
     </ScrollView>
   </SheetModal>;
+}
+
+function portSubtitle(
+  port: number,
+  label: string | undefined,
+  primary: boolean | undefined,
+  count: number,
+  config: Pick<EffectivePreview, 'ports' | 'reasons' | 'source'> | null | undefined,
+): string | undefined {
+  const parts = [
+    label ? `Port ${port}` : null,
+    primary && count > 1 ? 'Main' : null,
+    config && count > 1 ? previewPortSource(config, port) : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
 }

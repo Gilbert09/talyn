@@ -1,5 +1,5 @@
 import type { PRRow } from '@talyn/client/native';
-import { fleetAgentLabel, workbenchesOffered, type RepositoryPreviewResponse, type Workbench, type WorkbenchCreation, type WorkbenchReadiness } from '@talyn/shared';
+import { DEFAULT_PREVIEW_PORT, fleetAgentLabel, workbenchesOffered, type RepositoryPreviewResponse, type Workbench, type WorkbenchCreation, type WorkbenchReadiness } from '@talyn/shared';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { useContext, useEffect, useState } from 'react';
@@ -83,7 +83,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
     && features?.previewLinks === true && workbenchesOffered(features) ? item.repositoryId ?? '' : '';
   const { data: preview } = useResource<RepositoryPreviewResponse>('repositoryPreview', previewRepo, Boolean(previewRepo), true);
   const previewPorts = preview && preview.target !== 'off' && preview.target !== 'coder'
-    ? preview.ports.length ? preview.ports : [{ port: 3000 }]
+    ? preview.ports.length ? preview.ports : [{ port: DEFAULT_PREVIEW_PORT }]
     : null;
   const prId = kind === 'session' ? item?.pullRequestId ?? '' : '';
   const prState = useResource<PrDetail>('pr', prId, Boolean(prId));
@@ -211,7 +211,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
       <SheetModal visible={view === 'jobs'} onClose={close} title="Background jobs" full>
         {view === 'jobs' ? <JobsTab workbenchId={item.id} background={background} /> : null}
       </SheetModal>
-      {view === 'preview' && previewPorts ? <PreviewSheet key={item.id} item={item} ports={previewPorts} onClose={close} /> : null}
+      {view === 'preview' && previewPorts ? <PreviewSheet key={item.id} item={item} ports={previewPorts} config={preview} onClose={close} /> : null}
       <PullRequestSheet item={item} visible={view === 'pr'} onClose={close} onSent={(message) => { close(); menu.toast(message); }} />
     </> : null}
     {menu.elements}

@@ -1,15 +1,22 @@
 import { useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
-import type { Workbench } from '@talyn/shared';
+import { ChevronDown, Loader2 } from 'lucide-react';
+import { focusPreviewPort, previewPortSource, type Workbench } from '@talyn/shared';
 import { api } from '../../lib/api';
 import { previewPortAnswers } from '../../lib/previewProbe';
 import type { WorkbenchOps } from '../../lib/workbenchOps';
 import { toast } from '../../stores/toast';
 import { useWorkbenchStore } from '../../stores/workbenches';
-import { usePreviewStatusStore } from '../../stores/previewStatus';
-import { usePreviewActivity } from '../../hooks/usePreviewActivity';
+import { previewKey, usePreviewStatusStore } from '../../stores/previewStatus';
+import { usePreviewActivity, type PreviewActivity } from '../../hooks/usePreviewActivity';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu';
 
-// The backend sets TALYN_PORT to 3000.
 const PROBE_EVERY_MS = 1500;
 /** A first run installs dependencies before the dev server starts. */
 const START_TIMEOUT_MS = 10 * 60_000;
@@ -45,13 +52,17 @@ function showWaiting(tab: Window, port: number): void {
 }
 
 /**
- * "Open preview" buttons for a sandbox session: one per port. The web app has
+ * The "Open preview" button for a sandbox session. It opens one port: the one
+ * that starts, the one the person opened last, or the main one. With more than
+ * one port, a menu lists every port with its state and its source. The web app has
  * no local forward, so each opens the port on its hosted preview host
  * (`POST /workbenches/:id/ports/:port/ticket`). Hidden when the deployment has
  * no preview domain. Coder previews are desktop only.
  */
 export function SessionPreviewLinks({ workbench, ops }: { workbench: Workbench; ops: WorkbenchOps }) {
   const { config, ports, portStatus } = usePreviewActivity(workbench);
+  const statusMap = usePreviewStatusStore((s) => s.ports);
+  const picked = usePreviewStatusStore((s) => s.picked[workbench.id] ?? null);
   const busy = useRef(false);
   const [opening, setOpening] = useState(false);
   if (!config || config.target === 'coder' || config.target === 'off') return null;
@@ -67,6 +78,7 @@ export function SessionPreviewLinks({ workbench, ops }: { workbench: Workbench; 
     tab.opener = null;
     busy.current = true;
     setOpening(true);
+    usePreviewStatusStore.getState().pick(workbench.id, port);
     usePreviewStatusStore.getState().set(workbench.id, port, 'starting');
     try {
       if (!runScriptRunning(workbench.id)) {
@@ -91,24 +103,89 @@ export function SessionPreviewLinks({ workbench, ops }: { workbench: Workbench; 
     }
   };
 
-  return <>{ports.map(({ port, label }) => (
-    <button
-      key={port}
-      type="button"
-      className="inline-flex !max-w-[15rem] shrink-0 items-center gap-1.5 rounded border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent disabled:opacity-50"
-      disabled={opening || Boolean(ops.unavailable)}
-      onClick={() => void open(port)}
-      data-attr="session-preview-link"
-      title={portStatus(port).label}
-    >
-      {portStatus(port).status === 'starting' && <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />}
-      {portStatus(port).status === 'running' && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
-      {portStatus(port).status === 'failed' && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />}
-      <span className="truncate">
-        {portStatus(port).status === 'starting' ? `Starting port ${port}…`
-          : portStatus(port).status === 'failed' ? `Preview failed :${port}`
-            : `Open preview${ports.length > 1 || label ? ` (${label ?? port})` : ''}`}
-      </span>
-    </button>
-  ))}</>;
+  const focus = focusPreviewPort(ports, (port) => statusMap[previewKey(workbench.id, port)] ?? null, picked);
+  if (!focus) return null;
+  const { port, label } = focus;
+  const status = portStatus(port);
+  const others = ports.filter((item) => item.port !== port);
+  const otherLive = others.some((item) => portStatus(item.port).status === 'running');
+  return (
+    <span className="inline-flex shrink-0 items-stretch" data-attr="session-preview">
+      <button
+        type="button"
+        className={`inline-flex !max-w-[15rem] shrink-0 items-center gap-1.5 border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent disabled:opacity-50 ${others.length ? 'rounded-l' : 'rounded'}`}
+        disabled={opening || Boolean(ops.unavailable)}
+        onClick={() => void open(port)}
+        data-attr="session-preview-link"
+        title={`${status.label}. ${previewPortSource(config, port)}`}
+      >
+        <StatusDot status={status.status} />
+        <span className="truncate">
+          {status.status === 'starting' ? `Starting port ${port}…`
+            : status.status === 'failed' ? `Preview failed :${port}`
+              : `Open preview${others.length || label ? ` (${label ?? port})` : ''}`}
+        </span>
+      </button>
+      {others.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="relative inline-flex shrink-0 items-center gap-0.5 rounded-r border border-l-0 bg-background px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+              disabled={Boolean(ops.unavailable)}
+              data-attr="session-preview-ports"
+              title={`This repository has ${ports.length} preview ports. Choose one.`}
+              aria-label={`Choose a preview port (${ports.length} ports)`}
+            >
+              <span className="tabular-nums">{ports.length}</span>
+              <ChevronDown className="h-3 w-3" aria-hidden />
+              {otherLive && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-72">
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Preview ports. Each port is a separate app in the sandbox.
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {ports.map((item) => {
+              const itemStatus = portStatus(item.port).status;
+              return (
+                <DropdownMenuItem
+                  key={item.port}
+                  disabled={opening}
+                  onSelect={() => void open(item.port)}
+                  data-attr="session-preview-port"
+                  className="items-start gap-2"
+                >
+                  <span className="mt-1 flex w-3 shrink-0 justify-center"><StatusDot status={itemStatus} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate font-medium">{item.label ?? `Port ${item.port}`}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">:{item.port}</span>
+                      {item.primary && <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">main</span>}
+                      <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+                        {itemStatus === 'running' ? 'Running' : itemStatus === 'starting' ? 'Starting…' : itemStatus === 'failed' ? 'Failed' : 'Open'}
+                      </span>
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">{previewPortSource(config, item.port)}</span>
+                  </span>
+                </DropdownMenuItem>
+              );
+            })}
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+              To change the ports, set [preview] ports in .talyn/settings.toml.
+            </DropdownMenuLabel>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </span>
+  );
+}
+
+function StatusDot({ status }: { status: PreviewActivity['status'] }) {
+  if (status === 'starting') return <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />;
+  if (status === 'running') return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />;
+  if (status === 'failed') return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />;
+  return null;
 }
