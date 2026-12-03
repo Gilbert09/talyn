@@ -8,9 +8,9 @@ import Reanimated, { Easing, FadeIn, FadeInRight, FadeOut, FadeOutRight, LayoutA
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SessionStateIcon } from '../../components/Status';
-import { AppText, IconButton, Row, Spinner } from '../../components/UI';
-import { workbenchState } from '../../lib/status';
-import { useNow } from '../../lib/time';
+import { AppText, IconButton, Row, Spinner, toneColor } from '../../components/UI';
+import { stateLine, stateTone, workbenchState, type SessionState } from '../../lib/status';
+import { shortTime, useNow } from '../../lib/time';
 import { HOME, newWorkRoute, sessionRoute, threadRoute } from '../../navigation/routes';
 import { radius, sans, type, useTheme } from '../../theme/tokens';
 import { workbenchKind, workbenchTitle } from '../../workflow/model';
@@ -23,7 +23,7 @@ import { GroupHeader, Heading } from './DrawerParts';
 import { SessionStarters } from './SessionStarters';
 import { SpaceDrawerList } from './SpaceDrawer';
 import { useDrawerWork, usePlanState, useTranscriptMatches } from './data';
-import { activeTarget, drawerEntries, toggled, withTranscriptMatches, type DrawerEntry } from './model';
+import { activeTarget, drawerEntries, sessionsSummary, toggled, withTranscriptMatches, type DrawerEntry } from './model';
 import { usePullToSearch } from './pullToSearch';
 
 const LIST_LINKS = new Set(['/sessions', '/threads']);
@@ -73,9 +73,9 @@ export function NavDrawer({ close }: { close(): void }) {
           onPress={() => go(newWorkRoute('thread'))} /> : undefined} />;
       case 'group': return <GroupHeader repo={item.repo} expanded={item.expanded} hidden={item.hidden} attention={item.attention}
         onToggle={() => setCollapsedGroups((set) => toggled(set, item.repo))} />;
-      case 'thread': return <ThreadRow item={item.item} expanded={item.expanded} childCount={item.childCount} running={item.running}
-        onToggle={() => setCollapsedThreads((set) => toggled(set, item.item.id))} onLongPress={menu.open} />;
-      case 'row': return <View style={item.indent ? styles.indent : undefined}>
+      case 'thread': return <ThreadRow item={item.item} now={now} expanded={item.expanded} childCount={item.childCount} running={item.running}
+        sessions={item.sessions} onToggle={() => setCollapsedThreads((set) => toggled(set, item.item.id))} onLongPress={menu.open} />;
+      case 'row': return <View style={item.indent ? [styles.indent, { borderLeftColor: c.border }] : undefined}>
         <WorkbenchRow item={item.item} now={now} divider={false} onLongPress={menu.open} />
       </View>;
       case 'transcript': return <TranscriptMatchRow match={item.match} />;
@@ -185,24 +185,61 @@ function TranscriptMatchRow({ match }: { match: WorkbenchTranscriptMatch }) {
   </Row>;
 }
 
-/** A thread with how many of its sessions run, and a toggle for its sessions. */
-function ThreadRow({ item, expanded, childCount, running, onToggle, onLongPress }: {
-  item: Workbench; expanded: boolean; childCount: number; running: number; onToggle(): void; onLongPress(item: Workbench): void;
+/** Up to this many dots stand for a thread's sessions. More show as a count. */
+const MAX_SESSION_DOTS = 8;
+
+/** One dot per session of a thread, in the colour of its state. */
+function SessionDots({ states }: { states: readonly SessionState[] }) {
+  const c = useTheme();
+  const extra = states.length - MAX_SESSION_DOTS;
+  return <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    {states.slice(0, MAX_SESSION_DOTS).map((state, index) =>
+      <View key={index} style={[styles.dot, { backgroundColor: toneColor(c, stateTone(state.kind)) }]} />)}
+    {extra > 0 ? <Text style={[type.caption, { color: c.muted }]}>+{extra}</Text> : null}
+  </View>;
+}
+
+/**
+ * A thread: its state in words, a dot for each of its sessions, when it last
+ * changed, and a toggle for its sessions. An idle thread with sessions lets
+ * the dots speak for it.
+ */
+function ThreadRow({ item, now, expanded, childCount, running, sessions, onToggle, onLongPress }: {
+  item: Workbench; now: number; expanded: boolean; childCount: number; running: number; sessions: readonly SessionState[];
+  onToggle(): void; onLongPress(item: Workbench): void;
 }) {
   const c = useTheme();
   const router = useRouter();
   const [pressed, setPressed] = useState(false);
   const title = workbenchTitle(item);
   const state = usePlanState(item.id, workbenchState(item));
+  const tone = stateTone(state.kind);
+  const quiet = state.kind === 'idle' && sessions.length > 0;
+  const time = shortTime(item.updatedAt, now);
+  const muted = [type.meta, { color: c.muted }];
   return <View style={[styles.threadRow, { backgroundColor: pressed ? c.surface : 'transparent' }]}>
-    <Pressable accessibilityRole="link" accessibilityLabel={[`${title}.`, `${state.label}.`, running ? `${running} running.` : ''].filter(Boolean).join(' ')}
+    <Pressable accessibilityRole="link"
+      accessibilityLabel={[`${title}.`, `${state.label}.`, running ? `${running} running.` : '', sessionsSummary(sessions)].filter(Boolean).join(' ')}
       accessibilityActions={[{ name: 'longpress', label: `Actions for ${title}` }]}
       onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'longpress') onLongPress(item); }}
       onPress={() => router.push(threadRoute(item.id))} onLongPress={() => onLongPress(item)}
       onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} style={styles.threadMain}>
       <View style={styles.threadIcon}><SessionStateIcon state={state} /></View>
-      <Text numberOfLines={1} style={[type.rowTitle, { color: c.text, flex: 1 }]}>{title}</Text>
-      {running ? <AppText variant="meta" tone="muted">{running} running</AppText> : null}
+      <View style={styles.threadText}>
+        <View style={styles.threadLine}>
+          <Text numberOfLines={1} style={[type.rowTitle, { color: c.text, flex: 1 }]}>{title}</Text>
+          {time ? <Text style={[...muted, styles.time]}>{time}</Text> : null}
+        </View>
+        <View style={styles.threadLine}>
+          {quiet ? null : <Text numberOfLines={1} style={[type.meta, sans(tone === 'muted' ? 400 : 500), { color: toneColor(c, tone), flexShrink: 1 }]}>
+            {stateLine(state)}</Text>}
+          {sessions.length ? <>
+            {quiet ? null : <Text style={muted}>·</Text>}
+            <SessionDots states={sessions} />
+            <Text numberOfLines={1} style={muted}>{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}</Text>
+          </> : null}
+        </View>
+      </View>
     </Pressable>
     {childCount ? <Pressable accessibilityRole="button" accessibilityLabel={expanded ? `Hide sessions of ${title}` : `Show sessions of ${title}`}
       accessibilityState={{ expanded }} hitSlop={8} onPress={onToggle} style={styles.threadToggle}>
@@ -221,11 +258,17 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10 },
   searchInput: { flex: 1, paddingVertical: 8 },
   list: { paddingHorizontal: 12, paddingBottom: NEW_SESSION_CLEARANCE },
-  indent: { paddingLeft: 18 },
+  // The tree line runs under the thread's state mark, so its sessions read as part of it.
+  indent: { marginLeft: 11, paddingLeft: 7, borderLeftWidth: 1.5 },
   notice: { paddingHorizontal: 6, paddingVertical: 8 },
   loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: 16 },
   threadRow: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, minHeight: 44 },
-  threadMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 4 },
-  threadIcon: { width: 16, alignItems: 'center' },
+  threadMain: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 8, paddingLeft: 4, paddingRight: 4 },
+  threadIcon: { width: 16, minHeight: 21, alignItems: 'center', justifyContent: 'center' },
+  threadText: { flex: 1, gap: 1 },
+  threadLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  time: { fontVariant: ['tabular-nums'] },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
   threadToggle: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
 });

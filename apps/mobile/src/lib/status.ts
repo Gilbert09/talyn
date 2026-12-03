@@ -20,7 +20,7 @@ export type StatusTone = 'success' | 'warning' | 'destructive' | 'information' |
 // ---------------------------------------------------------------------------
 
 export type SessionStateKind = 'failed' | 'starting' | 'working' | 'needs_reply' | 'background_job' | 'pr_opened' | 'pr_attention'
-  | 'ready_to_merge' | 'pr_waiting' | 'draft' | 'merged' | 'closed' | 'unshipped' | 'waiting_ci' | 'wakeup' | 'idle';
+  | 'checks_failing' | 'ready_to_merge' | 'pr_waiting' | 'draft' | 'merged' | 'closed' | 'unshipped' | 'waiting_ci' | 'wakeup' | 'idle';
 export const PLAN_LABEL = 'A plan waits for your approval';
 export const PR_FAILED_LABEL = 'Could not open the pull request';
 export interface SessionState { kind: SessionStateKind; label: string }
@@ -74,7 +74,7 @@ export function sessionState(workbench: StateWorkbench, chats: StateChat[], pr: 
       pr: prSummaryToNextActionPr({ state: pr.state, mergeable: pr.summary.mergeable ?? undefined, ciStatus: pr.summary.ciStatus ?? undefined }),
     });
     if (next === 'resolve_conflicts') return { kind: 'pr_attention', label: `#${pr.number} has conflicts` };
-    if (next === 'fix_checks') return { kind: 'pr_waiting', label: `#${pr.number} open, checks are failing` };
+    if (next === 'fix_checks') return { kind: 'checks_failing', label: `#${pr.number} open, checks are failing` };
     if (next === 'merge') return { kind: 'ready_to_merge', label: `#${pr.number} is ready to merge` };
     return { kind: 'pr_waiting', label: `#${pr.number} open, waiting on checks or review` };
   }
@@ -99,6 +99,33 @@ export function withPlanAttention(state: SessionState, reason: ContextAttentionR
 
 export function workbenchState(item: Workbench, row?: PRRow | null, background?: StateBackground | null): SessionState {
   return sessionState(item, item.chats ?? [], sessionPr(item, row), background);
+}
+
+/** The colour of a state's words. States that ask for a look get a colour; the others stay muted. */
+export function stateTone(kind: SessionStateKind): StatusTone {
+  switch (kind) {
+    case 'failed': case 'closed': case 'checks_failing': return 'destructive';
+    case 'working': case 'pr_attention': return 'warning';
+    case 'starting': case 'needs_reply': case 'waiting_ci': return 'information';
+    case 'ready_to_merge': return 'success';
+    case 'merged': return 'merged';
+    default: return 'muted';
+  }
+}
+
+/** The state in a few words, without the PR number, for a row that shows the number apart. */
+export function stateLine(state: SessionState): string {
+  switch (state.kind) {
+    case 'merged': return 'Merged';
+    case 'closed': return 'Closed';
+    case 'draft': return 'Draft';
+    case 'pr_attention': return 'Has conflicts';
+    case 'checks_failing': return 'Checks are failing';
+    case 'ready_to_merge': return 'Ready to merge';
+    case 'pr_waiting': return 'Waiting on checks or review';
+    case 'waiting_ci': return 'Waiting for CI, then the agent continues';
+    default: return state.label;
+  }
 }
 
 // ---------------------------------------------------------------------------

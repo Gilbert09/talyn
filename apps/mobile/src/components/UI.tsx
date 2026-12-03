@@ -107,6 +107,10 @@ interface RowProps {
   disabled?: boolean;
   divider?: boolean;
   titleLines?: number;
+  /** Overrides for the title text, e.g. a lighter weight under a bolder parent row. */
+  titleStyle?: StyleProp<TextStyle>;
+  /** Less padding, for a two-line row in a long list. */
+  dense?: boolean;
   /** Explanations need room; list rows keep one line. */
   subtitleLines?: number;
   /** A secondary gesture, e.g. a menu of actions. Screen readers get it as a named action. */
@@ -116,16 +120,16 @@ interface RowProps {
 }
 /** A flat, divider-separated list row. With `href` it is a link; with `onPress` it is a button. */
 export function Row({ title, subtitle, leading, leadingWidth, trailing, children, chevron = false, href, onPress, accessibilityLabel,
-  accessibilityRole, selected, disabled = false, divider = true, titleLines = 2, subtitleLines = 1, onLongPress, longPressLabel = 'Show actions',
-  extraAccessibilityAction }: RowProps) {
+  accessibilityRole, selected, disabled = false, divider = true, titleLines = 2, titleStyle, dense = false, subtitleLines = 1, onLongPress,
+  longPressLabel = 'Show actions', extraAccessibilityAction }: RowProps) {
   const c = useTheme();
   const [pressed, setPressed] = useState(false);
   const interactive = Boolean(href || onPress);
-  const body = <View style={styles.rowInner}>
+  const body = <View style={[styles.rowInner, dense ? styles.rowInnerDense : null]}>
     {leading ? <View style={[styles.rowLeading, leadingWidth ? { width: leadingWidth } : null]}>{leading}</View> : null}
-    <View style={styles.rowMain}>
+    <View style={[styles.rowMain, dense ? styles.rowMainDense : null]}>
       <View style={styles.rowTitleLine}>
-        <AppText variant="rowTitle" numberOfLines={titleLines} style={{ flex: 1 }}>{title}</AppText>
+        <AppText variant="rowTitle" numberOfLines={titleLines} style={[{ flex: 1 }, titleStyle]}>{title}</AppText>
         {trailing}
         {chevron ? <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right' }} size={14} tintColor={c.muted} /> : null}
       </View>
@@ -451,6 +455,8 @@ const styles = StyleSheet.create({
   rowInner: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, paddingHorizontal: 4 },
   rowLeading: { width: 16, minHeight: 21, alignItems: 'center', justifyContent: 'center' },
   rowMain: { flex: 1, gap: 4 },
+  rowInnerDense: { paddingVertical: 8 },
+  rowMainDense: { gap: 1 },
   rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   group: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, paddingHorizontal: 12, overflow: 'hidden' },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, padding: 14, gap: 10 },

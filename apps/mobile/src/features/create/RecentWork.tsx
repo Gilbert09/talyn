@@ -6,10 +6,11 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, 
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { PrPill, SessionStateIcon } from '../../components/Status';
-import { workbenchState, type SessionStateKind } from '../../lib/status';
+import { toneColor } from '../../components/UI';
+import { stateTone, workbenchState } from '../../lib/status';
 import { relativeTimeLabel, shortTime, useNow } from '../../lib/time';
 import { sessionRoute, threadRoute } from '../../navigation/routes';
-import { mono, radius, sans, type, useTheme, type Theme } from '../../theme/tokens';
+import { mono, radius, sans, type, useTheme } from '../../theme/tokens';
 import { useResource } from '../../workflow/hooks';
 import { workbenchKind, workbenchTitle } from '../../workflow/model';
 import { useDrawerWork } from '../nav/data';
@@ -92,7 +93,7 @@ const RecentRow = memo(function RecentRow({ item, row, now, divider, onLongPress
       </View>
       <View style={styles.line}>
         <Text numberOfLines={1} style={[styles.meta, { color: c.muted }]}>
-          <Text style={{ color: stateColor(state.kind, c) }}>{state.label}</Text>
+          <Text style={{ color: toneColor(c, stateTone(state.kind)) }}>{state.label}</Text>
           {place ? ` · ${place}` : ''}
         </Text>
         {changes ? <Text style={styles.changes}>
@@ -104,18 +105,6 @@ const RecentRow = memo(function RecentRow({ item, row, now, divider, onLongPress
     </View>
   </Pressable>;
 });
-
-/** The state words take the icon's colour when the state asks for a look, and stay muted otherwise. */
-function stateColor(kind: SessionStateKind, c: Theme): string {
-  switch (kind) {
-    case 'failed': case 'closed': return c.destructive;
-    case 'working': case 'pr_attention': return c.warning;
-    case 'starting': case 'needs_reply': return c.information;
-    case 'ready_to_merge': return c.success;
-    case 'merged': return c.merged;
-    default: return c.muted;
-  }
-}
 
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
