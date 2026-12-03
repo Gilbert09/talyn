@@ -4,12 +4,13 @@ import { setFleetAccountReauth } from '../selfHosted/accounts.js';
 import { antigravityAuthenticationRequired, buildAntigravityArgv } from '@talyn/shared';
 import { cancelLimitResume, chatLimitAgent, handleChatLimit } from './limitResume.js';
 import { autoResumeEnabled, chatOutageAgent } from './outageResume.js';
-import { assertSandboxAgent, validateAgentModel } from './credentialPolicy.js';
+import { assertSandboxAgent, requestedModel, validateAgentModel } from './credentialPolicy.js';
 import { archiveIdleSession } from './autoArchive.js';
 import { suspendWorkbenchIfExhausted } from '../billing/usage/index.js';
 import type { BoxGateError } from '../billing/entitlements.js';
 import { existingBoxRefusal } from './boxGate.js';
 import { sessionHasTalynMcp } from './talynMcp.js';
+import { captureWorkbenchFailed, type WorkbenchFailureReason } from './failureAnalytics.js';
 import { v4 as uuid } from 'uuid';
 import {
   boxRefusalReason,
@@ -303,12 +304,13 @@ export function normaliseMessage(input: SendWorkbenchMessageInput): WorkbenchQue
   if (input.intent !== undefined && !WORKBENCH_MESSAGE_INTENTS.includes(input.intent)) {
     throw new WorkbenchError(`Unknown intent "${String(input.intent)}".`, 400, 'bad_intent');
   }
+  const model = requestedModel(input.model);
   return {
     id: uuid(),
     text,
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     ...(typeof input.planMode === 'boolean' ? { planMode: input.planMode } : {}),
-    ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim() } : {}),
+    ...(model ? { model } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     ...(input.intent ? { intent: input.intent } : {}),
     queuedAt: new Date().toISOString(),
@@ -534,6 +536,7 @@ async function runTurnLoopBody(
       await archiveIdleSession(fin.chat.workbenchId);
       await suspendIfOutOfBudget(fin.chat.workbenchId);
     }
+    if (fin && outcome.status === 'error') await captureTurnFailed(fin.chat, next.message, heldTurn, outcome);
     if (fin) {
       scheduleAgentBackup(chatId);
       // The time report and setup learning: in the background, never in the turn's way.
@@ -554,6 +557,34 @@ async function runTurnLoopBody(
       });
     }
     next = fin?.started ?? null;
+  }
+}
+
+/** `session_failed` for a turn that ended in `error`. Never fails the turn. */
+async function captureTurnFailed(chat: ChatRow, message: WorkbenchQueuedMessage, turn: number, outcome: TurnOutcome): Promise<void> {
+  try {
+    const wb = await getWorkbench(chat.workbenchId);
+    if (!wb) return;
+    const why = outcome.statusMessage ?? '';
+    const reason: WorkbenchFailureReason = outcome.credentialsUnavailable ? 'credentials'
+      : outcome.diskFull || outcome.agentSaysDiskFull ? 'disk_full'
+        : why && chatLimitAgent(chat, why) ? 'usage_limit'
+          : why && chatOutageAgent(chat, why) ? 'provider_outage'
+            : outcome.failure ?? 'agent_error';
+    captureWorkbenchFailed({
+      workspaceId: chat.workspaceId,
+      workbenchId: wb.id,
+      chatId: chat.id,
+      reason,
+      agent: chat.agent,
+      requestedModel: requestedTurnModel(message, chat, wb),
+      runtime: wb.runtime,
+      kind: wb.kind,
+      turn,
+      message: outcome.statusMessage,
+    });
+  } catch (err) {
+    console.warn(`[workbench] recording the failure of chat ${chat.id} turn ${turn} failed:`, err);
   }
 }
 
@@ -654,6 +685,8 @@ interface TurnOutcome {
   /** The turn failed because the box's disk is full. */
   diskFull?: boolean;
   credentialsUnavailable?: boolean;
+  /** Why the turn ended in `error`, for `session_failed`. */
+  failure?: WorkbenchFailureReason;
   /**
    * The agent failed and its own output says the disk is full. That text is
    * not proof (an agent can talk about disks), so the box's free space is
@@ -778,7 +811,16 @@ export function turnModelFor(
   chat: { agent: string; model: string | null },
   wb: { agent: string; model: string | null },
 ): string | undefined {
-  return resolveFleetModel(message.model ?? chat.model ?? (chat.agent === wb.agent ? wb.model ?? undefined : undefined));
+  return resolveFleetModel(requestedTurnModel(message, chat, wb));
+}
+
+/** The model the message, the chat or the session names, before a retired id is replaced. */
+function requestedTurnModel(
+  message: Pick<WorkbenchQueuedMessage, 'model'>,
+  chat: { agent: string; model: string | null },
+  wb: { agent: string; model: string | null },
+): string | undefined {
+  return message.model ?? chat.model ?? (chat.agent === wb.agent ? wb.model ?? undefined : undefined);
 }
 
 /**
@@ -829,7 +871,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
   // agent. The chat stays `running` throughout, so no client sees it stop.
   if (isWorkbenchDraining()) return handoffOutcome('draining before the agent started');
   const chat = await getChat(chatId);
-  if (!chat) return { status: 'error', statusMessage: 'Chat not found', cancelled: false };
+  if (!chat) return { status: 'error', statusMessage: 'Chat not found', cancelled: false, failure: 'run_failed' };
   // A move claimed the workbench between this turn's claim and now: queue the
   // message again rather than fail it. Nothing has been written for the turn yet.
   const early = await getWorkbench(chat.workbenchId);
@@ -1061,7 +1103,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
           noteTurn('turn_launch_gave_up', chatId, turn, `${MAX_TURN_ATTEMPTS} attempts did not start`, launch.error);
           events.add(errorResultEvent('error_during_execution', why));
           await events.flush();
-          return { status: 'error', statusMessage: why, cancelled: false };
+          return { status: 'error', statusMessage: why, cancelled: false, failure: 'launch_failed' };
         }
         await backoff(launchBackoff(attempt), live);
         if (live.cancelRequested) return cancelledOutcome(events);
@@ -1133,7 +1175,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
     // exec or the fleet reports does (see the catch). A match here only asks
     // the caller to measure the box (diskFullConfirmed).
     const agentSaysDiskFull = isDiskFullText(outcome.stderrTail) || isDiskFullText(parserResult?.text ?? '');
-    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false, credentialsUnavailable: outcome.authRejected, ...(agentSaysDiskFull ? { agentSaysDiskFull } : {}) };
+    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false, failure: 'agent_error', credentialsUnavailable: outcome.authRejected, ...(agentSaysDiskFull ? { agentSaysDiskFull } : {}) };
   } catch (err) {
     if (live.controller.signal.aborted || isWorkbenchDetached()) return handoffOutcome('the follower was stopped', err);
     if (live.cancelRequested) return cancelledOutcome(events, sawResult);
@@ -1144,7 +1186,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
       }
       events.add(errorResultEvent('error_during_execution', SANDBOX_LOST_MESSAGE));
       await events.flush();
-      return { status: 'error', statusMessage: SANDBOX_LOST_MESSAGE, cancelled: true };
+      return { status: 'error', statusMessage: SANDBOX_LOST_MESSAGE, cancelled: true, failure: 'sandbox_lost' };
     }
     // The box could not wake: no room on its host, the fleet throttles us, or the
     // hibernated copy is not back yet. Wait, as a session start does. A relaunch
@@ -1167,7 +1209,7 @@ async function runOneTurn(chatId: string, message: WorkbenchQueuedMessage, turn:
     });
     await events.flush();
     const diskFull = isDiskFullError(err);
-    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false,
+    return { status: 'error', statusMessage: why.slice(0, 500), cancelled: false, failure: 'run_failed',
       credentialsUnavailable: err instanceof WorkbenchError && err.code === 'credentials_unavailable',
       ...(diskFull ? { diskFull } : {}) };
   } finally {
@@ -1353,7 +1395,7 @@ async function capacityWaitOutcome(
     noteTurn('turn_capacity_gave_up', chatId, turn, `the box did not wake after ${prior?.attempts ?? 0} tries`, err);
     events.add(errorResultEvent('error_during_execution', `Talyn could not run this turn: ${why}`));
     await events.flush();
-    return { status: 'error', statusMessage: why, cancelled: false };
+    return { status: 'error', statusMessage: why, cancelled: false, failure: 'no_sandbox' };
   }
   const attempts = prior?.attempts ?? 0;
   const retryAfterMs = 'retryAfterMs' in err ? err.retryAfterMs : undefined;
@@ -1897,7 +1939,7 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
       if (!legacyTurn) {
         events.add(errorResultEvent('error_during_execution', ORPHAN_MESSAGE));
         await events.flush();
-        return { status: 'error', statusMessage: ORPHAN_MESSAGE, cancelled: false };
+        return { status: 'error', statusMessage: ORPHAN_MESSAGE, cancelled: false, failure: 'agent_stopped' };
       }
       events.add({ type: 'system', subtype: 'turn_interrupted', text: LEGACY_INTERRUPTED_MESSAGE });
       await events.flush();
@@ -1913,7 +1955,7 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
           noteTurn('turn_launch_gave_up', chatId, lease.turn, `${MAX_TURN_ATTEMPTS} attempts did not start`);
           events.add(errorResultEvent('error_during_execution', LAUNCH_FAILED_MESSAGE));
           await events.flush();
-          return { status: 'error', statusMessage: LAUNCH_FAILED_MESSAGE, cancelled: false };
+          return { status: 'error', statusMessage: LAUNCH_FAILED_MESSAGE, cancelled: false, failure: 'launch_failed' };
         }
         noteTurn('turn_relaunch', chatId, lease.turn, `attempt ${lease.attempt} never started (${fence}); launching attempt ${attempt}`);
         await backoff(launchBackoff(attempt), live);
@@ -1965,7 +2007,7 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
       events.add(errorResultEvent('error_during_execution', why));
     }
     await events.flush();
-    return { status: 'error', statusMessage: why, cancelled: false, credentialsUnavailable: outcome.authRejected };
+    return { status: 'error', statusMessage: why, cancelled: false, failure: outcome.exitCode === 125 ? 'agent_stopped' : 'agent_error', credentialsUnavailable: outcome.authRejected };
   } catch (err) {
     if (live.controller.signal.aborted || isWorkbenchDetached()) return handoffOutcome('the follower was stopped', err);
     if (!(err instanceof FleetRunNotFoundError)) {
@@ -1976,11 +2018,11 @@ async function resumeTurn(chatId: string, lease: TurnLease, legacyTurn: boolean)
       await killMarker(wb, turnMarker(chatId, lease.turn, lease.attempt)).catch(() => undefined);
       if (!(await hasTurnEvent(chatId, lease.turn, 'result', true))) events.add(errorResultEvent('error_during_execution', LOST_CONTACT_MESSAGE));
       await events.flush();
-      return { status: 'error', statusMessage: LOST_CONTACT_MESSAGE, cancelled: false };
+      return { status: 'error', statusMessage: LOST_CONTACT_MESSAGE, cancelled: false, failure: 'lost_contact' };
     }
     events.add(errorResultEvent('error_during_execution', SANDBOX_LOST_MESSAGE));
     await events.flush();
-    return { status: 'error', statusMessage: SANDBOX_LOST_MESSAGE, cancelled: true };
+    return { status: 'error', statusMessage: SANDBOX_LOST_MESSAGE, cancelled: true, failure: 'sandbox_lost' };
   } finally { liveTurns.delete(chatId); }
 }
 

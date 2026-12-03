@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { defaultFleetModelForAgent, PLAN_LIMITS, storedFleetModelForAgent, type WorkbenchAgent } from '@talyn/shared';
+import { fleetModelForAgent, PLAN_LIMITS, type WorkbenchAgent } from '@talyn/shared';
 import { readSessionDefaults } from '../../../lib/sessionDefaults';
 import { useWorkspaceStore } from '../../../stores/workspace';
 import { Button } from '../../ui/button';
@@ -26,7 +26,7 @@ export function FirstSessionStep({ onCreated, onSkip, onBusyChange }: FirstSessi
   const agent = connectedAgents.includes(defaults.agent)
     ? defaults.agent
     : connectedAgents.includes('codex') ? 'codex' : connectedAgents.includes('antigravity') ? 'antigravity' : 'claude';
-  const model = storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
+  const model = fleetModelForAgent(workspace?.settings, agent);
   const freeHours = PLAN_LIMITS.free?.includedBoxHours;
 
   async function startSession() {

@@ -1,5 +1,5 @@
 import type { WatchedRepo } from '@talyn/client/native';
-import { defaultFleetModelForAgent, FLEET_MODELS, storedFleetModelForAgent, type CreateWorkbenchInput, type WorkbenchAgent,
+import { fleetModelForAgent, FLEET_MODELS, type CreateWorkbenchInput, type WorkbenchAgent,
   type WorkbenchEffort, type WorkbenchReadiness, type WorkspaceSettings } from '@talyn/shared';
 
 import { effectiveEffort, effortShortLabel, modelLabel as labelForModel } from '../../lib/models';
@@ -45,7 +45,7 @@ export function usableAgent(sandbox: Sandbox | null | undefined, wanted: Workben
 
 /** The workspace's model for the agent, or the shipped default. */
 export function modelFor(settings: WorkspaceSettings | null | undefined, agent: WorkbenchAgent): string {
-  return storedFleetModelForAgent(settings, agent) ?? defaultFleetModelForAgent(agent);
+  return fleetModelForAgent(settings, agent);
 }
 export function modelsFor(agent: WorkbenchAgent) {
   return FLEET_MODELS.filter((model) => model.provider === (agent === 'antigravity' ? 'google' : agent === 'codex' ? 'openai' : 'anthropic'));

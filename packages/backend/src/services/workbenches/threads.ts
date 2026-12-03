@@ -12,6 +12,7 @@ import { getPoolDbClient } from '../../db/client.js';
 import { pullRequests as prTable, workbenches } from '../../db/schema.js';
 import { workspaceHasFeature } from '../featureFlags.js';
 import { createWorkbench } from './create.js';
+import { requestedModel } from './credentialPolicy.js';
 import { emitWorkbenchEvents } from './emit.js';
 import { WorkbenchError } from './errors.js';
 import { linkedBeforeMerge, ownsLinkedPr } from './prEligibility.js';
@@ -299,9 +300,7 @@ export async function continueAsThread(
   }
   if (body.prompt !== undefined && typeof body.prompt !== 'string') throw new WorkbenchError('prompt must be a string', 400, '');
   const agent = body.agent ?? (session.agent as WorkbenchAgent);
-  const model = typeof body.model === 'string' && body.model.trim()
-    ? body.model.trim()
-    : agent === session.agent ? session.model : null;
+  const model = requestedModel(body.model) ?? (agent === session.agent ? session.model : null);
   return createWorkbench(
     {
       workspaceId: session.workspaceId,

@@ -1,6 +1,6 @@
 import { requireAntigravity } from '../selfHosted/antigravityAccess.js';
 import { workspaceFlagSubject, workspaceHasFeature } from '../featureFlags.js';
-import { validateAgentModel } from './credentialPolicy.js';
+import { requestedModel, validateAgentModel } from './credentialPolicy.js';
 import { v4 as uuid } from 'uuid';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
@@ -242,7 +242,7 @@ export async function createWorkbench(body: CreateWorkbenchServiceInput, actor: 
         baseBranch,
         runtime: body.runtime,
         agent: body.agent,
-        model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null,
+        model: requestedModel(body.model),
         deviceId: body.runtime === 'local' ? body.deviceId : null,
         localPath: body.runtime === 'local' ? body.localPath : null,
         sandboxId: body.runtime === 'sandbox' ? sandboxIdFor(id) : null,
@@ -402,7 +402,7 @@ async function createThread(body: CreateWorkbenchServiceInput, workspaceId: stri
         baseBranch: '',
         runtime: 'sandbox',
         agent: body.agent,
-        model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null,
+        model: requestedModel(body.model),
         sandboxId: sandboxIdFor(id),
         sandboxState: 'creating',
         status: 'provisioning',

@@ -2,6 +2,17 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Session failures send an event; retired model ids stop at the write (2026-12-03)
+
+A new Codex session failed at once, and no data showed why. No path that sets a session or a chat to `error` sent an event.
+
+- **`session_failed`** (`services/workbenches/failureAnalytics.ts`). One event for each change to `error`: a failed provision (`lifecycle.failProvision`), a box lost again (`recovery.ts`), and a turn that ends in `error` (`turns.runTurnLoopBody`).
+  It carries `scope` (`session` or `chat`), a `reason` class, `agent`, the resolved `model`, `model_requested` when a retired id was replaced, `turn`, and the status message capped at 300 characters as `error_reason`.
+  Each `error` return in `turns.ts` sets `TurnOutcome.failure`. Credentials, a full disk, a usage limit and a provider outage take priority over it.
+- **Retired ids.** The new-session pages read the workspace model with `storedFleetModelForAgent`, which does not replace a retired id. Only the picker label did. They now use `fleetModelForAgent`.
+  The backend also replaces a retired id where it stores a model from a request (`requestedModel` in `credentialPolicy.ts`), so older clients get the same result.
+  A turn already ran the replacement (`turnModelFor`). So this change does not change which model runs. It makes the stored model and the analytics name the model that ran.
+
 ## Antigravity conversations survive a new sandbox (2026-12-02)
 
 A restart, a resize or a lost box put an Antigravity chat on a new box without its `agy` conversation.

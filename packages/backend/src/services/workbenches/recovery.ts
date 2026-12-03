@@ -7,6 +7,7 @@ import { publicWorkbench } from './prLink.js';
 import { fleetClientFor, nextSandboxId, recordWorkbenchEvent } from './sandboxRuntime.js';
 import { NO_CHECKPOINT_NOTE } from './workCheckpointScripts.js';
 import { meterWorkbenchBoxGone } from './usageMeter.js';
+import { captureWorkbenchFailed } from './failureAnalytics.js';
 import { appendEvents, claimLostWorkbench, failLostWorkbench, listChats, recordBootMetric, rowToChat, updateChat, type WorkbenchRow } from './store.js';
 
 export const SANDBOX_LOST_MESSAGE = 'The sandbox was lost. Talyn is starting a new one.';
@@ -80,6 +81,16 @@ export async function recoverLostSandbox(row: WorkbenchRow, err: unknown): Promi
       if (failed) await meterWorkbenchBoxGone(row, sandboxId, 'vanished');
       if (failed) {
         recordWorkbenchEvent(failed, 'sandbox_lost', `sandbox ${sandboxId} was lost again`, false);
+        captureWorkbenchFailed({
+          workspaceId: failed.workspaceId,
+          workbenchId: failed.id,
+          reason: 'sandbox_lost',
+          agent: failed.agent,
+          requestedModel: failed.model,
+          runtime: failed.runtime,
+          kind: failed.kind,
+          message: failed.statusMessage,
+        });
         await recordBootMetric(failed.id, 'lost', { sandboxId, reason: 'repeated' }).catch((error) =>
           console.warn(`[workbench] recording the loss of ${sandboxId} failed:`, error));
         await emitWorkbenchUpdated(await publicWorkbench(failed));

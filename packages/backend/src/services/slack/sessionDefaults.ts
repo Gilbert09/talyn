@@ -1,7 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
-  defaultFleetModelForAgent,
-  storedFleetModelForAgent,
+  fleetModelForAgent,
   type WorkbenchAgent,
   type WorkspaceSettings,
 } from '@talyn/shared';
@@ -40,5 +39,5 @@ export async function slackSessionDefaults(workspaceId: string, actor: Readiness
   const order = [...new Set<WorkbenchAgent>([...(lastAgent ? [lastAgent] : []), 'claude', 'codex'])];
   const agent = order.find((a) => readiness.sandbox.agents[a]?.ok) ?? order[0];
   const settings = { fleetModels: ws[0]?.fleetModels ?? undefined, fleetModel: ws[0]?.fleetModel ?? undefined } as WorkspaceSettings;
-  return { agent, model: storedFleetModelForAgent(settings, agent) ?? defaultFleetModelForAgent(agent) };
+  return { agent, model: fleetModelForAgent(settings, agent) };
 }
