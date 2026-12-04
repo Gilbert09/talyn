@@ -299,7 +299,7 @@ export const PULLREQUESTS: McpToolDefinition[] = [
     name: 'talyn_close_pull_request',
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     description:
-      "Close a pull request as you, with an optional Markdown comment first (for example, a link to the PR that replaces it). Pass pull_request_id, or repository and number. Talyn closes only your own pull requests, or pull requests that a Talyn session opened. A merged PR is refused. An already closed PR stays as it is, and Talyn does not post the comment. Inside a session, the PR must be in the session's repository, and Talyn refuses the session's own PR.",
+      "Close a pull request as you, with an optional Markdown comment first (for example, a link to the PR that replaces it). Pass pull_request_id, or repository and number. Talyn closes only your own pull requests, or pull requests that a Talyn session opened. A merged PR is refused. An already closed PR stays as it is, and Talyn does not post the comment. Inside a session, the PR must be in the session's repository. The session's own PR is allowed: close it when the person asks.",
     inputSchema: {
       type: 'object',
       properties: {

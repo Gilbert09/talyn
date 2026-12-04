@@ -358,28 +358,38 @@ describe('POST /pull-requests/close', () => {
       expect(comment).not.toHaveBeenCalled();
     });
 
-    it('refuses the session own linked PR', async () => {
-      const res = await close({ sessionId: 'wb-1', pullRequestId: 'pr-session', comment: 'bye' });
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('own_session_pull_request');
-      expect(comment).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
+    it('closes the session own linked PR', async () => {
+      getPr.mockResolvedValue(
+        ghPr({ number: 8, head: { ref: 'tom/session-work', sha: 's8', repo: { full_name: 'acme/widgets' } } }) as never
+      );
+      const res = await close({ sessionId: 'wb-1', pullRequestId: 'pr-session', comment: 'Closing for now.' });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ pullRequestId: 'pr-session', number: 8, commentPosted: true });
+      expect(comment).toHaveBeenCalledWith('ws-mine', 'acme', 'widgets', 8, 'Closing for now.');
+      expect(update).toHaveBeenCalledWith('ws-mine', 'acme', 'widgets', 8, { state: 'closed' });
+      expect(await rowState('pr-session')).toBe('closed');
     });
 
     it.each([
       ['the same repository', { full_name: 'acme/widgets' }],
       ['an unknown head repository', null],
-    ])('refuses an unlinked PR from the session branch in %s', async (_label, headRepo) => {
+      ['a fork', { full_name: 'tom/widgets' }],
+    ])('closes an unlinked PR from the session branch in %s', async (_label, headRepo) => {
       getPr.mockResolvedValue(ghPr({ number: 99, head: { ref: 'tom/session-work', sha: 's', repo: headRepo } }) as never);
       const res = await close({ sessionId: 'wb-1', repository: 'acme/widgets', number: 99 });
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('own_session_pull_request');
-      expect(update).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(update).toHaveBeenCalledWith('ws-mine', 'acme', 'widgets', 99, { state: 'closed' });
     });
 
-    it('allows a fork PR whose branch name matches the session branch', async () => {
-      getPr.mockResolvedValue(ghPr({ number: 99, head: { ref: 'tom/session-work', sha: 's', repo: { full_name: 'tom/widgets' } } }) as never);
-      expect((await close({ sessionId: 'wb-1', repository: 'acme/widgets', number: 99 })).status).toBe(200);
+    it('refuses the session own PR when it is merged', async () => {
+      getPr.mockResolvedValue(
+        ghPr({ number: 8, merged: true, merged_at: PR_CREATED, head: { ref: 'tom/session-work', sha: 's8', repo: null } }) as never
+      );
+      const res = await close({ sessionId: 'wb-1', pullRequestId: 'pr-session', comment: 'bye' });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('pull_request_merged');
+      expect(comment).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
     });
 
     it('still refuses another author PR', async () => {
