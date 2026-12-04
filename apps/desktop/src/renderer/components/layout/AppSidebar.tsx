@@ -29,6 +29,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { useWorkspaceWorkbenches } from '../workbench/workbenchSelectors';
 import { openNewWorkbench } from '../workbench/new/openNewWorkbench';
+import { NotificationSilenceButton } from './NotificationSilenceButton';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { SidebarWorkbenchList } from './SidebarWorkbenchList';
 import { SidebarThreadList } from './SidebarThreadList';
@@ -442,6 +443,7 @@ export function HistoryButtons({ showHistory = false }: { showHistory?: boolean 
       >
         <ArrowRight className="h-3.5 w-3.5" />
       </button>
+      <NotificationSilenceButton />
     </>
   );
 }

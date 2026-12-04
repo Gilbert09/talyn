@@ -47,6 +47,8 @@ You can still select an agent or model for that session.
 
 Open **Settings > Notifications** on your computer or phone to manage your alerts.
 
+To pause desktop notifications, select the bell beside the history buttons in the computer app header. Choose a preset duration or enter 1 to 10,080 minutes. Notifications resume automatically. Select **Resume notifications** to end the pause early. The pause stays on this computer when you restart the app. In-app alerts and phone notifications continue.
+
 - On a computer, turn on a notification when an agent finishes, and a notification when a merge-queue pull request is blocked. These settings apply only to that computer or browser.
 - In the mobile app, select a workspace to turn its phone alerts on or off. Choose which alert types to receive. You can set quiet hours and receive alerts only when you are away from your computer. Each phone must allow notifications for Talyn.
 

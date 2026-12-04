@@ -1,3 +1,4 @@
+import { areNotificationsSilenced } from '../lib/notificationSilence';
 import { useEffect, useCallback, useState, useRef } from 'react';
 import { stopCoderPreview, syncCoderTurn } from '../lib/coderPreview';
 import { reconcileLocalArchive } from '../lib/localArchive';
@@ -945,8 +946,9 @@ function notifyMergeQueueBlocked(p: MergeQueueBlockedEvent): void {
   toast.error('Merge queue blocked', body);
 
   // OS notification.
-  if (typeof Notification === 'undefined') return;
+  if (areNotificationsSilenced() || typeof Notification === 'undefined') return;
   const fire = () => {
+    if (areNotificationsSilenced()) return;
     try {
       const n = new Notification('Talyn — merge queue blocked', { body, silent: false });
       n.onclick = () => {
@@ -990,8 +992,9 @@ function notifyAutoKeepNeedsHuman(p: AutoKeepNeedsHumanEvent): void {
   // `info`, not `error`: nothing failed. Someone is being asked for something.
   toast.info('A PR needs you', body);
 
-  if (typeof Notification === 'undefined') return;
+  if (areNotificationsSilenced() || typeof Notification === 'undefined') return;
   const fire = () => {
+    if (areNotificationsSilenced()) return;
     try {
       const n = new Notification('Talyn — a PR needs you', { body, silent: false });
       n.onclick = () => {
