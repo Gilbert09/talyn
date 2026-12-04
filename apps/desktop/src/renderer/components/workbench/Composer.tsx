@@ -85,6 +85,8 @@ export function Composer({
   const localQueue = useWorkbenchStore((s) => (chat ? s.localQueues[chat.id] : undefined));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [sending, setSending] = useState(false);
+  const [savingChat, setSavingChat] = useState(false);
+  const savingChatRef = useRef(false);
   // The draft is read at Enter and cleared after the restore, so typing waits for the restore.
   const [restoring, setRestoring] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -258,7 +260,9 @@ export function Composer({
   };
 
   const patchChat = async (patch: { agent?: WorkbenchAgent; model?: string; effort?: WorkbenchEffort | null; planMode?: boolean }) => {
-    if (!chat) return;
+    if (!chat || savingChatRef.current) return;
+    savingChatRef.current = true;
+    setSavingChat(true);
     const previous = chat;
     useWorkbenchStore.getState().upsertChat({ ...chat, ...patch });
     try {
@@ -267,6 +271,9 @@ export function Composer({
       useWorkbenchStore.getState().upsertChat(previous);
       captureWorkbenchFailure('update_chat_settings', err, workbench.id);
       toast.error('Could not save the chat setting', err instanceof Error ? err.message : undefined);
+    } finally {
+      savingChatRef.current = false;
+      setSavingChat(false);
     }
   };
 
@@ -274,7 +281,7 @@ export function Composer({
 
   const send = async () => {
     const text = draft.trim();
-    if (sending || sendBlocked) return;
+    if (sending || sendBlocked || savingChatRef.current) return;
     // A file still uploads: hold the message and send it when the upload ends.
     if (pendingUploads > 0) {
       heldSend.hold();
@@ -403,6 +410,12 @@ export function Composer({
     <div className="border-t bg-background px-3 pb-3 pt-2">
       <SandboxAgentNotice key={workbench.sandboxId} workbench={workbench} owner={owner} />
       <BackgroundChips workbenchId={workbench.id} chatId={chat?.id ?? null} canOpen={owner} />
+      {savingChat && (
+        <p role="status" className="mb-1.5 flex items-center gap-1 text-xs text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Saving chat settings…
+        </p>
+      )}
       {(queue.length > 0 || queuing.length > 0) && (
         <ul className="mb-2 space-y-1">
           {queue.map((m, index) => m.capacityWait ? (
@@ -495,10 +508,10 @@ export function Composer({
         />
         <div className="flex items-center gap-1 px-2 pb-1.5">
           {!creating && <ImageAttachButton inputRef={fileInputRef} onFiles={(files) => void attachFiles(files)} videos />}
-          <AgentPicker value={agent} onChange={(next) => void patchChat({ agent: next, model: fleetModelForAgentSwitch(model, next) })} disabled={creating || !owner || !chat || Boolean(ops.unavailable) || ops.runtime === 'local'} />
-          <ModelPicker agent={agent} value={model} onChange={(m) => void patchChat({ model: m })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
-          <EffortPicker model={model} value={effort} onChange={(v) => void patchChat({ effort: v })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
-          <PlanToggle on={planMode} onToggle={() => void patchChat({ planMode: !planMode })} disabled={creating || !owner || !chat || Boolean(ops.unavailable)} />
+          <AgentPicker value={agent} onChange={(next) => void patchChat({ agent: next, model: fleetModelForAgentSwitch(model, next) })} disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable) || ops.runtime === 'local'} />
+          <ModelPicker agent={agent} value={model} onChange={(m) => void patchChat({ model: m })} disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable)} />
+          <EffortPicker model={model} value={effort} onChange={(v) => void patchChat({ effort: v })} disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable)} />
+          <PlanToggle on={planMode} onToggle={() => void patchChat({ planMode: !planMode })} disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable)} />
           <TodoChip todos={todos} />
           {!creating && owner && chat && <WakeLaterPopover workbenchId={workbench.id} chatId={chat.id} />}
           <div className="flex-1" />
@@ -518,7 +531,7 @@ export function Composer({
           <button
             type="button"
             onClick={() => (heldSend.held ? heldSend.cancel() : void send())}
-            disabled={sending || sendBlocked || (!draft.trim() && attachments.length === 0 && pendingUploads === 0)}
+            disabled={sending || savingChat || sendBlocked || (!draft.trim() && attachments.length === 0 && pendingUploads === 0)}
             className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
             title={heldSend.held ? 'Sends after the upload. Click to cancel.' : running ? 'Queue (Enter)' : 'Send (Enter)'}
             aria-label={heldSend.held ? 'Cancel the waiting message' : running ? 'Queue the message' : 'Send the message'}

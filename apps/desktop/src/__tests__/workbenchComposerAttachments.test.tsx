@@ -74,6 +74,53 @@ it.each([
   await waitFor(() => expect(update).toHaveBeenCalledWith('chat-1', { agent: nextAgent, model: nextModel }));
 });
 
+it.each(['claude', 'codex'] as const)('waits for the Antigravity switch to %s before further changes', async (agent) => {
+  const activeChat = { ...chat, workbenchId: workbench.id, agent: 'antigravity' as const, model: 'gemini-4-hydrogen' };
+  let finish!: (value: WorkbenchChat) => void;
+  const update = jest.spyOn(api.workbenches, 'updateChat').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const send = jest.spyOn(api.workbenches, 'sendMessage').mockResolvedValue({ queued: false });
+  const view = render(<Composer workbench={workbench} chat={activeChat} ops={sandboxOps(workbench)}
+    todos={null} contextUsage={null} slashCommands={null} />);
+  const textbox = screen.getByRole('textbox', { name: 'Message the agent' });
+  fireEvent.change(textbox, { target: { value: 'Continue the task' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: agent } });
+
+  const optimistic = useWorkbenchStore.getState().chats[workbench.id]!.find((item) => item.id === chat.id)!;
+  view.rerender(<Composer workbench={workbench} chat={optimistic} ops={sandboxOps(workbench)}
+    todos={null} contextUsage={null} slashCommands={null} />);
+  for (const name of ['Agent', 'Model', 'Reasoning effort']) {
+    expect(screen.getByRole('combobox', { name })).toBeDisabled();
+  }
+  expect(screen.getByRole('button', { name: 'Send the message' })).toBeDisabled();
+  expect(textbox).toBeEnabled();
+  expect(screen.getByText('Saving chat settings…')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'gpt-6.2-sol' } });
+  fireEvent.keyDown(textbox, { key: 'Tab', shiftKey: true });
+  fireEvent.keyDown(textbox, { key: 'Enter' });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+
+  await act(async () => { finish(optimistic); });
+  expect(screen.getByRole('combobox', { name: 'Model' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Send the message' })).toBeEnabled();
+  expect(screen.queryByText('Saving chat settings…')).toBeNull();
+  fireEvent.keyDown(textbox, { key: 'Enter' });
+  await waitFor(() => expect(send).toHaveBeenCalledWith(chat.id, expect.objectContaining({ text: 'Continue the task' })));
+});
+
+it('unlocks the composer and restores the agent when the switch fails', async () => {
+  const activeChat = { ...chat, workbenchId: workbench.id, agent: 'antigravity' as const, model: 'gemini-4-hydrogen' };
+  jest.spyOn(api.workbenches, 'updateChat').mockRejectedValue(new Error('The sandbox move failed'));
+  const errorToast = jest.spyOn(toast, 'error');
+  render(<Composer workbench={workbench} chat={activeChat} ops={sandboxOps(workbench)}
+    todos={null} contextUsage={null} slashCommands={null} />);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'codex' } });
+  await waitFor(() => expect(errorToast).toHaveBeenCalled());
+  expect(screen.getByRole('combobox', { name: 'Agent' })).toBeEnabled();
+  expect(useWorkbenchStore.getState().chats[workbench.id]?.find((item) => item.id === chat.id))
+    .toMatchObject({ agent: 'antigravity', model: 'gemini-4-hydrogen' });
+});
+
 it('stages a prompt before its send request finishes', async () => {
   let finishSend: (result: { queued: boolean }) => void = () => undefined;
   const send = jest.spyOn(api.workbenches, 'sendMessage').mockReturnValue(

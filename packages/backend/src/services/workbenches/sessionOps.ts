@@ -341,7 +341,7 @@ export async function switchChatAgent(
     if (current.status === 'running') await cancelTurn(current.id);
 
     if (current.status !== 'running' && !sandboxAgents(workbench).includes(agent)) {
-      const moved = await moveWorkbenchToFreshSandbox(workbench, 'restart', { agent });
+      const moved = await moveWorkbenchToFreshSandbox(workbench, 'restart', { agent, deferQueuedChatId: current.id });
       if (!moved.moved) throw new WorkbenchError(moved.message ?? 'The sandbox cannot switch agents while other work runs.', 409, 'sandbox_wrong_agent');
       workbench = moved.row;
     }
@@ -350,7 +350,9 @@ export async function switchChatAgent(
       ?? (current.agent === workbench.agent ? workbench.model : null)
       ?? defaultFleetModelForAgent(current.agent === 'antigravity' ? 'antigravity' : current.agent === 'codex' ? 'codex' : 'claude');
     const switchedModel = model ?? fleetModelForAgentSwitch(currentModel, agent);
-    const switched = await switchChatAgentIfIdle(current.id, agent, switchedModel, automatic?.resumeVersion);
+    const switched = current.status === 'running'
+      ? null
+      : await switchChatAgentIfIdle(current.id, agent, switchedModel, automatic?.resumeVersion);
     if (switched) {
       if (switched.turnCount > 0 && !automatic) {
         const from = current.agent === 'antigravity' ? 'Antigravity' : current.agent === 'codex' ? 'Codex' : 'Claude';

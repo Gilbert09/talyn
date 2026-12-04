@@ -4,7 +4,7 @@ import { SANDBOX_SIZES } from '@talyn/shared';
 import { createTestDb, seedUser } from './helpers/testDb.js';
 import { claudeTurnLines, FakeFleet, isAgentTurn, type ExecReply } from './helpers/fakeFleet.js';
 import { repositories, workspaces } from '../db/schema.js';
-import type { FleetExecFrame, FleetExecRequest, FleetSandbox } from '../services/selfHosted/client.js';
+import type { FleetExecFrame, FleetExecRequest } from '../services/selfHosted/client.js';
 
 /**
  * Restarting a session: the request waits for the running turn, a move to a
@@ -14,6 +14,7 @@ import type { FleetExecFrame, FleetExecRequest, FleetSandbox } from '../services
 
 /** The workspace's MCP servers as the store gives them to a box create. A test adds one. */
 const servers: Array<Record<string, unknown>> = [];
+let credentials: { claudeToken?: string; openaiKey?: string };
 
 vi.mock('../services/mcpServersAccess.js', () => ({ workspaceMayUseMcpServers: async () => true }));
 vi.mock('../services/mcpServers/store.js', async (original) => ({
@@ -28,7 +29,7 @@ vi.mock('../services/websocket.js', async (importOriginal) => ({
 
 vi.mock('../services/selfHosted/credentials.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/selfHosted/credentials.js')>()),
-  getSelfHostedCredentials: async () => ({ claudeToken: 'sk-ant-oat-claude', openaiKey: 'oa-codex' }),
+  getSelfHostedCredentials: async () => credentials,
   fleetAgentStatus: async () => ({ connectedAgents: ['claude', 'codex'], reauthAgents: [] }),
 }));
 
@@ -122,7 +123,7 @@ class ResizeFleet extends FakeFleet {
 
   override async getSandbox(id: string) {
     if (id !== OLD_BOX && !this.created.some((c) => c.id === id)) throw new Error('no such sandbox');
-    return { sandbox: { id, status: 'idle', memMib: this.memMib } as FleetSandbox, terminal: false };
+    return { sandbox: { id, status: 'idle', memMib: this.memMib, goldenStale: this.goldenStale }, terminal: false };
   }
 
   first(kind: string, box?: string): number {
@@ -140,6 +141,7 @@ describe('restarting a session', () => {
   let replies: Partial<Record<Kind, ExecReply | (() => ExecReply | Promise<ExecReply>)>>;
 
   beforeEach(async () => {
+    credentials = { claudeToken: 'sk-ant-oat-claude', openaiKey: 'oa-codex' };
     vi.stubEnv('WORKBENCHES_ENABLED', 'true');
     vi.stubEnv('FLEET_API_TOKEN', 'fleet-token');
     vi.stubEnv('FLEET_PINNED_ENDPOINT', '');
@@ -218,6 +220,99 @@ describe('restarting a session', () => {
     ((fleet.created[i] as { mcpServers?: Array<{ name: string }> }).mcpServers ?? []).map((s) => s.name);
 
   describe('the request', () => {
+    it.each([
+      ['claude', true, 'anthropic', 'claude-sonnet-5-5'],
+      ['codex', true, 'openai', 'gpt-6.1-terra'],
+      ['claude', false, 'anthropic', 'claude-sonnet-5-5'],
+      ['codex', false, 'openai', 'gpt-6.1-terra'],
+    ] as const)('switches Antigravity to %s with both credentials: %s', async (agent, both, provider, model) => {
+      vi.spyOn(turns, 'startQueuedIfIdle').mockResolvedValue(false);
+      if (!both) credentials = agent === 'claude' ? { claudeToken: 'sk-ant-oat-claude' } : { openaiKey: 'oa-codex' };
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: 'gemini-4-hydrogen', turnCount: 1 });
+
+      await expect(switchChatAgent((await store.getChat('chat-a'))!, await row(), agent, null))
+        .resolves.toMatchObject({ agent, model, agentSessionId: null });
+
+      expect(fleet.created).toHaveLength(1);
+      expect(fleet.created[0]).toMatchObject({ provider, policy: { credentials: { google: 'none' } } });
+      expect(fleet.created[0]).not.toHaveProperty('googleKey');
+      expect(fleet.created[0]).not.toHaveProperty('googleState');
+      expect(sandboxAgents(await row())).toContain(agent);
+      expect((await row()).sandboxId).toBe(NEW_BOX);
+      expect(fleet.deleted).toContain(OLD_BOX);
+      expect(fleet.scripts.some((script) => script.includes('staged.patch.gz') && script.includes('git apply'))).toBe(true);
+      expect(fleet.scripts.some((script) => script.includes('unstaged.patch.gz') && script.includes('git apply'))).toBe(true);
+    });
+
+    it.each(['claude', 'codex'] as const)('moves the sandbox after stopping an Antigravity turn before switching to %s', async (agent) => {
+      vi.spyOn(turns, 'startQueuedIfIdle').mockResolvedValue(false);
+      const cancel = vi.spyOn(turns, 'cancelTurn').mockImplementation(async (id) => {
+        await store.updateChat(id, { status: 'idle' });
+      });
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: 'gemini-4-hydrogen', status: 'running' });
+
+      await expect(switchChatAgent((await store.getChat('chat-a'))!, await row(), agent, null))
+        .resolves.toMatchObject({ agent, status: 'idle', agentSessionId: null });
+
+      expect(cancel).toHaveBeenCalledWith('chat-a');
+      expect(fleet.created).toHaveLength(1);
+      expect(sandboxAgents(await row())).toContain(agent);
+      expect(fleet.deleted).toContain(OLD_BOX);
+    });
+
+    it.each(['claude', 'codex'] as const)('holds queued messages until the Antigravity switch to %s is complete', async (agent) => {
+      const agentsAtDrain: string[] = [];
+      vi.spyOn(turns, 'startQueuedIfIdle').mockImplementation(async (id) => {
+        agentsAtDrain.push((await store.getChat(id))!.agent);
+        return false;
+      });
+      const queuedMessages = [{ id: 'queued', text: 'Continue the task', queuedAt: new Date().toISOString() }];
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: 'gemini-4-hydrogen', queuedMessages });
+
+      await switchChatAgent((await store.getChat('chat-a'))!, await row(), agent, null);
+
+      await vi.waitFor(() => expect(agentsAtDrain).toEqual([agent]));
+      expect(await store.getChat('chat-a')).toMatchObject({ agent, queuedMessages });
+    });
+
+    it.each(['claude', 'codex'] as const)('keeps the Antigravity sandbox when %s credentials are missing', async (agent) => {
+      credentials = agent === 'claude' ? { openaiKey: 'oa-codex' } : { claudeToken: 'sk-ant-oat-claude' };
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+
+      await expect(switchChatAgent((await store.getChat('chat-a'))!, await row(), agent, null))
+        .rejects.toMatchObject({
+          code: 'sandbox_wrong_agent',
+          message: expect.stringContaining(agent === 'claude' ? 'Claude subscription' : 'Codex (ChatGPT) subscription'),
+        });
+
+      expect(fleet.created).toHaveLength(0);
+      expect(fleet.deleted).not.toContain(OLD_BOX);
+      expect(await row()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(await store.getChat('chat-a')).toMatchObject({ agent: 'antigravity', model: 'gemini-4-hydrogen' });
+    });
+
+    it('keeps the old sandbox if a turn starts before the switch claims the move', async () => {
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: 'gemini-4-hydrogen' });
+      const claimMove = store.claimMove;
+      vi.spyOn(store, 'claimMove').mockImplementation(async (...args) => {
+        await store.updateChat('chat-a', { status: 'running' });
+        return claimMove(...args);
+      });
+
+      await expect(switchChatAgent((await store.getChat('chat-a'))!, await row(), 'codex', null))
+        .rejects.toMatchObject({ code: 'sandbox_wrong_agent' });
+
+      expect(fleet.created).toHaveLength(0);
+      expect(fleet.deleted).not.toContain(OLD_BOX);
+      expect(await row()).toMatchObject({ status: 'ready', sandboxId: OLD_BOX });
+      expect(await store.getChat('chat-a')).toMatchObject({ agent: 'antigravity', status: 'running' });
+    });
+
     it('replaces a single-agent box and transfers its work before allowing the other agent', async () => {
       const before = await row();
       expect(sandboxAgents(before)).toEqual(['claude']);
@@ -369,7 +464,7 @@ describe('restarting a session', () => {
 
   describe('the route', () => {
     const post = async (body: unknown, user = 'owner-a') => {
-      const route = workbenchRoutes().stack.find((layer) => layer.route?.path === '/:id/restart')!.route;
+      const route = workbenchRoutes().stack.find((layer) => layer.route?.path === '/:id/restart')!.route!;
       let status = 200;
       let response: { data?: { outcome?: string; continued?: boolean } } = {};
       const res = {
