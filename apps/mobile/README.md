@@ -192,7 +192,11 @@ Callbacks require the exact configured scheme, host, and path. Extra, duplicate,
 The attempt expires after five minutes. The app claims a code before exchange and exchanges it once.
 A cold callback requires the saved attempt and verifier.
 A restart after an exchange starts requires a fresh attempt if no session was saved.
-Cancel, timeout, rejected exchange, and logout remove pending attempt data.
+Timeout, rejected exchange, an in-app cancel, and logout remove pending attempt data.
+A closed auth browser keeps the attempt until it expires. The flow can finish in Safari or Chrome and
+return through the app scheme. On Android, `dismiss` can also arrive before the callback link.
+`signin_failed` sends `elapsedMs` (how long the auth browser was open) and `finalUrlScheme` and `finalUrlHost`
+(the last URL the browser or a link gave back). `lateCallback` marks a callback that came as a link after the browser step.
 Native intent handling removes callback parameters before navigation.
 The callback route never reads OAuth parameters from route state.
 

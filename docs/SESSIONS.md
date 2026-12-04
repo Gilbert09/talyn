@@ -2,6 +2,30 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Mobile sign-in: keep the attempt after a closed browser, and measure the browser step (2026-12-04)
+
+In 60 days, 53 people opened the mobile app and 3 signed in. Every failure is `signin_failed` with `stage: 'cancelled'`.
+iOS reports `cancel: ... WebAuthenticationSession error 1` (the person closed the sheet). Android reports `dismiss`.
+People retry about 8 times, 4 to 18 seconds apart.
+
+What the evidence shows:
+- Production Supabase accepts `talyn-mobile://auth/callback` today. A `GET /auth/v1/verify` with a bad token redirects to it.
+  It sends a disallowed `redirect_to` to the Site URL, which is `http://localhost:3000/`, a dead end in an auth browser.
+- The one iOS GitHub sign-in that worked (build 6, 2026-11-16) failed three times first. Then a callback link reached
+  the app through the scheme, not through the auth session, and the next attempt finished.
+- On Android, some attempts end with the app reopened at `/` and no event at all. The cause is not proven.
+
+Changes:
+- A browser `cancel` or `dismiss` keeps the pending attempt and verifier until the five-minute expiry.
+  A callback link that arrives later (Safari or Chrome finished the flow, or Android sent `dismiss` first) now signs in.
+  Before, `fail()` removed the verifier, so that link failed as `expired`, with no event.
+- `signin_failed` now has `elapsedMs`, `finalUrlScheme`, `finalUrlHost` and `lateCallback`. The event is sent once per
+  failure (`failure.seq`), so a late link that fails and an in-app cancel (`detail: 'in_app'`) are reported too.
+- `logged_in` has `lateCallback: true` when the session came from a late link.
+
+JavaScript only, so it ships as an OTA update. Next step: read `elapsedMs`. Under about 3 s on iOS means people cancel
+the "wants to use supabase.co to sign in" prompt. A long time with no `finalUrlHost` means the flow did not return.
+
 ## Useful without an agent (2026-12-04)
 
 PostHog showed the onboarding agent step as the main leak: 27 people reached it, 5 connected an agent and 17 skipped. A skip landed on the session composer, which could not run anything, so the app looked broken.

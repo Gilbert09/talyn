@@ -14,6 +14,7 @@ import { rememberIntent } from '../navigation/intents';
 import type { MobileConfig } from '../config';
 import { listenForCallbacks, receiveCallback } from './callback';
 import { createMobileRuntime, type MobileRuntime } from './runtime';
+import { loggedInProperties, signInFailedProperties } from './signInAnalytics';
 import { startFailure, type StartFailure } from './startFailure';
 
 const RuntimeContext = createContext<MobileRuntime | null>(null);
@@ -94,19 +95,20 @@ function AnalyticsBinding() {
   const userId = auth.user?.id;
   const email = auth.user?.email;
   const githubLogin = auth.user?.githubLogin;
+  const lateCallback = auth.lateCallback;
   // undefined: auth has not resolved yet; null: resolved to signed out.
   const previousUser = useRef<string | null | undefined>(undefined);
-  const previousStatus = useRef(auth.status);
+  const reportedFailure = useRef<number | null>(null);
 
   useEffect(() => { setAnalyticsReachability(network); }, [network]);
 
+  // One event per failure, including a callback link that fails after the browser step ended.
   useEffect(() => {
-    const before = previousStatus.current;
-    previousStatus.current = auth.status;
-    if (before === 'signingIn' && auth.status === 'signedOut' && auth.issue) {
-      trackEvent('signin_failed', { stage: auth.issue === 'timeout' ? 'callback_timeout' : auth.issue, ...(auth.detail ? { detail: auth.detail } : {}) });
-    }
-  }, [auth.status, auth.issue, auth.detail]);
+    const failure = auth.failure;
+    if (!failure || failure.seq === reportedFailure.current) return;
+    reportedFailure.current = failure.seq;
+    trackEvent('signin_failed', signInFailedProperties(auth));
+  }, [auth]);
 
   useEffect(() => {
     const before = previousUser.current;
@@ -114,7 +116,7 @@ function AnalyticsBinding() {
       previousUser.current = userId;
       identifyAnalyticsUser(userId, { ...(email ? { email } : {}), ...(githubLogin ? { github_login: githubLogin } : {}) });
       // A restored session is not a sign-in.
-      if (before === null) trackEvent('logged_in');
+      if (before === null) trackEvent('logged_in', loggedInProperties({ lateCallback }));
     } else if (auth.status === 'signedOut') {
       previousUser.current = null;
       if (before) {
@@ -123,7 +125,7 @@ function AnalyticsBinding() {
         resetAnalyticsUser();
       }
     }
-  }, [userId, email, githubLogin, auth.status]);
+  }, [userId, email, githubLogin, auth.status, lateCallback]);
 
   useEffect(() => { if (workspaceId) registerSuperProperties({ workspace_id: workspaceId }); }, [workspaceId]);
 

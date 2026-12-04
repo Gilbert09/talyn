@@ -26,9 +26,39 @@ export interface AuthSnapshot {
   issue: SignInError['kind'] | 'outage' | null;
   /** What the browser or OS reported when sign-in failed, for analytics. */
   detail?: string;
+  /** Analytics only: set with every failed sign-in. */
+  failure?: SignInFailure;
+  /** Analytics only: the session came from a callback link that arrived after the browser step had ended. */
+  lateCallback?: true;
   notice?: 'deleted';
 }
+/**
+ * What is known about the browser step of a failed sign-in. It separates a person who closed the browser at once
+ * from a flow that never returned. It never holds a URL path, query, code, or token.
+ */
+export interface SignInFailure {
+  /** Goes up by one with each failure, so each failure is reported once. */
+  seq: number;
+  /** How long the auth browser was open. Absent when no browser opened. */
+  elapsedMs?: number;
+  /** The scheme and host of the last URL that the browser or a link gave back. */
+  finalUrlScheme?: string;
+  finalUrlHost?: string;
+  /** The callback came as a link after the browser step had ended. */
+  lateCallback?: true;
+}
 type Attempt = { callback: string; startedAt: number; phase: 'awaiting' | 'exchanging' };
+type BrowserStep = { openedAt: number; closedAt?: number; url?: string };
+
+function urlParts(raw: string | undefined): Pick<SignInFailure, 'finalUrlScheme' | 'finalUrlHost'> {
+  if (!raw) return {};
+  try {
+    const url = new URL(raw);
+    const scheme = url.protocol.replace(/:$/, '').slice(0, 64);
+    const host = url.host.slice(0, 253);
+    return { ...(scheme ? { finalUrlScheme: scheme } : {}), ...(host ? { finalUrlHost: host } : {}) };
+  } catch { return {}; }
+}
 
 function snapshotUser(user: User): NonNullable<AuthSnapshot['user']> {
   const login = (user.user_metadata as { user_name?: unknown } | undefined)?.user_name;
@@ -57,6 +87,8 @@ export class AuthController {
   private cleanup: Promise<void> | null = null;
   private cleanupUser: string | null = null;
   private cancelBrowser: (() => void) | null = null;
+  private browserStep: BrowserStep | null = null;
+  private failures = 0;
 
   constructor(private auth: AuthGateway, private storage: SecureSessionStorage,
     private browser: AuthBrowser, private callback: string,
@@ -70,7 +102,7 @@ export class AuthController {
     for (const listener of this.listeners) listener();
   }
   private valid(epoch: number) { return !this.disposed && !this.blocked && this.epoch === epoch; }
-  private async accept(session: Session | null, epoch: number) {
+  private async accept(session: Session | null, epoch: number, lateCallback = false) {
     if (!this.valid(epoch)) return;
     const prior = this.session?.user.id ?? null;
     if (prior !== (session?.user.id ?? null)) {
@@ -79,7 +111,8 @@ export class AuthController {
     }
     this.session = session;
     this.setActive(this.active);
-    this.publish({ status: session ? 'signedIn' : 'signedOut', user: session ? snapshotUser(session.user) : null, issue: null });
+    this.publish({ status: session ? 'signedIn' : 'signedOut', user: session ? snapshotUser(session.user) : null, issue: null,
+      ...(session && lateCallback ? { lateCallback: true as const } : {}) });
   }
 
   private async pending(): Promise<Attempt | null> {
@@ -130,6 +163,7 @@ export class AuthController {
   };
   private async runSignIn(epoch: number) {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    this.browserStep = null;
     try {
       await this.clearAttempt();
       if (!this.valid(epoch)) return;
@@ -144,7 +178,11 @@ export class AuthController {
         this.cancelBrowser = () => reject(new SignInError('cancelled'));
         timer = setTimeout(() => reject(new SignInError('timeout')), ATTEMPT_TTL_MS);
       });
+      const step: BrowserStep = { openedAt: this.now() };
+      this.browserStep = step;
       const response = await Promise.race([this.browser.open(result.data.url, this.callback), interrupted]);
+      step.closedAt = this.now();
+      if (response.url) step.url = response.url;
       if (!this.valid(epoch)) return;
       if (response.type === 'success' && response.url) await this.handleCallback(response.url);
       else if (this.exchange) await this.exchange;
@@ -153,7 +191,9 @@ export class AuthController {
       // A warm link can finish before the browser reports dismissal.
       if (this.exchange) await this.exchange;
       if (this.valid(epoch) && !this.session) {
-        await this.fail(error);
+        // A browser that was closed keeps the attempt until it expires. The flow can still finish in Safari or
+        // Chrome and return through the app scheme, and on Android `dismiss` can arrive before the callback link.
+        await this.fail(error, { keepAttempt: error instanceof SignInError && error.kind === 'cancelled' });
       }
     } finally {
       if (timer) clearTimeout(timer);
@@ -174,6 +214,7 @@ export class AuthController {
     return this.login;
   };
   private async runPasswordSignIn(email: string, password: string, epoch: number) {
+    this.browserStep = null;
     try {
       await this.clearAttempt();
       if (!this.valid(epoch)) return;
@@ -188,8 +229,9 @@ export class AuthController {
 
   cancelSignIn = () => {
     if (this.snapshot.status !== 'signingIn') return;
+    const failure = this.failureInfo(false);
     void this.signOut().then(() => {
-      if (this.snapshot.status === 'signedOut') this.publish({ ...this.snapshot, issue: 'cancelled' });
+      if (this.snapshot.status === 'signedOut') this.publish({ ...this.snapshot, issue: 'cancelled', detail: 'in_app', failure });
     });
   };
 
@@ -201,6 +243,8 @@ export class AuthController {
     return this.exchange;
   };
   private async exchangeCallback(url: string, epoch: number) {
+    // The auth session returns its URL itself. A callback while no sign-in is in progress came as a link instead.
+    const late = this.snapshot.status !== 'signingIn';
     try {
       const code = callbackCode(url, this.callback);
       const pending = await this.pending();
@@ -213,16 +257,27 @@ export class AuthController {
       if (!this.valid(epoch)) return;
       if (result.error || !result.data.session) throw new SignInError('failed');
       await this.clearAttempt();
-      await this.accept(result.data.session, epoch);
+      await this.accept(result.data.session, epoch, late);
     } catch (error) {
-      if (this.valid(epoch)) await this.fail(error);
+      if (this.valid(epoch)) await this.fail(error, { late, url });
     } finally { this.browser.dismiss(); }
   }
-  private async fail(error: unknown) {
+  /** `url` is a callback the app received. Otherwise the report uses what the browser gave back. */
+  private failureInfo(late: boolean, url = this.browserStep?.url): SignInFailure {
+    const step = this.browserStep;
+    return {
+      seq: ++this.failures,
+      ...(step ? { elapsedMs: Math.max(0, (step.closedAt ?? this.now()) - step.openedAt) } : {}),
+      ...urlParts(url),
+      ...(late ? { lateCallback: true as const } : {}),
+    };
+  }
+  private async fail(error: unknown, options: { keepAttempt?: boolean; late?: boolean; url?: string } = {}) {
     try {
-      await this.clearAttempt();
+      if (!options.keepAttempt) await this.clearAttempt();
       const detail = (error instanceof SignInError ? error.detail : error instanceof Error ? error.message : undefined)?.slice(0, 200);
-      this.publish({ status: 'signedOut', user: null, issue: error instanceof SignInError ? error.kind : 'failed', ...(detail ? { detail } : {}) });
+      this.publish({ status: 'signedOut', user: null, issue: error instanceof SignInError ? error.kind : 'failed',
+        ...(detail ? { detail } : {}), failure: this.failureInfo(options.late ?? false, options.url) });
     } catch { this.publish({ status: 'locked', user: null, issue: 'storage' }); }
   }
 
@@ -294,6 +349,7 @@ export class AuthController {
     this.setActive(this.active);
     this.cancelBrowser?.();
     this.browser.dismiss();
+    this.browserStep = null;
     const prior = this.session?.user.id ?? this.cleanupUser;
     this.cleanupUser = prior;
     this.session = null;

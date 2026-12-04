@@ -43,7 +43,8 @@ async function setup(restored: Session | null = null) {
     for (let i = 0; i < 80 && !browser.open.mock.calls.length; i++) await Promise.resolve();
     return { task };
   };
-  return { auth, storage, browser, response, controller, begin, boundary, values, make, advance: () => { now += ATTEMPT_TTL_MS; } };
+  return { auth, storage, browser, response, controller, begin, boundary, values, make,
+    advance: () => { now += ATTEMPT_TTL_MS; }, tick: (ms: number) => { now += ms; } };
 }
 
 describe('native authentication', () => {
@@ -69,22 +70,99 @@ describe('native authentication', () => {
   ])('handles browser result %j', async (value, detail) => {
     const { begin, response, controller, storage } = await setup();
     const { task } = await begin(); response.resolve(value); await task;
-    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'cancelled', detail });
+    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'cancelled', detail, failure: { seq: 1, elapsedMs: 0 } });
+    // A closed browser keeps the attempt, so a callback link that arrives later can still finish.
+    expect(await storage.getItem('session-code-verifier')).toBe('library-verifier');
+    expect(JSON.parse(await storage.getItem('attempt') ?? '{}')).toMatchObject({ callback, phase: 'awaiting' });
+  });
+  it.each([
+    ['closed at once', 1200, { type: 'cancel' }],
+    ['left open', 95_000, { type: 'dismiss' }],
+  ])('reports how long the browser was open: %s', async (_name, ms, value) => {
+    const { begin, response, controller, tick } = await setup();
+    const { task } = await begin(); tick(ms); response.resolve(value); await task;
+    expect(controller.getSnapshot().failure).toEqual({ seq: 1, elapsedMs: ms });
+  });
+  it.each([
+    ['other://auth/callback?code=secret', 'other', 'auth'],
+    ['talyn-mobile-development://auth/wrong?code=secret', 'talyn-mobile-development', 'auth'],
+    ['https://app.talyn.dev/callback?code=secret', 'https', 'app.talyn.dev'],
+    ['http://localhost:3000/?code=secret', 'http', 'localhost:3000'],
+  ])('reports the scheme and host of an unexpected return %s', async (url, scheme, host) => {
+    const { begin, response, controller, tick } = await setup();
+    const { task } = await begin(); tick(3000); response.resolve({ type: 'success', url }); await task;
+    expect(controller.getSnapshot()).toMatchObject({ issue: 'invalid', failure: { seq: 1, elapsedMs: 3000, finalUrlScheme: scheme, finalUrlHost: host } });
+    expect(JSON.stringify(controller.getSnapshot())).not.toMatch(/secret|callback|wrong/);
+  });
+  it('numbers each failure so each one is reported once', async () => {
+    const { controller, begin, response } = await setup();
+    const first = await begin(); response.resolve({ type: 'cancel' }); await first.task;
+    const seq = controller.getSnapshot().failure?.seq;
+    const again = controller.signIn(); await again;
+    expect(controller.getSnapshot().failure?.seq).toBe((seq ?? 0) + 1);
+  });
+  it.each([
+    ['cancel', { type: 'cancel', error: 'The operation couldn’t be completed.' }],
+    ['dismiss', { type: 'dismiss' }],
+  ])('finishes sign-in from a callback link that arrives after the browser closed: %s', async (_name, value) => {
+    const { begin, response, controller, auth, storage, tick } = await setup();
+    const { task } = await begin(); tick(8000); response.resolve(value); await task;
+    expect(controller.getSnapshot()).toMatchObject({ status: 'signedOut', issue: 'cancelled' });
+    tick(60_000);
+    await controller.handleCallback(`${callback}?code=code`);
+    expect(auth.exchangeCodeForSession).toHaveBeenCalledWith('code');
+    expect(controller.getSnapshot()).toEqual({ status: 'signedIn', user: { id: 'alice', email: 'alice@example.com' }, issue: null, lateCallback: true });
+    expect(await storage.getItem('attempt')).toBeNull();
     expect(await storage.getItem('session-code-verifier')).toBeNull();
+  });
+  it('does not mark a callback from the auth session as late', async () => {
+    const { begin, response, controller } = await setup();
+    const { task } = await begin(); response.resolve({ type: 'success', url: `${callback}?code=code` }); await task;
+    expect(controller.getSnapshot().lateCallback).toBeUndefined();
+  });
+  it('marks a warm callback link during the browser step as not late', async () => {
+    const { begin, response, controller } = await setup(); const { task } = await begin();
+    await controller.handleCallback(`${callback}?code=code`); response.resolve({ type: 'dismiss' }); await task;
+    expect(controller.getSnapshot()).toEqual({ status: 'signedIn', user: { id: 'alice', email: 'alice@example.com' }, issue: null });
+  });
+  it.each(['expired', 'rejected'])('reports a late callback link that cannot finish: %s', async (kind) => {
+    const { begin, response, controller, auth, advance, storage } = await setup();
+    const { task } = await begin(); response.resolve({ type: 'cancel' }); await task;
+    if (kind === 'expired') advance(); else auth.exchangeCodeForSession.mockResolvedValue(result(null, new Error('secret')));
+    await controller.handleCallback(`${callback}?code=code`);
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'signedOut', issue: kind === 'expired' ? 'expired' : 'failed',
+      failure: { seq: 2, lateCallback: true, finalUrlScheme: 'talyn-mobile-development', finalUrlHost: 'auth' },
+    });
+    expect(auth.exchangeCodeForSession).toHaveBeenCalledTimes(kind === 'expired' ? 0 : 1);
+    expect(await storage.getItem('attempt')).toBeNull();
+  });
+  it('starts a fresh attempt after a browser cancel', async () => {
+    const { begin, response, controller, auth, storage } = await setup();
+    const first = await begin(); response.resolve({ type: 'cancel' }); await first.task;
+    auth.signInWithOAuth.mockImplementationOnce(async () => {
+      expect(await storage.getItem('session-code-verifier')).toBeNull();
+      await storage.setItem('session-code-verifier', 'second-verifier');
+      return { data: { url: 'https://supabase.test/auth/v1/authorize?state=second' }, error: null };
+    });
+    await controller.signIn();
+    expect(auth.signInWithOAuth).toHaveBeenCalledTimes(2);
+    expect(await storage.getItem('session-code-verifier')).toBe('second-verifier');
   });
   it('reports why the browser could not start', async () => {
     const { auth, storage, browser, controller } = await setup();
     browser.open.mockImplementationOnce(() => Promise.reject(new Error('x'.repeat(300))));
     await controller.signIn();
     expect(auth.signInWithOAuth).toHaveBeenCalled();
-    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'failed', detail: 'x'.repeat(200) });
+    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'failed', detail: 'x'.repeat(200), failure: { seq: 1, elapsedMs: 0 } });
     expect(await storage.getItem('attempt')).toBeNull();
   });
   it('reports no detail when the auth service refuses to start', async () => {
     const { auth, controller } = await setup();
     auth.signInWithOAuth.mockResolvedValueOnce({ data: { url: null }, error: new Error('provider is disabled') });
     await controller.signIn();
-    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'failed' });
+    // No browser opened, so there is no time or URL to report.
+    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'failed', failure: { seq: 1 } });
   });
   it('handles timeout and dismisses the browser', async () => {
     jest.useFakeTimers();
@@ -129,6 +207,12 @@ describe('native authentication', () => {
     if (kind === 'expired') advance();
     const restarted = make(); await restarted.restore(); await restarted.handleCallback(`${callback}?code=code`);
     expect(auth.exchangeCodeForSession).not.toHaveBeenCalled(); expect(restarted.getSnapshot().issue).toBe('expired');
+  });
+  it('reports a cold callback link as late, with no browser time', async () => {
+    const { make, auth } = await setup();
+    const restarted = make(); await restarted.restore(); await restarted.handleCallback(`${callback}?code=code`);
+    expect(auth.exchangeCodeForSession).not.toHaveBeenCalled();
+    expect(restarted.getSnapshot().failure).toEqual({ seq: 1, lateCallback: true, finalUrlScheme: 'talyn-mobile-development', finalUrlHost: 'auth' });
   });
   it('deduplicates refresh and retains the account during an auth outage', async () => {
     const { controller, auth } = await setup(session());
@@ -216,6 +300,11 @@ it('clears pending secure data when the person cancels sign-in', async () => {
   expect(controller.getSnapshot()).toMatchObject({ status: 'signedOut', issue: 'cancelled' });
   expect(values.size).toBe(0);
 });
+it('reports a cancel from the app with how long the browser was open', async () => {
+  const { controller, begin, tick } = await setup(); const { task } = await begin();
+  tick(42_000); controller.cancelSignIn(); await task; await controller.signOut();
+  expect(controller.getSnapshot()).toMatchObject({ status: 'signedOut', issue: 'cancelled', detail: 'in_app', failure: { seq: 1, elapsedMs: 42_000 } });
+});
 it('waits for refresh completion before logout cleanup', async () => {
   const { controller, auth, storage, values } = await setup(session());
   const pending = deferred<ReturnType<typeof result>>();
@@ -267,7 +356,7 @@ describe('password sign-in for store review', () => {
     const { controller, auth } = await setup();
     auth.signInWithPassword.mockResolvedValueOnce(outcome);
     await controller.signInWithPassword('reviewer@example.com', 'secret-password');
-    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'credentials' });
+    expect(controller.getSnapshot()).toEqual({ status: 'signedOut', user: null, issue: 'credentials', failure: { seq: 1 } });
     expect(await controller.getAccessToken()).toBeNull();
   });
   it('stays signed out when the request throws', async () => {
