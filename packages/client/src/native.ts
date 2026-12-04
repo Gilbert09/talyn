@@ -87,6 +87,9 @@ import type {
   McpServerInput,
   FleetAccountView,
   FleetAccountsResponse,
+  ClaudePendingSignIn,
+  CodexDeviceSignIn,
+  CodexDevicePollResult,
   FleetAgent,
   WorkflowCounts,
   PostHogInboxBacklogCount,
@@ -727,6 +730,16 @@ export interface ClaudeSignInTarget {
   label?: string;
 }
 
+export interface ClaudeSignInStart {
+  url: string;
+  /** Absent on an older backend. */
+  expiresAt?: string;
+  /** True when the server handed back the sign-in that was already live. */
+  reused?: boolean;
+  /** Names the sign-in for `cancelClaudeSignIn`. Absent on an older backend. */
+  signInId?: string;
+}
+
 export const cloudProviders = {
   list: (workspaceId: string) =>
     request<CloudProviderInfo[]>('GET', `/cloud-providers?workspaceId=${workspaceId}`),
@@ -759,11 +772,23 @@ export const cloudProviders = {
   cancelAntigravitySignIn: (workspaceId: string, loginId: string) =>
     request<void>('POST', '/cloud-providers/selfhosted/antigravity/cancel', { workspaceId, loginId }),
 
-  startClaudeSignIn: (workspaceId: string, options?: ClaudeSignInTarget) =>
-    request<{ url: string }>('POST', '/cloud-providers/selfhosted/claude/authorize', {
+  /**
+   * A second call for the same target hands back the live sign-in, so a code
+   * from a tab that is already open still works. `restart` asks for a new one.
+   */
+  startClaudeSignIn: (workspaceId: string, options?: ClaudeSignInTarget & { restart?: boolean }) =>
+    request<ClaudeSignInStart>('POST', '/cloud-providers/selfhosted/claude/authorize', {
       workspaceId,
       ...options,
     }),
+
+  /** The live sign-in and its authorize URL. 404 `signin_not_found` when there is none. */
+  claudeSignInPending: (workspaceId: string) =>
+    request<ClaudePendingSignIn & { url: string }>('GET', `/cloud-providers/selfhosted/claude/pending?workspaceId=${encodeURIComponent(workspaceId)}`),
+
+  /** Stop the sign-in named by `signInId`, so it does not come back on the next load. A newer sign-in is left alone. */
+  cancelClaudeSignIn: (workspaceId: string, signInId: string) =>
+    request<{ cleared: boolean }>('POST', '/cloud-providers/selfhosted/claude/cancel', { workspaceId, signInId }),
 
   /**
    * Finish it with the code copied off Anthropic's page (`code#state`). The
@@ -775,6 +800,22 @@ export const cloudProviders = {
       code,
       ...options,
     }),
+
+  /**
+   * Start a ChatGPT device-code sign-in. A second call for the same target
+   * hands back the live code. 409 `codex_device_auth_disabled` when device
+   * code login is off on the ChatGPT account.
+   */
+  startCodexDeviceSignIn: (workspaceId: string, options?: { accountId?: string; newAccount?: boolean; restart?: boolean }) =>
+    request<CodexDeviceSignIn & { reused: boolean }>('POST', '/cloud-providers/selfhosted/codex/device/start', { workspaceId, ...options }),
+
+  /** One poll. Call it at the sign-in's `intervalSec`. */
+  pollCodexDeviceSignIn: (workspaceId: string, pollId: string) =>
+    request<CodexDevicePollResult>('POST', '/cloud-providers/selfhosted/codex/device/poll', { workspaceId, pollId }),
+
+  /** Stop the device sign-in named by `pollId`. A newer one is left alone. */
+  cancelCodexDeviceSignIn: (workspaceId: string, pollId: string) =>
+    request<{ cleared: boolean }>('POST', '/cloud-providers/selfhosted/codex/device/cancel', { workspaceId, pollId }),
 
   fleetAccounts: {
     list: (workspaceId: string) =>

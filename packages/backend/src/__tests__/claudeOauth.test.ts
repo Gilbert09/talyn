@@ -172,6 +172,26 @@ describe('claude oauth', () => {
     it('accepts a bare code unchanged', () => {
       expect(splitPastedCode('abc123')).toEqual({ code: 'abc123' });
     });
+
+    it.each([
+      ['a bare code', 'abc123', { code: 'abc123' }],
+      ['code#state', 'abc123#state-xyz', { code: 'abc123', state: 'state-xyz' }],
+      ['code# with no state', 'abc123#', { code: 'abc123' }],
+      ['surrounding whitespace', '\n\t abc123#state-xyz \n', { code: 'abc123', state: 'state-xyz' }],
+      ['a line break inside the copy', 'abc\n123#state-xyz', { code: 'abc123', state: 'state-xyz' }],
+      ['the callback address', 'https://console.anthropic.com/oauth/code/callback?code=abc123&state=state-xyz', { code: 'abc123', state: 'state-xyz' }],
+      ['the address with state first', 'https://console.anthropic.com/oauth/code/callback?state=state-xyz&code=abc123', { code: 'abc123', state: 'state-xyz' }],
+      ['the address with no state', 'https://console.anthropic.com/oauth/code/callback?code=abc123', { code: 'abc123' }],
+      ['the address with a fragment', 'https://console.anthropic.com/oauth/code/callback?code=abc123#state=state-xyz', { code: 'abc123', state: 'state-xyz' }],
+      ['an encoded code in the address', 'https://x.test/cb?code=a%2Bb&state=s', { code: 'a+b', state: 's' }],
+      ['a bare query string', 'code=abc123&state=state-xyz', { code: 'abc123', state: 'state-xyz' }],
+      ['an address with no code', 'https://claude.ai/settings', { code: '' }],
+      ['an address with an empty code', 'https://x.test/cb?code=&state=s', { code: '', state: 's' }],
+      ['only a state', '#state-xyz', { code: '', state: 'state-xyz' }],
+      ['nothing but whitespace', '   ', { code: '' }],
+    ])('reads %s', (_name, pasted, expected) => {
+      expect(splitPastedCode(pasted)).toEqual(expected);
+    });
   });
 
   describe('exchange', () => {

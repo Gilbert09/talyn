@@ -276,8 +276,9 @@ export function setupRoutes(app: Express): void {
   // See routes/github.ts.
   app.use(`${api}/github`, mount(githubReadRoutes()));
 
-  // The fleet account list, which waits on the vendors' usage APIs. Settings
-  // polls it every 60 s. The other cloud-provider routes stay below ownerScope.
+  // The fleet account list, which waits on the vendors' usage APIs (Settings
+  // polls it every 60 s), and the ChatGPT device sign-in, which waits on
+  // OpenAI on every poll. The other cloud-provider routes stay below ownerScope.
   // See routes/cloudProviders.ts.
   app.use(`${api}/cloud-providers`, mount(cloudProviderReadRoutes()));
 

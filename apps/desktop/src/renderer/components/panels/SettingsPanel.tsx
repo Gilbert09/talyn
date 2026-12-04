@@ -11,6 +11,7 @@ export function SettingsPanel() {
 
 export {
   ProviderConnectCards,
+  FleetAgentAccounts,
   FleetAgentRow,
   PostHogCodeCard,
   cloudProviderOffered,

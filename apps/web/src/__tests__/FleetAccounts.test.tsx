@@ -33,7 +33,6 @@ describe('FleetAccountsList on web', () => {
     onChanged.mockResolvedValue(undefined);
     render(<FleetAccountsList agent="codex" workspaceId="ws1" accounts={[]} activeId={null} switchAtPercent={95} onChanged={onChanged} />);
     fireEvent.click(screen.getByRole('button', { name: 'Connect Codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     fireEvent.change(await screen.findByLabelText('Codex auth JSON'), { target: { value: JSON.stringify({
       tokens: { access_token: 'access', refresh_token: 'refresh', account_id: 'account' },
     }) } });

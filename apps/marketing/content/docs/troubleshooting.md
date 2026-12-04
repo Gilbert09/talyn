@@ -17,7 +17,7 @@ To fix it for Claude:
 3. Paste the code from Anthropic into **Code from Anthropic**.
 4. Select **Finish sign-in**.
 
-To fix it for Codex, sign in to ChatGPT again: select **Sign in with ChatGPT** in the desktop app. In the web app, run `codex login` on your computer and paste the contents of `~/.codex/auth.json`.
+To fix it for Codex, sign in to ChatGPT again: select **Reconnect** on the row. The web and mobile apps show a code to enter on auth.openai.com. The desktop app opens the ChatGPT sign-in in your browser. If that does not finish, select **Having trouble? Sign in with a code instead**. See [Codex](/docs/connect-agents#codex).
 
 ## Usage limits and failover
 

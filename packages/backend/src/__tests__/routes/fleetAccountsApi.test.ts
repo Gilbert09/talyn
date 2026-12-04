@@ -212,6 +212,46 @@ describe('fleet accounts API', () => {
     expect(res.status).toBe(404);
   });
 
+  it.each([
+    ['no sign-in', null, null],
+    ['a new account', { newAccount: true }, { newAccount: true }],
+    ['a reconnect', 'reconnect', 'reconnect'],
+    ['an older label sign-in', { label: 'Old' }, { newAccount: true }],
+  ] as const)('lists the pending Claude sign-in for %s without its secrets', async (_name, option, expected) => {
+    const account = await add('claude_oauth');
+    if (option) {
+      const body = option === 'reconnect' ? { accountId: account.id } : option;
+      expect((await api('/selfhosted/claude/authorize', 'POST', { workspaceId: WS, ...body })).status).toBe(200);
+    }
+    const res = await api(`/selfhosted/accounts?workspaceId=${WS}`);
+    const payload = (await res.json()) as { data: FleetAccountsResponse };
+    if (!expected) {
+      expect(payload.data.claudePending).toBeNull();
+      return;
+    }
+    const stored = (await readSelfHostedConfig(WS))!.claudePendingAuth!;
+    expect(payload.data.claudePending).toEqual({
+      expiresAt: stored.expiresAt,
+      signInId: stored.signInId,
+      ...(expected === 'reconnect' ? { accountId: account.id } : expected),
+    });
+    const text = JSON.stringify(payload);
+    expect(stored.signInId).toMatch(/^[0-9a-f]{32}$/);
+    expect(stored.signInId).not.toBe(stored.state);
+    expect(text).not.toContain(stored.state);
+    expect(text).not.toContain(decryptString(stored.codeVerifierEnc));
+    expect(text).not.toMatch(/codeVerifier/);
+    expect(Object.keys(payload.data.claudePending!).sort()).toEqual(Object.keys({ expiresAt: 1, signInId: 1, ...(expected === 'reconnect' ? { accountId: 1 } : expected) }).sort());
+  });
+
+  it('lists no pending Claude sign-in once it has expired', async () => {
+    await patchSelfHostedConfig(WS, {
+      claudePendingAuth: { state: 's', codeVerifierEnc: encryptString('v'), expiresAt: new Date(Date.now() - 1000).toISOString(), newAccount: true },
+    });
+    const res = await api(`/selfhosted/accounts?workspaceId=${WS}`);
+    expect(((await res.json()) as { data: FleetAccountsResponse }).data.claudePending).toBeNull();
+  });
+
   it('parks a new label and a reconnect id on separate Claude sign-ins', async () => {
     const account = await add('claude_oauth');
     for (const option of [{ label: 'Second Claude' }, { accountId: account.id }]) {

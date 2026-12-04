@@ -77,17 +77,14 @@ export function ProviderConnectCards() {
  * "render nothing", but conflating them is how a card flashes in and out on
  * every settings visit.
  */
-export function SelfHostedFleetCard() {
-  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
-  const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
+/** The workspace's fleet accounts, polled every minute while the page is visible. */
+function useFleetAccounts(offered: boolean) {
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setCloudProviders = useWorkspaceStore((s) => s.setCloudProviders);
   const [fleetAccounts, setFleetAccounts] = useState<FleetAccountsResponse | null>(null);
   const [accountsError, setAccountsError] = useState<'unsupported' | 'failed' | null>(null);
   const workspaceIdRef = useRef(currentWorkspaceId);
   workspaceIdRef.current = currentWorkspaceId;
-  const entry = (cloudProviders ?? []).find((p) => p.type === 'selfhosted');
-  const offered = cloudProviderOffered(cloudProviders, 'selfhosted');
 
   const refreshAccounts = useCallback(async () => {
     if (!currentWorkspaceId) return;
@@ -115,6 +112,55 @@ export function SelfHostedFleetCard() {
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [offered, currentWorkspaceId, refreshAccounts]);
+
+  const onChanged = useCallback(async () => {
+    await refreshAccounts();
+    if (!currentWorkspaceId) return;
+    try {
+      setCloudProviders(await api.cloudProviders.list(currentWorkspaceId));
+    } catch {
+      // The account list still refreshes if provider status is unavailable.
+    }
+  }, [refreshAccounts, currentWorkspaceId, setCloudProviders]);
+  return { currentWorkspaceId, fleetAccounts, accountsError, refreshAccounts, onChanged };
+}
+
+/** One fleet agent's accounts, for a surface that shows a single agent (onboarding). */
+export function FleetAgentAccounts({ agent, startWithKey = false }: { agent: 'claude' | 'codex'; startWithKey?: boolean }) {
+  const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
+  const entry = (cloudProviders ?? []).find((p) => p.type === 'selfhosted');
+  const { currentWorkspaceId, fleetAccounts, accountsError, refreshAccounts, onChanged } = useFleetAccounts(cloudProviderOffered(cloudProviders, 'selfhosted'));
+  if (accountsError === 'unsupported') {
+    return <FleetAgentRow agent={agent} connected={(entry?.connectedAgents ?? []).includes(agent)} needsReauth={(entry?.reauthAgents ?? []).includes(agent)} onChanged={refreshAccounts} />;
+  }
+  if (accountsError === 'failed') {
+    return <div className="flex items-center gap-1 text-xs text-muted-foreground">
+      <span>Could not load accounts.</span>
+      <Button size="sm" variant="ghost" className="h-6 px-1" onClick={() => void refreshAccounts()}>Retry</Button>
+    </div>;
+  }
+  if (!currentWorkspaceId || !fleetAccounts) {
+    return <div role="status" aria-label={`Loading ${agent} accounts`} className="h-4 w-32 animate-pulse rounded bg-muted" />;
+  }
+  return <FleetAccountsList
+    agent={agent}
+    workspaceId={currentWorkspaceId}
+    accounts={fleetAccounts.accounts.filter((account) => account.agent === agent)}
+    activeId={fleetAccounts.active[agent]}
+    switchAtPercent={fleetAccounts.switchAtPercent}
+    claudePending={fleetAccounts.claudePending ?? null}
+    codexPending={fleetAccounts.codexDevicePending ?? null}
+    onChanged={onChanged}
+    startWithKey={startWithKey}
+  />;
+}
+
+export function SelfHostedFleetCard() {
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
+  const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
+  const entry = (cloudProviders ?? []).find((p) => p.type === 'selfhosted');
+  const offered = cloudProviderOffered(cloudProviders, 'selfhosted');
+  const { currentWorkspaceId, fleetAccounts, accountsError, refreshAccounts, onChanged } = useFleetAccounts(offered);
 
   if (!offered) return null;
 
@@ -173,14 +219,9 @@ export function SelfHostedFleetCard() {
             accounts={fleetAccounts.accounts.filter((account) => account.agent === agent)}
             activeId={fleetAccounts.active[agent]}
             switchAtPercent={fleetAccounts.switchAtPercent}
-            onChanged={async () => {
-              await refreshAccounts();
-              try {
-                setCloudProviders(await api.cloudProviders.list(currentWorkspaceId));
-              } catch {
-                // The account list still refreshes if provider status is unavailable.
-              }
-            }}
+            claudePending={fleetAccounts.claudePending ?? null}
+            codexPending={fleetAccounts.codexDevicePending ?? null}
+            onChanged={onChanged}
           />
         )}
         {antigravity && currentWorkspaceId && fleetAccounts && <FleetAccountsList agent="antigravity" workspaceId={currentWorkspaceId}

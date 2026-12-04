@@ -9,6 +9,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
  */
 
 jest.mock('../renderer/lib/api', () => ({
+  ApiError: class extends Error { status?: number; code?: string },
   loadAllRepos: jest.fn().mockResolvedValue([]),
   mergeRepos: jest.fn(),
   api: {
@@ -21,7 +22,10 @@ jest.mock('../renderer/lib/api', () => ({
     repositories: { list: jest.fn().mockResolvedValue([]) },
     workspaces: { list: jest.fn().mockResolvedValue([]), create: jest.fn() },
     environments: { list: jest.fn().mockResolvedValue([]) },
-    cloudProviders: { list: jest.fn().mockResolvedValue([]) },
+    cloudProviders: {
+      list: jest.fn().mockResolvedValue([]),
+      fleetAccounts: { list: jest.fn().mockResolvedValue({ accounts: [], switchAtPercent: 95, active: { claude: null, codex: null, antigravity: null } }) },
+    },
     posthog: { getStatus: jest.fn().mockResolvedValue({ connected: false }) },
     features: { get: jest.fn().mockResolvedValue(null) },
     ws: { on: jest.fn().mockReturnValue(() => {}) },

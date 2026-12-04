@@ -1,14 +1,14 @@
 import { startAntigravityLogin, completeAntigravityLogin, cancelAntigravityLogin, getAntigravityLoginStatus } from '../services/selfHosted/antigravityLogin.js';
 import { WorkbenchError } from '../services/workbenches/errors.js';
 import { Router, type Request, type Response } from 'express';
-import { DEFAULT_FLEET_SWITCH_AT_PERCENT, cloudProviderRank, type CloudProviderType, type ApiResponse, type FleetAgent, type FleetAccountView, type FleetAccountsResponse } from '@talyn/shared';
+import { DEFAULT_FLEET_SWITCH_AT_PERCENT, cloudProviderRank, type ClaudePendingSignIn, type CloudProviderType, type ApiResponse, type FleetAgent, type FleetAccountView, type FleetAccountsResponse } from '@talyn/shared';
 import { randomBytes } from 'crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDbClient } from '../db/client.js';
-import { workspaces as workspacesTable } from '../db/schema.js';
-import { captureWorkspaceEvent } from '../services/analytics.js';
+import { integrations as integrationsTable, workspaces as workspacesTable } from '../db/schema.js';
+import { captureAgentConnected, captureWorkspaceEvent } from '../services/analytics.js';
 import { assertUser, handleAccessError, requireWorkspaceAccess } from '../middleware/auth.js';
-import { ClaudeOAuthError, ClaudeReauthRequiredError, buildAuthorizeUrl, exchangeCode, splitPastedCode } from '../services/selfHosted/claudeOauth.js';
+import { ClaudeOAuthError, ClaudeReauthRequiredError, buildAuthorizeUrl, challengeForVerifier, exchangeCode, splitPastedCode } from '../services/selfHosted/claudeOauth.js';
 import {
   patchSelfHostedConfig,
   readSelfHostedConfig,
@@ -39,7 +39,69 @@ const PENDING_AUTH_TTL_MS = 30 * 60_000;
 function randomState(): string {
   return randomBytes(16).toString('hex');
 }
+
+interface PendingClaudeAuth {
+  state: string;
+  /** Not a secret: names the sign-in for cancel and resume. */
+  signInId?: string;
+  codeVerifierEnc: Parameters<typeof decryptString>[0];
+  expiresAt: string;
+  accountId?: string;
+  label?: string;
+  newAccount?: boolean;
+}
+
+/** The stored half-finished sign-in, or null when there is none or it has expired. */
+async function livePendingClaudeAuth(workspaceId: string): Promise<PendingClaudeAuth | null> {
+  const pending = (await readSelfHostedConfig(workspaceId))?.claudePendingAuth as PendingClaudeAuth | undefined;
+  return pending && Date.parse(pending.expiresAt) > Date.now() ? pending : null;
+}
+
+/**
+ * What a client may know about a live sign-in. Read in SQL so the verifier and
+ * the state never leave the database on the accounts poll, which runs every 60 s.
+ */
+async function pendingClaudeSignInView(workspaceId: string): Promise<ClaudePendingSignIn | null> {
+  const [row] = await getDbClient()
+    .select({
+      expiresAt: sql<string | null>`${integrationsTable.config} -> 'claudePendingAuth' ->> 'expiresAt'`,
+      signInId: sql<string | null>`${integrationsTable.config} -> 'claudePendingAuth' ->> 'signInId'`,
+      accountId: sql<string | null>`${integrationsTable.config} -> 'claudePendingAuth' ->> 'accountId'`,
+      adds: sql<boolean | null>`(${integrationsTable.config} -> 'claudePendingAuth' ->> 'newAccount') = 'true'
+        OR (${integrationsTable.config} -> 'claudePendingAuth' ->> 'label') IS NOT NULL`,
+    })
+    .from(integrationsTable)
+    .where(and(eq(integrationsTable.workspaceId, workspaceId), eq(integrationsTable.type, 'selfhosted'), eq(integrationsTable.enabled, true)))
+    .limit(1);
+  if (!row?.expiresAt || !(Date.parse(row.expiresAt) > Date.now())) return null;
+  return {
+    expiresAt: row.expiresAt,
+    ...(row.signInId ? { signInId: row.signInId } : {}),
+    ...(row.accountId ? { accountId: row.accountId } : {}),
+    ...(row.adds ? { newAccount: true } : {}),
+  };
+}
+
+/**
+ * Push a live sign-in's expiry out, only while it is still the sign-in with
+ * `state`. A `/complete` that cleared it in the meantime wins: the row is not
+ * brought back.
+ */
+export async function extendPendingClaudeAuth(workspaceId: string, state: string, expiresAt: string): Promise<boolean> {
+  const rows = await getDbClient()
+    .update(integrationsTable)
+    .set({ config: sql`jsonb_set(${integrationsTable.config}, '{claudePendingAuth,expiresAt}', to_jsonb(${expiresAt}::text))`, updatedAt: new Date() })
+    .where(and(eq(integrationsTable.workspaceId, workspaceId), eq(integrationsTable.type, 'selfhosted'),
+      sql`${integrationsTable.config} -> 'claudePendingAuth' ->> 'state' = ${state}`))
+    .returning({ id: integrationsTable.id });
+  return rows.length > 0;
+}
+
+function pendingAuthorizeUrl(pending: PendingClaudeAuth): string {
+  return buildAuthorizeUrl({ codeChallenge: challengeForVerifier(decryptString(pending.codeVerifierEnc)), state: pending.state });
+}
 import { getCloudProvider, listCloudProviders } from '../services/cloudProviders/registry.js';
+import { CodexDeviceAuthError, cancelCodexDeviceAuth, codexDevicePendingView, pollCodexDeviceAuth, startCodexDeviceAuth } from '../services/selfHosted/codexDeviceAuth.js';
 import {
   ensureCloudEnvironment,
   notifyProviderConnected,
@@ -123,8 +185,8 @@ interface CloudProviderInfo {
 }
 
 /**
- * The fleet account list, which waits on the Anthropic and OpenAI usage APIs.
- * Mounted BEFORE ownerScope: Settings polls it every 60 s while the fleet card
+ * The fleet account list, which waits on the Anthropic and OpenAI usage APIs,
+ * and the ChatGPT device sign-in, which waits on OpenAI. Mounted BEFORE ownerScope: Settings polls it every 60 s while the fleet card
  * shows, and the usage goes stale after 60 s, so almost every poll waits on a
  * vendor. `requireWorkspaceAccess` checks the owner itself, and every row read
  * below is keyed by the workspace it proved.
@@ -154,8 +216,106 @@ export function cloudProviderReadRoutes(): Router {
     for (const account of views) {
       if (!account.over && !active[account.agent]) active[account.agent] = account.id;
     }
-    res.json({ success: true, data: { accounts: views, switchAtPercent: threshold, active } satisfies FleetAccountsResponse });
+    const claudePending = await pendingClaudeSignInView(workspaceId);
+    const codexDevicePending = await codexDevicePendingView(workspaceId);
+    res.json({ success: true, data: { accounts: views, switchAtPercent: threshold, active, claudePending, codexDevicePending } satisfies FleetAccountsResponse });
   });
+
+  // The ChatGPT device sign-in. Here, before ownerScope, because start and poll
+  // wait on OpenAI (up to 15 s) and a poll runs every few seconds per open tab.
+  // An owner-scoped transaction would pin a pooled connection for each wait,
+  // and the poll's claim would hold the integration row lock through the token
+  // exchange and the save. Without the scope every query commits on its own.
+  // Each handler checks the workspace and the fleet gate itself.
+  /**
+   * Start a ChatGPT device-code sign-in. The answer carries the code the user
+   * types on auth.openai.com, never OpenAI's device id.
+   */
+  router.post('/selfhosted/codex/device/start', async (req, res) => {
+    const { workspaceId, accountId, label, newAccount, restart } = req.body as { workspaceId?: string; accountId?: string; label?: string; newAccount?: boolean; restart?: boolean };
+    if (typeof workspaceId !== 'string' || !workspaceId) {
+      return res.status(400).json({ success: false, error: 'workspaceId is required' });
+    }
+    try {
+      await requireWorkspaceAccess(req, workspaceId);
+    } catch (err) {
+      return handleAccessError(err, res);
+    }
+    if (!(await workspaceMayUseFleet(workspaceId))) {
+      return res.status(403).json({ success: false, error: fleetRefusalReason() });
+    }
+    if ((accountId !== undefined && typeof accountId !== 'string') || (label !== undefined && typeof label !== 'string') ||
+        (newAccount !== undefined && typeof newAccount !== 'boolean') || (restart !== undefined && typeof restart !== 'boolean') ||
+        (newAccount === true && accountId !== undefined)) {
+      return res.status(400).json({ success: false, error: 'Invalid Codex account target' });
+    }
+    const adding = !accountId && (newAccount === true || Boolean(label?.trim()));
+    if (accountId) {
+      const target = await getFleetAccount(accountId);
+      if (!target || target.workspaceId !== workspaceId || target.agent !== 'codex' || target.kind !== 'codex_oauth') {
+        return res.status(404).json({ success: false, code: 'account_not_found', error: 'Account not found' });
+      }
+    } else if (adding && !(await mayAddAccount(workspaceId, 'codex'))) {
+      return res.status(403).json({ success: false, code: 'multi_account_disabled', error: 'Multiple accounts are disabled' });
+    }
+    try {
+      const started = await startCodexDeviceAuth(
+        workspaceId,
+        { ...(accountId ? { accountId } : {}), ...(adding ? { newAccount: true } : {}), ...(label?.trim() ? { label: label.trim() } : {}) },
+        { restart: restart === true },
+      );
+      res.json({ success: true, data: started });
+    } catch (err) {
+      if (err instanceof CodexDeviceAuthError) {
+        return res.status(err.code === 'codex_device_auth_disabled' ? 409 : 502).json({ success: false, code: err.code, error: err.message });
+      }
+      return res.status(502).json({ success: false, code: 'codex_device_auth_failed', error: 'Could not reach OpenAI to start the sign-in. Try again.' });
+    }
+  });
+
+  /** One upstream poll per request. The client polls at the interval start gave it. */
+  router.post('/selfhosted/codex/device/poll', async (req, res) => {
+    const { workspaceId, pollId } = req.body as { workspaceId?: string; pollId?: string };
+    if (typeof workspaceId !== 'string' || !workspaceId || typeof pollId !== 'string' || !pollId) {
+      return res.status(400).json({ success: false, error: 'workspaceId and pollId are required' });
+    }
+    try {
+      await requireWorkspaceAccess(req, workspaceId);
+    } catch (err) {
+      return handleAccessError(err, res);
+    }
+    if (!(await workspaceMayUseFleet(workspaceId))) {
+      return res.status(403).json({ success: false, error: fleetRefusalReason() });
+    }
+    const { result, connected } = await pollCodexDeviceAuth(workspaceId, pollId, { mayAddAccount: () => mayAddAccount(workspaceId, 'codex') });
+    if (connected) {
+      await ensureCloudEnvironment(assertUser(req).id, 'selfhosted');
+      notifyProviderConnected({
+        workspaceId,
+        type: 'selfhosted',
+        agent: 'codex',
+        detail: 'Codex signed in with a ChatGPT subscription.',
+      });
+      captureAgentConnected(workspaceId, { agent: 'codex', kind: 'codex_oauth', method: 'codex_device', reconnect: connected.reconnect });
+    }
+    res.json({ success: true, data: result });
+  });
+
+  /** The user stopped the device sign-in. Only the sign-in named by `pollId` is cleared. */
+  router.post('/selfhosted/codex/device/cancel', async (req, res) => {
+    const { workspaceId, pollId } = req.body as { workspaceId?: string; pollId?: string };
+    if (typeof workspaceId !== 'string' || !workspaceId || typeof pollId !== 'string' || !pollId) {
+      return res.status(400).json({ success: false, error: 'workspaceId and pollId are required' });
+    }
+    try {
+      await requireWorkspaceAccess(req, workspaceId);
+    } catch (err) {
+      return handleAccessError(err, res);
+    }
+    const cleared = await cancelCodexDeviceAuth(workspaceId, pollId);
+    res.json({ success: true, data: { cleared } });
+  });
+
 
   return router;
 }
@@ -194,6 +354,7 @@ export function cloudProviderRoutes(): Router {
     }
     const account = await addFleetAccount(workspaceId, { kind, credential: { keyEnc: encryptString(key) }, label });
     await ensureCloudEnvironment(assertUser(req).id, 'selfhosted');
+    captureAgentConnected(workspaceId, { agent, kind, method: 'api_key' });
     res.status(201).json({ success: true, data: toFleetAccountView(account, DEFAULT_FLEET_SWITCH_AT_PERCENT) });
   });
 
@@ -408,6 +569,16 @@ export function cloudProviderRoutes(): Router {
       for (const { agent, detail } of agents) {
         notifyProviderConnected({ workspaceId, type: provider.type, agent, detail });
       }
+      if (body.claudeToken) {
+        const subscription = body.claudeToken.trim().startsWith('sk-ant-oat');
+        captureAgentConnected(workspaceId, { agent: 'claude', kind: subscription ? 'claude_oauth' : 'anthropic_key', method: 'api_key' });
+      }
+      if (body.codexAccessToken) {
+        const codexBody = req.body as { codexFleetAccountId?: string };
+        captureAgentConnected(workspaceId, { agent: 'codex', kind: 'codex_oauth', method: 'auth_json', reconnect: Boolean(codexBody.codexFleetAccountId) });
+      } else if (body.openaiKey) {
+        captureAgentConnected(workspaceId, { agent: 'codex', kind: 'openai_key', method: 'api_key' });
+      }
     }
     res.json({ success: true, data: { connected: true, ...(result.accountId ? { accountId: result.accountId } : {}) } });
   });
@@ -453,6 +624,7 @@ export function cloudProviderRoutes(): Router {
         }
         const userId = assertUser(req).id;
         const result = await completeAntigravityLogin(workspaceId, loginId, code, () => ensureCloudEnvironment(userId, 'selfhosted'));
+        captureAgentConnected(workspaceId, { agent: 'antigravity', kind: 'antigravity_login', method: 'oauth', reconnect: Boolean(accountId) });
         return res.json({ success: true, data: result });
       } catch (error) {
         return res.status(error instanceof WorkbenchError ? error.status : 400).json({ success: false,
@@ -462,7 +634,7 @@ export function cloudProviderRoutes(): Router {
   }
 
   router.post('/selfhosted/claude/authorize', async (req, res) => {
-    const { workspaceId, accountId, label, newAccount } = req.body as { workspaceId?: string; accountId?: string; label?: string; newAccount?: boolean };
+    const { workspaceId, accountId, label, newAccount, restart } = req.body as { workspaceId?: string; accountId?: string; label?: string; newAccount?: boolean; restart?: boolean };
     if (!workspaceId) {
       return res.status(400).json({ success: false, error: 'workspaceId is required' });
     }
@@ -475,7 +647,7 @@ export function cloudProviderRoutes(): Router {
       return res.status(403).json({ success: false, error: fleetRefusalReason() });
     }
     if ((accountId !== undefined && typeof accountId !== 'string') || (label !== undefined && typeof label !== 'string') ||
-        (newAccount !== undefined && typeof newAccount !== 'boolean')) {
+        (newAccount !== undefined && typeof newAccount !== 'boolean') || (restart !== undefined && typeof restart !== 'boolean')) {
       return res.status(400).json({ success: false, error: 'Invalid account target' });
     }
     // A label (older clients) or `newAccount` adds an account. Without a label
@@ -495,25 +667,97 @@ export function cloudProviderRoutes(): Router {
       }
     }
 
+    const expiresAt = new Date(Date.now() + PENDING_AUTH_TTL_MS).toISOString();
+    const trimmedLabel = label?.trim() || undefined;
+    // A second press of "Sign in" for the same target hands back the live
+    // sign-in rather than replacing it. Replacing it made the code from the
+    // first tab fail as "a different sign-in". `restart` asks for a fresh one.
+    const live = restart ? null : await livePendingClaudeAuth(workspaceId);
+    if (live?.signInId && live.accountId === accountId && Boolean(live.newAccount || live.label) === adding && live.label === trimmedLabel &&
+        await extendPendingClaudeAuth(workspaceId, live.state, expiresAt)) {
+      // The user is still active, so the clock starts again.
+      return res.json({ success: true, data: { url: pendingAuthorizeUrl(live), expiresAt, reused: true, signInId: live.signInId } });
+    }
+
     const { verifier, challenge } = createPkcePair();
     const state = randomState();
+    const signInId = randomState();
     // The verifier never leaves the server: the pasted code is worthless
     // without it, which is the whole point of PKCE.
     await patchSelfHostedConfig(workspaceId, {
       claudePendingAuth: {
         state,
+        signInId,
         codeVerifierEnc: encryptString(verifier),
-        expiresAt: new Date(Date.now() + PENDING_AUTH_TTL_MS).toISOString(),
+        expiresAt,
         ...(accountId ? { accountId } : {}),
         ...(adding ? { newAccount: true } : {}),
-        ...(label ? { label: label.trim() } : {}),
+        ...(trimmedLabel ? { label: trimmedLabel } : {}),
       },
     } as Parameters<typeof patchSelfHostedConfig>[1]);
 
     res.json({
       success: true,
-      data: { url: buildAuthorizeUrl({ codeChallenge: challenge, state }) },
+      data: { url: buildAuthorizeUrl({ codeChallenge: challenge, state }), expiresAt, reused: false, signInId },
     });
+  });
+
+  /**
+   * The authorize URL of the live sign-in, built again from the stored verifier.
+   * It lets "Open the sign-in page again" work after a reload, and it mints
+   * nothing, so a code from a tab that is already open still works.
+   */
+  router.get('/selfhosted/claude/pending', async (req, res) => {
+    const workspaceId = req.query.workspaceId;
+    if (typeof workspaceId !== 'string' || !workspaceId) {
+      return res.status(400).json({ success: false, error: 'workspaceId is required' });
+    }
+    try {
+      await requireWorkspaceAccess(req, workspaceId);
+    } catch (err) {
+      return handleAccessError(err, res);
+    }
+    if (!(await workspaceMayUseFleet(workspaceId))) {
+      return res.status(403).json({ success: false, error: fleetRefusalReason() });
+    }
+    const pending = await livePendingClaudeAuth(workspaceId);
+    if (!pending) {
+      return res.status(404).json({ success: false, code: 'signin_not_found', error: 'There is no Claude sign-in in progress. Start it again.' });
+    }
+    res.json({
+      success: true,
+      data: {
+        url: pendingAuthorizeUrl(pending),
+        expiresAt: pending.expiresAt,
+        ...(pending.signInId ? { signInId: pending.signInId } : {}),
+        ...(pending.accountId ? { accountId: pending.accountId } : {}),
+        ...(pending.newAccount || pending.label ? { newAccount: true } : {}),
+      },
+    });
+  });
+
+  /**
+   * The user stopped the sign-in. Clearing it keeps a reload from bringing the
+   * code step back. Only the sign-in named by `signInId` is cleared, so a stale
+   * tab cannot cancel a newer sign-in.
+   */
+  router.post('/selfhosted/claude/cancel', async (req, res) => {
+    const { workspaceId, signInId } = req.body as { workspaceId?: string; signInId?: string };
+    if (typeof workspaceId !== 'string' || !workspaceId || typeof signInId !== 'string' || !signInId) {
+      return res.status(400).json({ success: false, error: 'workspaceId and signInId are required' });
+    }
+    try {
+      await requireWorkspaceAccess(req, workspaceId);
+    } catch (err) {
+      return handleAccessError(err, res);
+    }
+    const rows = await getDbClient()
+      .update(integrationsTable)
+      .set({ config: sql`${integrationsTable.config} - 'claudePendingAuth'::text`, updatedAt: new Date() })
+      .where(and(eq(integrationsTable.workspaceId, workspaceId), eq(integrationsTable.type, 'selfhosted'),
+        sql`${integrationsTable.config} -> 'claudePendingAuth' ->> 'signInId' = ${signInId}`))
+      .returning({ id: integrationsTable.id });
+    res.json({ success: true, data: { cleared: rows.length > 0 } });
   });
 
   /** Finish it: exchange the pasted code, store the pair, clear the pending row. */
@@ -562,6 +806,9 @@ export function cloudProviderRoutes(): Router {
     }
 
     const { code: authCode, state } = splitPastedCode(code);
+    if (!authCode) {
+      return fail(400, 'invalid_code', 'That is not a code from Anthropic. Copy the code the Claude page shows, then paste it here.');
+    }
     // The state Anthropic echoes back must be the one we minted. A mismatch
     // means the code came from a different sign-in — most likely an older tab.
     if (state && state !== pending.state) {
@@ -600,6 +847,7 @@ export function cloudProviderRoutes(): Router {
         detail: 'Claude signed in with a Claude Pro/Max subscription.',
       });
       captureWorkspaceEvent(workspaceId, 'claude_signin_completed', { agent: 'claude', outcome: 'connected' });
+      captureAgentConnected(workspaceId, { agent: 'claude', kind: 'claude_oauth', method: 'oauth', reconnect: Boolean(pending.accountId) });
       res.json({ success: true, data: { connected: true, ...(connectedAccountId ? { accountId: connectedAccountId } : {}) } });
     } catch (err) {
       // The pending sign-in is KEPT, and the reasoning that cleared it was a

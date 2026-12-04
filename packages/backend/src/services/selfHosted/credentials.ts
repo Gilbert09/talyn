@@ -40,6 +40,21 @@ import { pickFleetHost } from '../fleetHosts.js';
 
 const INTEGRATION_TYPE = 'selfhosted';
 
+export interface CodexDevicePending {
+  pollId: string;
+  deviceAuthIdEnc: EncryptedEnvelope;
+  userCode: string;
+  intervalSec: number;
+  expiresAt: string;
+  /** The account a reconnect writes to. */
+  accountId?: string;
+  /** Set when the sign-in adds a new account. */
+  newAccount?: boolean;
+  label?: string;
+  /** When the server last polled OpenAI for this sign-in. */
+  lastPolledAt?: string;
+}
+
 /**
  * A ChatGPT-subscription credential, as `codex login` mints it.
  *
@@ -117,6 +132,8 @@ interface SelfHostedIntegrationConfig {
   claudePendingAuth?: {
     /** Echoed back on the pasted `code#state`, so a stale paste is refused. */
     state: string;
+    /** Not a secret: names the sign-in, so a cancel clears only this one. */
+    signInId?: string;
     codeVerifierEnc: EncryptedEnvelope;
     expiresAt: string;
     /** The account a reconnect writes to. */
@@ -126,6 +143,14 @@ interface SelfHostedIntegrationConfig {
     /** The name an older client chose before the sign-in. */
     label?: string;
   };
+  /**
+   * A Codex device-code sign-in that waits for the user to enter the code on
+   * auth.openai.com. See `codexDeviceAuth.ts`. `deviceAuthIdEnc` never leaves
+   * the server; `pollId` is what the client polls with.
+   */
+  codexDevicePending?: CodexDevicePending;
+  /** The last finished device sign-in, so a poll that lost the race still reads "complete". */
+  codexDeviceDone?: { pollId: string; accountId?: string; at: string };
   /** The workspace's own Claude credential — an OAuth token from a Claude
    *  subscription (`sk-ant-oat…`), or a Console API key (`sk-ant-api…`),
    *  pasted rather than signed in. Still supported: a metered workspace has no

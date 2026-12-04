@@ -1,7 +1,7 @@
 import { AntigravitySignIn } from './AntigravitySignIn';
 import { useFeatures } from '../../../lib/features';
 import { cloudProviders, type CloudProviderInfo } from '@talyn/client/native';
-import type { FleetAccountsResponse, FleetAgent } from '@talyn/shared';
+import type { ClaudePendingSignIn, FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn/shared';
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,15 +9,15 @@ import { AppState, StyleSheet, View } from 'react-native';
 
 import { useMobileRuntime, useWorkspace } from '../../../auth/AuthProvider';
 import { PickerSheet } from '../../../components/PickerSheet';
-import { AppText, Button, Disclosure, Divider, Field, Group, Input, Pill, Row, SectionHeader, Spinner } from '../../../components/UI';
+import { AppText, Button, Disclosure, Field, Group, Input, Pill, Row, Spinner } from '../../../components/UI';
 import { trackEvent } from '../../../lib/analytics';
 import { mono } from '../../../theme/tokens';
 import { useResource } from '../../../workflow/hooks';
-import { webUrl } from '../../more/Page';
 import { useRemote } from '../../more/useRemote';
 import { ApiKeyForm } from './ApiKeyForm';
-import { accountErrorMessage, errorCode, errorText, AGENT_SHORT, agentState, CODEX_SETTINGS_PATH, CODEX_STEPS, connectTarget, FLEET_AGENTS,
-  looksLikeClaudeCode, REAUTH_DETAIL, type ConnectTarget } from './model';
+import { CodexDeviceSignIn } from './CodexDeviceSignIn';
+import { accountErrorMessage, errorCode, errorText, AGENT_SHORT, agentState, CLAUDE_STEPS, connectTarget, FLEET_AGENTS,
+  looksLikeClaudeCode, REAUTH_DETAIL, resumableClaudeSignIn, type ConnectTarget } from './model';
 
 export interface ConnectAgentPanelProps {
   /** The agent to connect. Without one the panel first asks which. */
@@ -30,13 +30,15 @@ export interface ConnectAgentPanelProps {
   add?: boolean;
   /** The workspace to connect. Defaults to the selected one. */
   workspaceId?: string;
-  /** Called when the person picks an agent from the list. */
-  onChoose?(agent: FleetAgent): void;
+  /** Called when the person picks an agent from the list, or the API key path. */
+  onChoose?(agent: FleetAgent | 'api_key'): void;
   /** Called when a new account is added, before the person names it. */
   onAdded?(): void;
+  /** The line above the agent list. */
+  intro?: string;
 }
 
-const DETAIL: Record<FleetAgent, string> = { claude: 'Use your Claude Pro or Max subscription.', codex: 'Use your ChatGPT subscription.', antigravity: 'Google Antigravity (subscription) or Gemini API key.' };
+const DETAIL: Record<FleetAgent, string> = { claude: 'Use your Claude Pro or Max subscription.', codex: 'Sign in with your ChatGPT subscription.', antigravity: 'Google Antigravity (subscription) or Gemini API key.' };
 
 /** The account list, or null on an older backend that has none. */
 export async function loadFleetAccounts(workspaceId: string): Promise<FleetAccountsResponse | null> {
@@ -47,16 +49,18 @@ export async function loadFleetAccounts(workspaceId: string): Promise<FleetAccou
 /**
  * Connect a Talyn Fleet agent in the app, like web `FleetAgentRow` and
  * `FleetAccountsList`. Claude signs in on Anthropic's page and the user pastes
- * back the code it shows. Codex signs in with `codex login`, which needs a
- * computer, so the panel says how and offers an API key. Embeddable, for
- * onboarding; `ConnectAgentSheet` wraps it for everywhere else.
+ * back the code it shows. Codex signs in with a device code the user enters
+ * on OpenAI's page. Both offer an API key second. Embeddable, for onboarding;
+ * `ConnectAgentSheet` wraps it for everywhere else.
  */
-export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, workspaceId, onChoose, onAdded }: ConnectAgentPanelProps) {
+export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, workspaceId, onChoose, onAdded,
+  intro = 'Talyn runs the agent on your own Claude or ChatGPT subscription.' }: ConnectAgentPanelProps) {
   const features = useFeatures();
   const { workflow } = useMobileRuntime();
   const selected = useWorkspace().selected ?? '';
   const ws = workspaceId ?? selected;
   const [choice, setChoice] = useState<FleetAgent | null>(null);
+  const [keysOnly, setKeysOnly] = useState(false);
   const [antigravityMethod, setAntigravityMethod] = useState<'sign_in' | 'key' | null>(accountId ? 'sign_in' : null);
   const chosen = agent ?? choice;
   const accounts = useRemote<FleetAccountsResponse | null>(ws ? `fleet-accounts:${ws}` : null, () => loadFleetAccounts(ws));
@@ -78,9 +82,22 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
     return <NameAccount accountId={naming.id} initial={label} onDone={onConnected} />;
   }
 
+  const keyAdded = (added: FleetAccountView) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); };
+  if (!chosen && keysOnly) {
+    return <View style={styles.stack}>
+      <View style={{ alignSelf: 'flex-start' }}>
+        <Button variant="quiet" size="sm" icon={{ ios: 'chevron.left', android: 'chevron_left' }} title="Choose a different agent"
+          onPress={() => setKeysOnly(false)} />
+      </View>
+      <AppText variant="meta" tone="muted">Use an Anthropic or OpenAI API key. Usage is billed by Anthropic or OpenAI.</AppText>
+      <ApiKeyForm agent="claude" workspaceId={ws} onAdded={keyAdded} />
+      <ApiKeyForm agent="codex" workspaceId={ws} onAdded={keyAdded} />
+    </View>;
+  }
+
   if (!chosen) {
     return <View style={styles.stack}>
-      <AppText variant="meta" tone="muted">Use your Claude or ChatGPT subscription.</AppText>
+      <AppText variant="meta" tone="muted">{intro}</AppText>
       <Group>
         {FLEET_AGENTS.filter((item) => item !== 'antigravity' || features?.antigravity === true).map((item, index) => {
           const state = agentState(item, accounts.data, fleet);
@@ -89,6 +106,9 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
             trailing={state.connected ? <Pill label={state.label} tone={state.tone} /> : undefined} />;
         })}
       </Group>
+      <View style={{ alignSelf: 'flex-start' }}>
+        <Button variant="quiet" size="sm" title="No subscription? Use an API key" onPress={() => { onChoose?.('api_key'); setKeysOnly(true); }} />
+      </View>
     </View>;
   }
 
@@ -120,20 +140,17 @@ export function ConnectAgentPanel({ agent, onConnected, accountId, add = false, 
         onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} /> : null}
       {antigravityMethod && !accountId ? <Button size="sm" variant="quiet" title="Back" onPress={() => setAntigravityMethod(null)} /> : null}
     </View> : chosen === 'claude'
-      ? <ClaudeSignIn workspaceId={ws} target={target} reconnecting={reconnecting} onConnected={(id) => connected(id ? { id } : undefined)} />
-      : <CodexOnComputer connected={state.connected && !state.reauth} onCheck={async () => {
-        await accounts.refresh();
-        await Promise.allSettled([workflow.load('providers'), workflow.load('readiness')]);
-      }} onConnected={onConnected} />}
+      ? <ClaudeSignIn key={ws} workspaceId={ws} target={target} reconnecting={reconnecting} pending={accounts.data?.claudePending ?? null}
+        onConnected={(id) => connected(id ? { id } : undefined)} />
+      : <CodexDeviceSignIn key={ws} workspaceId={ws} target={target} reconnecting={reconnecting} pending={accounts.data?.codexDevicePending ?? null}
+        onConnected={(id) => connected(id ? { id } : undefined)} />}
     {chosen === 'antigravity' ? null : chosen === 'claude'
       ? <Disclosure title="Use an API key instead">
         <ApiKeyForm agent="claude" workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
       </Disclosure>
-      : <>
-        <Divider />
-        <SectionHeader title="Or use an API key" />
-        <ApiKeyForm agent={chosen} workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
-      </>}
+      : <Disclosure title="No ChatGPT subscription? Use an OpenAI API key">
+        <ApiKeyForm agent="codex" workspaceId={ws} onAdded={(added) => { void connected(added.id ? { id: added.id, label: added.label } : undefined); }} />
+      </Disclosure>}
   </View>;
 }
 
@@ -169,33 +186,54 @@ function NameAccount({ accountId, initial, onDone }: { accountId: string; initia
   </View>;
 }
 
+/** Set when the sheet closes, so a sign-in it unmounts reports `modal_closed`. */
+let sheetClosedAt = 0;
+
+type AbandonVia = 'back' | 'modal_closed' | 'unmounted';
+
+interface Attempt { startedAt: number; resumed: boolean; tabOpened: boolean | null; hiddenMs: number; hiddenSince: number | null; wasHidden: boolean }
+
 /**
  * Two steps with a browser trip between them. The PKCE verifier stays on the
  * server, so the pasted code is worthless on its own. The server refuses a
- * grant that cannot run a model; its sentence is shown as it is.
+ * grant that cannot run a model; its sentence is shown as it is. The server
+ * also keeps the sign-in for 30 minutes, so the code step comes back when the
+ * sheet opens again.
  */
-function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
-  workspaceId: string; target: ConnectTarget; reconnecting: boolean; onConnected(addedId?: string): Promise<void>;
+function ClaudeSignIn({ workspaceId, target, reconnecting, pending, onConnected }: {
+  workspaceId: string; target: ConnectTarget; reconnecting: boolean; pending: ClaudePendingSignIn | null;
+  onConnected(addedId?: string): Promise<void>;
 }) {
-  const [step, setStep] = useState<'start' | 'code'>('start');
+  const [resumed] = useState(() => resumableClaudeSignIn(pending, target));
+  const [step, setStep] = useState<'start' | 'code'>(resumed ? 'code' : 'start');
   const [url, setUrl] = useState<string | null>(null);
   // The account the sign-in was started for. Finishing must name the same one.
-  const [started, setStarted] = useState<ConnectTarget>(undefined);
+  const [started, setStarted] = useState<ConnectTarget>(resumed ? target : undefined);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
   // The sign-in in flight, until it connects, fails or is abandoned.
-  const pending = useRef<number | null>(null);
-  const abandon = useCallback((via: 'back' | 'closed') => {
-    if (pending.current === null) return;
-    const elapsed = Date.now() - pending.current;
-    pending.current = null;
+  const attempt = useRef<Attempt | null>(null);
+  const begin = useCallback((isResumed: boolean) => {
+    attempt.current = { startedAt: Date.now(), resumed: isResumed, tabOpened: null, hiddenMs: 0, hiddenSince: null, wasHidden: false };
+  }, []);
+  const abandon = useCallback((via: AbandonVia) => {
+    const current = attempt.current;
+    if (!current) return;
+    attempt.current = null;
+    const now = Date.now();
     trackEvent('cloud_provider_signin_abandoned', {
-      provider: 'selfhosted', agent: 'claude', method: 'claude_oauth', via, elapsed_ms: elapsed,
+      provider: 'selfhosted', agent: 'claude', method: 'claude_oauth', via, elapsed_ms: now - current.startedAt,
+      was_hidden: current.wasHidden,
+      hidden_ms: current.hiddenMs + (current.hiddenSince !== null ? now - current.hiddenSince : 0),
+      tab_opened: current.tabOpened, resumed: current.resumed,
     });
   }, []);
-  useEffect(() => () => { mounted.current = false; abandon('closed'); }, [abandon]);
+  useEffect(() => {
+    if (resumed) begin(true);
+    return () => { mounted.current = false; abandon(Date.now() - sheetClosedAt < 1000 ? 'modal_closed' : 'unmounted'); };
+  }, [resumed, begin, abandon]);
 
   const prefill = useCallback(async () => {
     try {
@@ -205,12 +243,20 @@ function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
     } catch { /* The clipboard is a convenience; the field still takes a paste. */ }
   }, []);
 
-  // Android returns from the browser without resolving the open, so coming back to the app checks too.
+  // Time in the background counts as time in the browser. Android returns from
+  // the browser without resolving the open, so coming back to the app checks
+  // the clipboard too.
   useEffect(() => {
     if (step !== 'code') return undefined;
     let away = false;
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next !== 'active') { away = true; return; }
+      const current = attempt.current;
+      if (next !== 'active') {
+        away = true;
+        if (current) { current.wasHidden = true; current.hiddenSince ??= Date.now(); }
+        return;
+      }
+      if (current && current.hiddenSince !== null) { current.hiddenMs += Date.now() - current.hiddenSince; current.hiddenSince = null; }
       if (away) { away = false; void prefill(); }
     });
     return () => subscription.remove();
@@ -218,36 +264,62 @@ function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
 
   const open = async (address: string) => {
     if (!address.startsWith('https://')) throw new Error('The sign-in page address is not valid.');
-    await WebBrowser.openBrowserAsync(address);
+    try {
+      await WebBrowser.openBrowserAsync(address);
+    } catch (failure) {
+      if (attempt.current) attempt.current.tabOpened = false;
+      throw failure;
+    }
+    if (attempt.current) attempt.current.tabOpened = true;
     await prefill();
   };
 
-  const start = async () => {
+  const start = async (restart = false) => {
     setBusy(true); setError(null);
     trackEvent('cloud_provider_signin_started', { provider: 'selfhosted', agent: 'claude', method: 'claude_oauth' });
-    pending.current = Date.now();
+    begin(false);
+    let address: string;
     try {
-      const result = await cloudProviders.startClaudeSignIn(workspaceId, target);
-      setUrl(result.url); setStarted(target); setStep('code');
-      setBusy(false);
-      await open(result.url);
+      address = (await cloudProviders.startClaudeSignIn(workspaceId, restart ? { ...target, restart: true } : target)).url;
     } catch (failure) {
-      pending.current = null;
+      attempt.current = null;
       trackEvent('cloud_provider_connect_failed', { provider: 'selfhosted', agent: 'claude', stage: 'start', error: errorText(failure), error_code: errorCode(failure) });
-      if (mounted.current) setError(accountErrorMessage(failure, 'Could not start the Claude sign-in.'));
-    } finally { if (mounted.current) setBusy(false); }
+      if (mounted.current) { setError(accountErrorMessage(failure, 'Could not start the Claude sign-in.')); setBusy(false); }
+      return;
+    }
+    if (!mounted.current) return;
+    setUrl(address); setStarted(target); setStep('code');
+    setBusy(false);
+    // The sign-in has started even when the browser does not open, so the
+    // step stays and offers to open the page again.
+    try { await open(address); }
+    catch { if (mounted.current) setError('Could not open the sign-in page. Tap Open the sign-in page again.'); }
+  };
+
+  // No URL in this view yet (the sheet was closed, or the app restarted): ask
+  // the server for the live one. It mints nothing, so an open tab still works.
+  const reopen = async () => {
+    setError(null);
+    try {
+      const address = url ?? (await cloudProviders.claudeSignInPending(workspaceId)).url;
+      if (mounted.current) setUrl(address);
+      await open(address);
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(errorCode(failure) === 'signin_not_found' ? 'This sign-in has ended. Tap Start over.' : 'Could not open the sign-in page.');
+    }
   };
 
   const finish = async () => {
     setBusy(true); setError(null);
     try {
       const result = await cloudProviders.completeClaudeSignIn(workspaceId, code.trim(), started);
-      pending.current = null;
+      attempt.current = null;
       trackEvent('cloud_provider_connected', { provider: 'selfhosted', agent: 'claude' });
       setCode('');
       await onConnected(started && 'newAccount' in started ? result.accountId : undefined);
     } catch (failure) {
-      pending.current = null;
+      attempt.current = null;
       trackEvent('cloud_provider_connect_failed', { provider: 'selfhosted', agent: 'claude', stage: 'finish', error: errorText(failure), error_code: errorCode(failure) });
       if (mounted.current) setError(accountErrorMessage(failure, 'Could not finish the Claude sign-in.'));
     } finally { if (mounted.current) setBusy(false); }
@@ -257,6 +329,7 @@ function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
     try {
       const text = (await Clipboard.getStringAsync()).trim();
       if (text) { setCode(text); setError(null); }
+      else setError('The clipboard is empty. Copy the code from the Claude page first.');
     } catch { setError('Could not read the clipboard. Paste the code into the field.'); }
   };
 
@@ -270,7 +343,12 @@ function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
   </View>;
 
   return <View style={styles.stack}>
-    <AppText variant="meta" tone="muted">Approve the request in the browser, then copy the code Anthropic shows you and paste it here.</AppText>
+    <View style={{ gap: 6 }}>
+      {CLAUDE_STEPS.map((text, index) => <View key={text} style={styles.step}>
+        <AppText variant="meta" tone="muted" style={styles.stepNumber}>{index + 1}.</AppText>
+        <AppText variant="meta" style={{ flex: 1 }}>{text}</AppText>
+      </View>)}
+    </View>
     <Field label="Code from Anthropic">
       <Input accessibilityLabel="Code from Anthropic" value={code} onChangeText={(value) => { setCode(value); setError(null); }}
         placeholder="Paste the code" autoCapitalize="none" autoCorrect={false} spellCheck={false} autoComplete="off"
@@ -281,37 +359,11 @@ function ClaudeSignIn({ workspaceId, target, reconnecting, onConnected }: {
     <View style={styles.actions}>
       <Button size="sm" title="Finish sign-in" loading={busy} disabled={busy || !code.trim()} onPress={() => { void finish(); }} />
       {!code.trim() ? <Button size="sm" variant="secondary" title="Paste" disabled={busy} onPress={() => { void paste(); }} /> : null}
+      {error ? <Button size="sm" variant="secondary" title="Start over" disabled={busy} onPress={() => { void start(true); }} /> : null}
     </View>
     <View style={styles.actions}>
-      {url ? <Button size="sm" variant="quiet" title="Open the sign-in page again" disabled={busy}
-        onPress={() => { void open(url).catch(() => setError('Could not open the sign-in page.')); }} /> : null}
+      <Button size="sm" variant="quiet" title="Open the sign-in page again" disabled={busy} onPress={() => { void reopen(); }} />
       <Button size="sm" variant="quiet" title="Back" disabled={busy} onPress={() => { abandon('back'); setStep('start'); setCode(''); setError(null); }} />
-    </View>
-  </View>;
-}
-
-/** The ChatGPT sign-in needs `codex login`, so it is finished on a computer. */
-function CodexOnComputer({ connected, onCheck, onConnected }: { connected: boolean; onCheck(): Promise<void>; onConnected(): void }) {
-  const [copied, setCopied] = useState(false);
-  const [checked, setChecked] = useState(false);
-  const [checking, setChecking] = useState(false);
-  useEffect(() => { if (checked && connected) onConnected(); }, [checked, connected, onConnected]);
-  const link = webUrl(CODEX_SETTINGS_PATH);
-  return <View style={styles.stack}>
-    <SectionHeader title="Finish on your computer" detail="The ChatGPT sign-in uses the Codex command line, so it runs on a computer." />
-    <View style={{ gap: 6 }}>
-      {CODEX_STEPS.map((text, index) => <View key={text} style={styles.step}>
-        <AppText variant="meta" tone="muted" style={styles.stepNumber}>{index + 1}.</AppText>
-        <AppText variant="meta" style={{ flex: 1 }}>{text}</AppText>
-      </View>)}
-    </View>
-    <AppText variant="meta" tone="muted">The Talyn desktop app can do this in one click.</AppText>
-    {checked && !connected && !checking ? <AppText accessibilityRole="alert" variant="meta" tone="muted">Codex is not connected yet.</AppText> : null}
-    <View style={styles.actions}>
-      <Button size="sm" variant="secondary" title={copied ? 'Link copied' : 'Copy the link'} accessibilityLabel={`Copy the link ${link}`}
-        onPress={() => { void Clipboard.setStringAsync(link).then(() => setCopied(true)).catch(() => undefined); }} />
-      <Button size="sm" variant="quiet" title="Check again" loading={checking} disabled={checking}
-        onPress={() => { setChecking(true); void onCheck().finally(() => { setChecking(false); setChecked(true); }); }} />
     </View>
   </View>;
 }
@@ -325,8 +377,9 @@ export function ConnectAgentSheet({ visible, onClose, onConnected, title, ...pan
 }) {
   const heading = title ?? (panel.agent ? `${panel.accountId ? 'Reconnect' : 'Connect'} ${AGENT_SHORT[panel.agent]}` : 'Connect an agent');
   const done = useCallback(() => { onConnected?.(); onClose(); }, [onConnected, onClose]);
+  const close = useCallback(() => { sheetClosedAt = Date.now(); onClose(); }, [onClose]);
   // Refresh when the account is added too, so closing the sheet at the name step still shows it.
-  return <PickerSheet visible={visible} title={heading} onClose={onClose} sections={[]}
+  return <PickerSheet visible={visible} title={heading} onClose={close} sections={[]}
     empty={visible ? <View style={styles.sheetBody}><ConnectAgentPanel {...panel} onConnected={done} onAdded={onConnected} /></View> : null} />;
 }
 

@@ -44,10 +44,12 @@ A repository marked **App not installed** belongs to an account that does not ha
 
 ## 5. Connect your agent
 
-Talyn runs the agent on your own subscription. Pick one:
+Talyn runs the agent on your own Claude or ChatGPT subscription. Talyn's sandbox compute is free for your first 10 box-hours each month on the Free plan. Pick one:
 
 - **Claude** uses your Claude Pro or Max subscription, or an Anthropic API key.
-- **Codex** uses your ChatGPT subscription.
+- **Codex** uses your ChatGPT subscription. Select **Sign in with ChatGPT**, then enter the code that Talyn shows on auth.openai.com. You do not need a terminal.
+
+If you do not have a subscription, select **No subscription? Use an API key** and paste an Anthropic or OpenAI API key.
 
 Follow the sign-in steps on the card. [Connect an agent](/docs/connect-agents) has the details for each one. You can connect both, and add the second one later.
 

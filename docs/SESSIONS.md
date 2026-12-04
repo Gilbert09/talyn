@@ -2,6 +2,36 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## New users connect an agent (2026-12-04)
+
+Of 46 external users who signed up from 2026-11-06, 5 connected an agent. All 5 then created a session.
+Agent connection was the whole activation problem. The evidence came from the production DB (read-only), PostHog events and Replay Vision on 45 recordings.
+
+- **Claude on the web.** 13 new users started the Claude sign-in and 3 finished it. 10 rows kept `claudePendingAuth`.
+  Since 2026-11-20 every finished Claude sign-in came from the macOS app. Each web attempt stopped within 2 to 10 seconds.
+  The code found no state bug behind the fast stops: `via=cancel` comes only from a real Cancel click.
+  The sign-in state was only in React state, a backdrop click lost it, and the paste step had no instructions.
+  Now `GET /selfhosted/accounts` returns `claudePending`, and `GET /selfhosted/claude/pending` rebuilds the authorize URL from the stored verifier.
+  The code step comes back after a close or a reload. A second start reuses the live sign-in. `splitPastedCode` accepts the callback URL.
+  The connect dialog does not close on a backdrop click while a code is pending.
+- **Codex without a terminal.** The web asked for `codex login` and a pasted `auth.json`. Replays stopped there.
+  `services/selfHosted/codexDeviceAuth.ts` drives OpenAI's device-code flow from the server (`/selfhosted/codex/device/start|poll|cancel`).
+  It uses the Codex CLI client id, as the desktop loopback flow does. Tom chose this over an API-key-first page.
+  One upstream poll per request, a server-side rate limit on polls, and a compare-and-set claim before the single-use code exchange.
+  No OpenAI call runs inside an owner transaction or under a row lock.
+  The desktop app keeps the loopback flow and offers the device code as a fallback, because the Windows loopback listener timed out in production.
+  **Not verified with a real ChatGPT account:** if OpenAI accepts these calls from a server IP, the real code format and denial response, and the name of the ChatGPT setting that turns on device code login.
+- **"Cloud sessions are unavailable".** With no agent connected, readiness returned `ok: false` with an empty `reasons` list, so the clients showed an outage.
+  Readiness now adds one top-level `agent_not_connected` or `agent_reauth_required` reason. The new-session pages show "Connect an agent".
+  `checkTarget` in the loops route ignores these codes, so a loop with an expired sign-in can still be edited.
+  This also makes "Useful without an agent" (below) work in production. Its `NoAgentNotice` shows only when `agentChoice` returns a `connect` action.
+  Before this fix, a real no-agent answer (`ok: false`, no reasons) gave no `connect` action. Its tests used `ok: true`, so they passed.
+- **Onboarding.** The agent step says that the model runs on the user's own subscription, and that sandbox compute is free for the Free plan's box-hours each month. It uses the same accounts list as Settings.
+- **Analytics.** `cloud_provider_signin_abandoned` now has `via` values `cancel`, `back`, `modal_closed`, `unmounted` and `timeout`, plus `was_hidden`, `hidden_ms` and `tab_opened`.
+  The server sends `agent_connected` from every connect path, because about 17% of new users block browser analytics.
+- **Not product causes.** The 227 mobile `signin_failed` events came from Apple App Review and Google Play test devices. App Review cannot sign in, which is a store-review risk.
+- **Test environment.** A corrupt cached pglite template in the system temp folder (`talyn-test-db-<fingerprint>`) fails every backend test with `ErrnoError` errno 20. Delete it, or run with a fresh `TMPDIR`.
+
 ## Mobile sign-in: keep the attempt after a closed browser, and measure the browser step (2026-12-04)
 
 In 60 days, 53 people opened the mobile app and 3 signed in. Every failure is `signin_failed` with `stage: 'cancelled'`.

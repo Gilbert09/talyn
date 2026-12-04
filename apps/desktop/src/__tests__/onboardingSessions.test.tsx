@@ -167,9 +167,10 @@ it('requires a prompt and a repository that is still watched', async () => {
 
 it('offers only the subscription cards, in order, where the fleet is offered', async () => {
   await toAgent();
-  expect(screen.getByText('Use your Claude or ChatGPT subscription')).toBeInTheDocument();
+  expect(screen.getByText("Talyn runs the agent on your own Claude or ChatGPT subscription. Talyn's sandbox compute is free for 10 box-hours a month on the Free plan.")).toBeInTheDocument();
   const choices = screen.getAllByRole('button').filter((button) => /^(Claude|Codex|PostHog Code)/.test(button.textContent ?? ''));
-  expect(choices.map((button) => button.textContent?.split('Use')[0])).toEqual(['Claude', 'Codex']);
+  expect(choices.map((button) => button.textContent?.split(/Use|Sign in/)[0])).toEqual(['Claude', 'Codex']);
+  expect(screen.getByRole('button', { name: 'No subscription? Use an API key' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Other options' })).not.toBeInTheDocument();
   expect(screen.getByText('Connect Claude or ChatGPT to start sessions, or skip for now.')).toBeInTheDocument();
 });

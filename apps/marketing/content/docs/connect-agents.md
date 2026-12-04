@@ -14,10 +14,12 @@ You need a Claude Pro or Max subscription.
 1. Select **Sign in with Claude**. Anthropic's own sign-in page opens in your browser. Talyn never sees your password.
 2. Approve the request in the browser.
 3. Copy the code that Anthropic shows you.
-4. Paste it into **Code from Anthropic**.
+4. Paste it into **Code from Anthropic**. **Paste** reads it from your clipboard. You can also paste the address of the page that shows the code.
 5. Select **Finish sign-in**.
 
-In the web app, your browser can block the sign-in tab. If it does, select **Open the Claude sign-in page** to open it.
+The sign-in stays open for 30 minutes. If you close the dialog or reload the page, the code step comes back when you return. If you select **Sign in with Claude** again, Talyn gives you the same sign-in, so a code from the tab you already opened still works.
+
+If you closed the Claude tab, or your browser blocked it, select **Open the sign-in page again**. If the code fails, select **Start over** to begin a new sign-in. **Cancel** stops the sign-in.
 
 The row shows **Connected**.
 
@@ -27,17 +29,27 @@ If you do not have a Claude subscription, or you want to pay per token, open **N
 
 You need a ChatGPT subscription.
 
+**In the web app and the mobile app:**
+
+1. Select **Sign in with ChatGPT**. Talyn shows a code, such as `ABCD-EFGH`.
+2. Select **Copy** (or **Copy code** on mobile), then select **Open ChatGPT**. OpenAI's own page opens at auth.openai.com. Talyn never sees your password.
+3. Sign in to ChatGPT, then enter the code and approve the request.
+4. Go back to Talyn. Talyn connects the account by itself. Keep the page open until the row shows **Connected**.
+
+Only enter this code on auth.openai.com. Never give it to another person. The code expires after 15 minutes. If it expires, or you decline the request, select **Try again** to get a new code. If you close the dialog or reload the page, the same code comes back while it is still valid. **Cancel** stops the sign-in.
+
+If ChatGPT says that device sign-in is off, turn on device code login in your ChatGPT security settings, then try again. In a ChatGPT workspace, an admin can control this setting for all members.
+
 **In the desktop app:**
 
-1. Select **Sign in with ChatGPT**. OpenAI's own sign-in page opens in your browser. Talyn never sees your password.
+1. Select **Sign in with ChatGPT**. OpenAI's own sign-in page opens in your browser.
 2. Sign in and approve the request.
 
-**In the web app:**
+If the browser sign-in does not finish, select **Having trouble? Sign in with a code instead**. This uses the same code steps as the web app.
 
-1. On your computer, install Codex and run `codex login`.
-2. Copy the contents of `~/.codex/auth.json`.
-3. Paste them into the field in Talyn.
-4. Select **Save & verify**.
+**No ChatGPT subscription:** select **No ChatGPT subscription? Use an OpenAI API key** and paste an OpenAI platform key (`sk-…`). Usage on that key is billed by OpenAI per token.
+
+**Advanced (web app only):** if you already use the Codex CLI, open **Advanced: paste auth.json from the Codex CLI**. Run `codex login` on your computer, then paste the contents of `~/.codex/auth.json` and select **Save sign-in**.
 
 ## More than one account
 
@@ -49,7 +61,7 @@ Each account row shows its usage. When one account reaches its limit, Talyn uses
 
 ## Pick the agent and model
 
-You pick the agent and model when you start a session. The agent picker shows **Claude Code** and **Codex**, and an agent you have not connected is greyed out with the reason.
+You pick the agent and model when you start a session. The agent picker shows **Claude Code** and **Codex**, and an agent you have not connected is greyed out with the reason. If you have not connected any agent, the new-session page says "Connect Claude or Codex to start a session." Select **Connect an agent** there to sign in. If a sign-in has expired, the button says **Reconnect**.
 
 To set the defaults for new sessions, open **Settings > Sessions**. You can set the agent, the model, the reasoning effort, and whether new sessions start in plan mode.
 

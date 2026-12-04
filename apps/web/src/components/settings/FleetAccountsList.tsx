@@ -1,11 +1,12 @@
 import { AntigravityConnect } from './AntigravityConnect';
 import { useWorkspaceStore } from '../../stores/workspace';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, RefreshCw, Trash2 } from 'lucide-react';
-import type { FleetAccountView, FleetAgent } from '@talyn/shared';
+import type { ClaudePendingSignIn, CodexDeviceSignIn, FleetAccountView, FleetAgent } from '@talyn/shared';
+import { CodexDeviceSignInStep, codexPendingFor } from './CodexConnect';
 import { ApiError, api } from '../../lib/api';
 import { trackEvent } from '../../lib/analytics';
-import { errorCode, useSignInAbandon, type SignInAbandon } from '../../lib/signInFunnel';
+import { errorCode, useMarkSignInWaiting, useSignInAbandon, type SignInAbandon } from '../../lib/signInFunnel';
 import { prepareSignInWindow } from '../../lib/openExternal';
 import { FleetAgentMark } from '../../lib/providerMeta';
 import { Badge } from '../ui/badge';
@@ -127,15 +128,129 @@ export function codexConfig(pasted: string) {
   };
 }
 
-function SignInLink({ url }: { url: string }) {
-  return <p className="text-xs text-muted-foreground">
-    Your browser blocked the sign-in tab.{' '}
-    <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-foreground underline underline-offset-2">Open the Claude sign-in page</a>
-  </p>;
+/** The `codex login` paste, kept for users whose device sign-in will not work. */
+function CodexAuthJsonPaste({ inputLabel, busy, onSave }: { inputLabel: string; busy: boolean; onSave: (json: string) => Promise<void> }) {
+  const [authJson, setAuthJson] = useState('');
+  return <details className="text-xs" data-testid="codex-auth-json">
+    <summary className="cursor-pointer text-muted-foreground">Advanced: paste auth.json from the Codex CLI</summary>
+    <div className="mt-2 space-y-2">
+      <p className="text-muted-foreground">Run `codex login`, then paste ~/.codex/auth.json.</p>
+      <textarea aria-label={inputLabel} value={authJson} onChange={(e) => setAuthJson(e.target.value)} className="w-full rounded-md border border-input bg-background p-2 text-xs" rows={3} disabled={busy} />
+      <Button size="sm" variant="outline" disabled={busy || !authJson.trim()} onClick={() => void onSave(authJson)}>Save sign-in</Button>
+    </div>
+  </details>;
+}
+
+function canReadClipboard(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
+}
+
+/**
+ * The step after the Claude tab opened. Its state lives on the server, so it
+ * comes back after the dialog closes, the page reloads or the row remounts.
+ */
+export function ClaudeCodeStep({ workspaceId, inputLabel, signInUrl, blocked, busy, failed, onFinish, onRestart, onCancel }: {
+  workspaceId: string;
+  inputLabel: string;
+  /** The URL this tab already opened, when it did. */
+  signInUrl: string | null;
+  /** The browser blocked the sign-in tab. */
+  blocked: boolean;
+  busy: boolean;
+  /** The last attempt failed, so offer a fresh sign-in. */
+  failed: boolean;
+  onFinish: (code: string) => void;
+  onRestart: () => void;
+  onCancel: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [url, setUrl] = useState<string | null>(signInUrl);
+  const [wasBlocked, setWasBlocked] = useState(blocked);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { if (signInUrl) setUrl(signInUrl); }, [signInUrl]);
+  useEffect(() => { setWasBlocked(blocked); }, [blocked]);
+
+  // No URL in this tab yet (a reload, or the dialog was closed): ask the
+  // server for the live one. Reserve the tab first so the browser allows it.
+  const reopen = async () => {
+    setNote(null);
+    const browser = prepareSignInWindow();
+    try {
+      const { url: live } = await api.cloudProviders.claudeSignInPending(workspaceId);
+      setUrl(live);
+      if (!(await browser.open(live))) setWasBlocked(true);
+    } catch (e) {
+      browser.close();
+      setNote(errorCode(e) === 'signin_not_found' ? 'This sign-in has ended. Select Start over.' : errorMessage(e));
+    }
+  };
+
+  const paste = async () => {
+    setNote(null);
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) setCode(text);
+      else setNote('The clipboard is empty. Copy the code from the Claude tab first.');
+    } catch {
+      setNote('Could not read the clipboard. Paste the code into the box.');
+    }
+  };
+
+  const linkClass = 'font-medium text-foreground underline underline-offset-2';
+  return <div className="space-y-2" data-testid="claude-code-step">
+    <ol className="list-decimal space-y-0.5 pl-4 text-xs text-muted-foreground">
+      <li>Approve Talyn in the Claude tab.</li>
+      <li>Copy the code that Anthropic shows you.</li>
+      <li>Paste the code here and select Finish sign-in.</li>
+    </ol>
+    <p className="text-xs text-muted-foreground">
+      {wasBlocked && 'Your browser blocked the sign-in tab. '}
+      {url
+        ? <a href={url} target="_blank" rel="noopener noreferrer" className={linkClass}>Open the sign-in page again</a>
+        : <button type="button" className={linkClass} onClick={() => void reopen()}>Open the sign-in page again</button>}
+    </p>
+    <div className="flex gap-2">
+      <Input aria-label={inputLabel} placeholder="Paste the code" value={code} onChange={(e) => setCode(e.target.value)} disabled={busy} />
+      {canReadClipboard() && <Button size="sm" variant="outline" disabled={busy} onClick={() => void paste()}>Paste</Button>}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" disabled={busy || !code.trim()} onClick={() => onFinish(code)}>Finish sign-in</Button>
+      {failed && <Button size="sm" variant="outline" disabled={busy} onClick={onRestart}>Start over</Button>}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+    </div>
+    {note && <p role="status" className="text-xs text-muted-foreground">{note}</p>}
+  </div>;
+}
+
+interface ClaudeSignInOpened { url: string; blocked: boolean; signInId?: string }
+
+/** Cancel only the sign-in this view started or resumed. Without its id there is nothing safe to cancel. */
+async function cancelClaudeSignIn(workspaceId: string, signInId: string | undefined): Promise<void> {
+  if (signInId) await api.cloudProviders.cancelClaudeSignIn(workspaceId, signInId).catch(() => undefined);
+}
+
+/** Starts a Claude sign-in in a tab reserved before the await. Safari and Firefox block a popup opened after it. */
+async function openClaudeSignIn(
+  agent: FleetAgent,
+  funnel: SignInAbandon,
+  start: () => Promise<{ url: string; signInId?: string }>,
+): Promise<ClaudeSignInOpened> {
+  const browser = prepareSignInWindow();
+  try {
+    return await trackFailure(agent, 'start', funnel, async () => {
+      const { url, signInId } = await start();
+      const opened = await browser.open(url);
+      funnel.tabOpened(opened);
+      return { url, blocked: !opened, ...(signInId ? { signInId } : {}) };
+    });
+  } catch (e) {
+    browser.close();
+    throw e;
+  }
 }
 
 export function FleetAccountRow({
-  account, active, switchAtPercent, index, ids, workspaceId, onChanged, naming = false, onNamed,
+  account, active, switchAtPercent, index, ids, workspaceId, onChanged, naming = false, onNamed, claudePending = null, codexPending = null,
 }: {
   account: Account;
   active: boolean;
@@ -147,6 +262,10 @@ export function FleetAccountRow({
   /** The account was just connected: open its name field. */
   naming?: boolean;
   onNamed?: () => void;
+  /** The live Claude sign-in, from the accounts list. */
+  claudePending?: ClaudePendingSignIn | null;
+  /** The live ChatGPT device sign-in, from the accounts list. */
+  codexPending?: CodexDeviceSignIn | null;
 }) {
   const [renaming, setRenaming] = useState(naming);
   const [label, setLabel] = useState(account.label);
@@ -156,14 +275,23 @@ export function FleetAccountRow({
   const [error, setError] = useState<string | null>(null);
   const funnel = useSignInAbandon();
   const [codeStep, setCodeStep] = useState(false);
-  const [code, setCode] = useState('');
-  const [authJson, setAuthJson] = useState('');
+  const [signIn, setSignIn] = useState<ClaudeSignInOpened | null>(null);
+  const [cancelledPending, setCancelledPending] = useState<string | null>(null);
   const [codexStep, setCodexStep] = useState(false);
-  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
+  const [cancelledCodex, setCancelledCodex] = useState<string | null>(null);
+  const livePending = account.kind === 'codex_oauth' ? codexPendingFor(codexPending, account.id) : null;
+  const resumedCodex = livePending && livePending.pollId !== cancelledCodex ? livePending : null;
   const [usageExpanded, setUsageExpanded] = useState(false);
   const showUsage = account.kind !== 'gemini_key';
   const canRefreshUsage = account.agent !== 'antigravity' || (showUsage && !account.needsReauth);
   const windows = account.usage && 'windows' in account.usage ? account.usage.windows : [];
+  const resumedPending = account.kind === 'claude_oauth' && claudePending?.accountId === account.id && claudePending.expiresAt !== cancelledPending
+    ? claudePending : null;
+  const awaitingCode = codeStep || resumedPending !== null;
+  useMarkSignInWaiting(`claude-account-${account.id}`, awaitingCode);
+  useEffect(() => {
+    if (resumedPending && !funnel.active()) funnel.begin(account.agent, 'claude_oauth', { resumed: true });
+  }, [resumedPending, funnel, account.agent]);
   const summaryWindow = windows.find((window) => window.key === 'weekly_all')
     ?? windows.find((window) => window.label.toLowerCase() === 'weekly' && !window.key.includes('scoped') && !window.key.includes(':'))
     ?? windows.reduce<UsageWindow | null>((highest, window) => !highest || window.usedPercent > highest.usedPercent ? window : highest, null);
@@ -212,22 +340,13 @@ export function FleetAccountRow({
     onNamed?.();
   };
 
-  const reconnect = async () => {
+  const reconnect = async (restart = false) => {
     if (account.kind === 'claude_oauth') {
-      // Reserve the tab before the await. Safari and Firefox block a popup opened after it.
-      const browser = prepareSignInWindow();
       trackStarted(account.agent, 'claude_oauth', funnel);
-      setBlockedUrl(null);
+      const opening = openClaudeSignIn(account.agent, funnel, () =>
+        api.cloudProviders.startClaudeSignIn(workspaceId, { accountId: account.id, ...(restart ? { restart: true } : {}) }));
       await run(async () => {
-        try {
-          await trackFailure(account.agent, 'start', funnel, async () => {
-            const { url } = await api.cloudProviders.startClaudeSignIn(workspaceId, { accountId: account.id });
-            if (!(await browser.open(url))) setBlockedUrl(url);
-          });
-        } catch (e) {
-          browser.close();
-          throw e;
-        }
+        setSignIn(await opening);
         setCodeStep(true);
       });
     } else if (account.kind === 'antigravity_login') {
@@ -292,17 +411,39 @@ export function FleetAccountRow({
         </Button>}
       </div>}
       {showUsage && usageExpanded && <div className="space-y-2 pt-1">{windows.map((window) => <UsageWindowRow key={window.key} window={window} switchAtPercent={account.kind === 'antigravity_login' ? 100 : switchAtPercent} />)}</div>}
-      {codeStep && <div className="space-y-2">
-        {blockedUrl && <SignInLink url={blockedUrl} />}
-        <div className="flex gap-2">
-          <Input aria-label={`Code for ${account.label}`} value={code} onChange={(e) => setCode(e.target.value)} />
-          <Button size="sm" disabled={busy || !code.trim()} onClick={() => void run(async () => { await trackFailure(account.agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, { accountId: account.id })); trackConnected(account.agent, funnel); setCodeStep(false); setCode(''); setBlockedUrl(null); })}>Finish sign-in</Button>
-        </div>
-      </div>}
-      {codexStep && <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">Run `codex login`, then paste ~/.codex/auth.json.</p>
-        <textarea aria-label={`Codex auth JSON for ${account.label}`} value={authJson} onChange={(e) => setAuthJson(e.target.value)} className="w-full rounded-md border border-input bg-background p-2 text-xs" rows={3} />
-        <Button size="sm" disabled={busy || !authJson.trim()} onClick={() => void run(async () => { trackStarted(account.agent, 'codex_paste', funnel); const config = await trackFailure(account.agent, 'parse', funnel, async () => codexConfig(authJson)); await trackFailure(account.agent, 'save', funnel, () => api.cloudProviders.saveConfig('selfhosted', workspaceId, config, { codexFleetAccountId: account.id })); trackConnected(account.agent, funnel); setCodexStep(false); setAuthJson(''); })}>Save sign-in</Button>
+      {awaitingCode && <ClaudeCodeStep
+        workspaceId={workspaceId}
+        inputLabel={`Code for ${account.label}`}
+        signInUrl={signIn?.url ?? null}
+        blocked={signIn?.blocked ?? false}
+        busy={busy}
+        failed={Boolean(error)}
+        onFinish={(code) => void run(async () => {
+          await trackFailure(account.agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, { accountId: account.id }));
+          trackConnected(account.agent, funnel);
+          setCodeStep(false);
+          setSignIn(null);
+        })}
+        onRestart={() => void reconnect(true)}
+        onCancel={() => void run(async () => {
+          funnel.abandon('cancel');
+          setCodeStep(false);
+          const id = signIn?.signInId ?? resumedPending?.signInId;
+          setSignIn(null);
+          if (claudePending) setCancelledPending(claudePending.expiresAt);
+          await cancelClaudeSignIn(workspaceId, id);
+        })}
+      />}
+      {(codexStep || resumedCodex) && <div className="space-y-2">
+        <CodexDeviceSignInStep
+          workspaceId={workspaceId}
+          accountId={account.id}
+          pending={resumedCodex}
+          autoStart={codexStep}
+          onConnected={async () => { setCodexStep(false); await onChanged(); }}
+          onCancel={() => { setCodexStep(false); if (livePending) setCancelledCodex(livePending.pollId); }}
+        />
+        <CodexAuthJsonPaste inputLabel={`Codex auth JSON for ${account.label}`} busy={busy} onSave={(json) => run(async () => { trackStarted(account.agent, 'codex_paste', funnel); const config = await trackFailure(account.agent, 'parse', funnel, async () => codexConfig(json)); await trackFailure(account.agent, 'save', funnel, () => api.cloudProviders.saveConfig('selfhosted', workspaceId, config, { codexFleetAccountId: account.id })); trackConnected(account.agent, funnel); setCodexStep(false); })} />
       </div>}
       {antigravityReconnect && <div className="rounded-md border p-2.5 space-y-2">
         <AntigravityConnect workspaceId={workspaceId} accountId={account.id} onConnected={async () => { await onChanged(); setAntigravityReconnect(false); }} />
@@ -318,29 +459,46 @@ export function FleetAccountRow({
   );
 }
 
-export function FleetAccountsList({ agent, workspaceId, accounts, activeId, switchAtPercent, onChanged }: {
+export function FleetAccountsList({ agent, workspaceId, accounts, activeId, switchAtPercent, onChanged, claudePending = null, codexPending = null, startWithKey = false }: {
   agent: FleetAgent;
   workspaceId: string;
   accounts: Account[];
   activeId: string | null;
   switchAtPercent: number;
   onChanged: () => Promise<void>;
+  /** The live Claude sign-in, from the accounts list. */
+  claudePending?: ClaudePendingSignIn | null;
+  /** The live ChatGPT device sign-in, from the accounts list. */
+  codexPending?: CodexDeviceSignIn | null;
+  /** Open on the API key form. */
+  startWithKey?: boolean;
 }) {
   const ordered = [...accounts].sort((a, b) => a.priority - b.priority);
   const ids = ordered.map((account) => account.id);
   const agentLabel = agent === 'antigravity' ? 'Google Antigravity' : agent === 'claude' ? 'Claude' : 'Codex';
   const enabled = useWorkspaceStore((state) => state.features?.antigravity === true);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startWithKey);
   const [namingId, setNamingId] = useState<string | null>(null);
-  const [method, setMethod] = useState<'sign_in' | 'key' | null>(null);
+  const [method, setMethod] = useState<'sign_in' | 'key' | null>(startWithKey ? 'key' : null);
   const [key, setKey] = useState('');
-  const [code, setCode] = useState('');
   const [codeStep, setCodeStep] = useState(false);
-  const [authJson, setAuthJson] = useState('');
-  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
+  // A device sign-in that adds an account (or writes the first one), live on the server.
+  const [cancelledCodex, setCancelledCodex] = useState<string | null>(null);
+  const codexLive = agent === 'codex' ? codexPendingFor(codexPending) : null;
+  const codexNewPending = codexLive && codexLive.pollId !== cancelledCodex ? codexLive : null;
+  const [signIn, setSignIn] = useState<ClaudeSignInOpened | null>(null);
+  const [cancelledPending, setCancelledPending] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const funnel = useSignInAbandon();
+  // A sign-in that adds an account, still waiting for its code on the server.
+  const resumedPending = agent === 'claude' && claudePending && !claudePending.accountId && claudePending.expiresAt !== cancelledPending
+    ? claudePending : null;
+  const claudeAwaiting = agent === 'claude' && ((method === 'sign_in' && codeStep) || resumedPending !== null);
+  useMarkSignInWaiting(`claude-new-${workspaceId}`, claudeAwaiting);
+  useEffect(() => {
+    if (resumedPending && !funnel.active()) funnel.begin('claude', 'claude_oauth', { resumed: true });
+  }, [resumedPending, funnel]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -361,63 +519,85 @@ export function FleetAccountsList({ agent, workspaceId, accounts, activeId, swit
     setAdding(false);
     setMethod(null);
     setKey('');
-    setCode('');
     setCodeStep(false);
-    setAuthJson('');
-    setBlockedUrl(null);
+    setSignIn(null);
   };
 
-  const startSignIn = () => {
-    // Reserve the tab before the await. Safari and Firefox block a popup opened after it.
-    const browser = agent === 'claude' ? prepareSignInWindow() : null;
-    if (browser) trackStarted(agent, 'claude_oauth', funnel);
+  const startSignIn = (restart = false) => {
+    if (agent === 'claude') trackStarted(agent, 'claude_oauth', funnel);
+    const opening = agent === 'claude'
+      ? openClaudeSignIn(agent, funnel, () => api.cloudProviders.startClaudeSignIn(workspaceId, { newAccount: true, ...(restart ? { restart: true } : {}) }))
+      : null;
     setMethod('sign_in');
-    setBlockedUrl(null);
     void run(async () => {
       try {
-        if (browser) {
-          await trackFailure(agent, 'start', funnel, async () => {
-            const { url } = await api.cloudProviders.startClaudeSignIn(workspaceId, { newAccount: true });
-            if (!(await browser.open(url))) setBlockedUrl(url);
-          });
-        }
+        if (opening) setSignIn(await opening);
         setCodeStep(true);
       } catch (e) {
-        browser?.close();
-        setMethod(null);
+        if (!restart) setMethod(null);
         throw e;
       }
     });
   };
 
+  const finishClaude = (code: string) => void run(async () => {
+    const options = resumedPending && !resumedPending.newAccount ? {} : { newAccount: true };
+    const result = await trackFailure(agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, options));
+    trackConnected(agent, funnel);
+    await done(result.accountId);
+  });
+
+  const cancelClaude = () => void run(async () => {
+    funnel.abandon('cancel');
+    if (claudePending) setCancelledPending(claudePending.expiresAt);
+    setAdding(false);
+    setMethod(null);
+    setCodeStep(false);
+    const id = signIn?.signInId ?? resumedPending?.signInId;
+    setSignIn(null);
+    await cancelClaudeSignIn(workspaceId, id);
+  });
+
   if (agent === 'antigravity' && !enabled) return null;
 
   return <div className="space-y-2">
     <div className="flex items-center gap-2"><FleetAgentMark agent={agent} className="h-4 w-4 rounded-[3px]" /><span className="text-[13px] font-medium">{agentLabel}</span></div>
-    {ordered.map((account, index) => <FleetAccountRow key={account.id} account={account} active={activeId === account.id} switchAtPercent={switchAtPercent} index={index} ids={ids} workspaceId={workspaceId} onChanged={onChanged} naming={namingId === account.id} onNamed={() => setNamingId(null)} />)}
+    {ordered.map((account, index) => <FleetAccountRow key={account.id} account={account} active={activeId === account.id} switchAtPercent={switchAtPercent} index={index} ids={ids} workspaceId={workspaceId} onChanged={onChanged} naming={namingId === account.id} onNamed={() => setNamingId(null)} claudePending={claudePending} codexPending={codexPending} />)}
     {ordered.length === 0 && <p className="text-xs text-muted-foreground">Not connected</p>}
-    {!adding ? <Button size="sm" variant="outline" onClick={() => { setNamingId(null); setAdding(true); }}>{agent === 'antigravity' ? (ordered.length === 0 ? 'Add Google Antigravity account' : 'Add another Google Antigravity account') : ordered.length === 0 ? `Connect ${agentLabel}` : `Add another ${agentLabel} account`}</Button> : (
+    {!adding && !claudeAwaiting && !codexNewPending ? <Button size="sm" variant="outline" onClick={() => { setNamingId(null); setAdding(true); }}>{agent === 'antigravity' ? (ordered.length === 0 ? 'Add Google Antigravity account' : 'Add another Google Antigravity account') : ordered.length === 0 ? `Connect ${agentLabel}` : `Add another ${agentLabel} account`}</Button> : (
       <div className="rounded-md border p-2.5 space-y-2">
         {agent === 'antigravity' ? <AntigravityConnect workspaceId={workspaceId} onConnected={done} /> : null}
-        {agent !== 'antigravity' && !method && <div className="flex gap-2">
-          <Button size="sm" disabled={busy} onClick={startSignIn}>Sign in</Button>
+        {agent === 'claude' && !method && !claudeAwaiting && <div className="flex gap-2">
+          <Button size="sm" disabled={busy} onClick={() => startSignIn()}>Sign in</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setMethod('key')}>Paste an API key</Button>
+        </div>}
+        {agent === 'codex' && method !== 'key' && <div className="space-y-2">
+          <CodexDeviceSignInStep
+            workspaceId={workspaceId}
+            newAccount
+            pending={codexNewPending}
+            onConnected={(accountId) => done(accountId)}
+            onCancel={() => { if (codexLive) setCancelledCodex(codexLive.pollId); setAdding(false); setMethod(null); setError(null); }}
+          />
+          <button type="button" className="block text-xs text-muted-foreground underline underline-offset-2" disabled={busy} onClick={() => setMethod('key')}>No ChatGPT subscription? Use an OpenAI API key</button>
+          <CodexAuthJsonPaste inputLabel="Codex auth JSON" busy={busy} onSave={(json) => run(async () => { trackStarted(agent, 'codex_paste', funnel); const config = await trackFailure(agent, 'parse', funnel, async () => codexConfig(json)); const result = await trackFailure(agent, 'save', funnel, () => api.cloudProviders.saveConfig('selfhosted', workspaceId, config, { codexNewAccount: true })); trackConnected(agent, funnel); await done(result.accountId); })} />
         </div>}
         {method === 'key' && <div className="space-y-2">
           <Input label={`${agentLabel} API key`} aria-label={`${agentLabel} API key`} type="password" value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} />
           <Button size="sm" disabled={busy || !key.trim()} onClick={() => void run(async () => { trackStarted(agent, agent === 'claude' ? 'claude_api_key' : 'codex_api_key', funnel); const added = await trackFailure(agent, 'save', funnel, () => api.cloudProviders.fleetAccounts.add(workspaceId, agent, agent === 'claude' ? 'anthropic_key' : 'openai_key', key.trim())); trackConnected(agent, funnel); await done(added.id); })}>Add account</Button>
         </div>}
-        {method === 'sign_in' && agent === 'claude' && codeStep && <div className="space-y-2">
-          {blockedUrl && <SignInLink url={blockedUrl} />}
-          <Input label="Code from Anthropic" aria-label="Code from Anthropic" value={code} onChange={(e) => setCode(e.target.value)} disabled={busy} />
-          <Button size="sm" disabled={busy || !code.trim()} onClick={() => void run(async () => { const result = await trackFailure(agent, 'finish', funnel, () => api.cloudProviders.completeClaudeSignIn(workspaceId, code, { newAccount: true })); trackConnected(agent, funnel); await done(result.accountId); })}>Finish sign-in</Button>
-        </div>}
-        {method === 'sign_in' && agent === 'codex' && codeStep && <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">Run `codex login`, then paste ~/.codex/auth.json.</p>
-          <textarea aria-label="Codex auth JSON" value={authJson} onChange={(e) => setAuthJson(e.target.value)} className="w-full rounded-md border border-input bg-background p-2 text-xs" rows={3} disabled={busy} />
-          <Button size="sm" disabled={busy || !authJson.trim()} onClick={() => void run(async () => { trackStarted(agent, 'codex_paste', funnel); const config = await trackFailure(agent, 'parse', funnel, async () => codexConfig(authJson)); const result = await trackFailure(agent, 'save', funnel, () => api.cloudProviders.saveConfig('selfhosted', workspaceId, config, { codexNewAccount: true })); trackConnected(agent, funnel); await done(result.accountId); })}>Save sign-in</Button>
-        </div>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { funnel.abandon('cancel'); setAdding(false); setMethod(null); setCodeStep(false); setError(null); }}>Cancel</Button>
+        {claudeAwaiting && <ClaudeCodeStep
+          workspaceId={workspaceId}
+          inputLabel="Code from Anthropic"
+          signInUrl={signIn?.url ?? null}
+          blocked={signIn?.blocked ?? false}
+          busy={busy}
+          failed={Boolean(error)}
+          onFinish={finishClaude}
+          onRestart={() => startSignIn(true)}
+          onCancel={cancelClaude}
+        />}
+        {!claudeAwaiting && (agent !== 'codex' || method === 'key') && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { funnel.abandon('cancel'); setAdding(false); setMethod(null); setCodeStep(false); setError(null); }}>Cancel</Button>}
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
     )}

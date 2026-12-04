@@ -27,7 +27,7 @@
 >   subscription inference, and the only client the Codex backend accepts
 >   redirects to `http://localhost:1455/auth/callback`. So the desktop runs the
 >   loopback PKCE flow in its main process (`main/codexAuth.ts`, `originator=talyn`,
->   the same shape OpenCode uses) and `apps/web` pastes `~/.codex/auth.json`.
+>   the same shape OpenCode uses). Web and mobile use the device-code flow below.
 >   The backend owns REFRESH only (`services/selfHosted/codexOauth.ts`, mirroring
 >   `posthogCode/oauth.ts`: in-process promise map + blocking advisory lock,
 >   `invalid_grant` terminal).
@@ -39,6 +39,32 @@
 >   once. The fallback is to drop server-side refresh and prompt "Reconnect
 >   Codex" on the first `invalid_grant`; measure the real access-token lifetime
 >   before choosing it.
+>
+>   **Device-code sign-in (web, mobile, desktop fall-back).** The loopback leg
+>   needs a local listener, so web and mobile users used to paste
+>   `~/.codex/auth.json`, and the Windows desktop listener timed out in
+>   production. `services/selfHosted/codexDeviceAuth.ts` now runs the Codex CLI's
+>   device-code flow (`codex login --device-auth`) from Talyn's servers, with the
+>   same OpenAI client id, so the risk above applies to it too. `POST
+>   /selfhosted/codex/device/start` asks `auth.openai.com/api/accounts/deviceauth/usercode`
+>   for a user code and stores the encrypted `device_auth_id` on the integration
+>   row (`codexDevicePending`, 15-minute TTL, the CLI's own limit). The user
+>   enters the code at `auth.openai.com/codex/device`. Each `POST
+>   /selfhosted/codex/device/poll` makes ONE upstream poll; there is no server
+>   loop, because a deploy would kill it. The routes are mounted before
+>   `ownerScope`, so no transaction or row lock is open while OpenAI answers.
+>   A conditional write on `lastPolledAt` lets one upstream poll out per
+>   interval however many tabs poll, and a 429 adds 5 s to the stored interval
+>   (RFC 8628 `slow_down`). 403/404 mean pending. On a 200 the poll
+>   clears the pending key with a compare-and-set on `pollId` BEFORE it exchanges
+>   the single-use code (OpenAI hands back the PKCE verifier itself;
+>   `redirect_uri` is `auth.openai.com/deviceauth/callback`), so two racing polls
+>   cannot both exchange it. The credential then saves through the same account
+>   paths as every other Codex sign-in. A 404 on the user-code call means device
+>   login is off for the account, answered as `codex_device_auth_disabled`.
+>   `GET /selfhosted/accounts` returns `codexDevicePending` without the device id,
+>   so a reopened sheet shows the same code. Not yet proven: whether OpenAI keeps
+>   accepting these calls from a server IP.
 >
 > ### The credential rule, which is not negotiable
 >

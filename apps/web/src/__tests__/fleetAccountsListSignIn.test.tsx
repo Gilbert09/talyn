@@ -6,6 +6,8 @@ import type { FleetAccountView } from '@talyn/shared';
 const mocks = vi.hoisted(() => ({
   startClaudeSignIn: vi.fn(),
   completeClaudeSignIn: vi.fn(),
+  claudeSignInPending: vi.fn(),
+  cancelClaudeSignIn: vi.fn(),
   saveConfig: vi.fn(),
   add: vi.fn(),
   rename: vi.fn(),
@@ -16,11 +18,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/api', () => ({
-  ApiError: class extends Error {},
+  ApiError: class extends Error { code?: string },
   api: {
     cloudProviders: {
       startClaudeSignIn: mocks.startClaudeSignIn,
       completeClaudeSignIn: mocks.completeClaudeSignIn,
+      claudeSignInPending: mocks.claudeSignInPending,
+      cancelClaudeSignIn: mocks.cancelClaudeSignIn,
       saveConfig: mocks.saveConfig,
       fleetAccounts: { add: mocks.add, rename: mocks.rename },
     },
@@ -53,6 +57,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prepareSignInWindow.mockReturnValue({ open: mocks.open, close: mocks.close });
   mocks.onChanged.mockResolvedValue(undefined);
+  mocks.cancelClaudeSignIn.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -70,7 +75,8 @@ describe('Claude sign-in in the accounts list', () => {
     await screen.findByLabelText('Code from Anthropic');
     expect(reservedFirst).toBe(true);
     expect(mocks.open).toHaveBeenCalledWith(URL_);
-    expect(screen.queryByRole('link', { name: 'Open the Claude sign-in page' })).toBeNull();
+    expect(screen.queryByText(/blocked the sign-in tab/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open the sign-in page again' }).getAttribute('href')).toBe(URL_);
     expect(trackEvent).toHaveBeenCalledWith('cloud_provider_signin_started', {
       provider: 'selfhosted', agent: 'claude', method: 'claude_oauth',
     });
@@ -82,9 +88,10 @@ describe('Claude sign-in in the accounts list', () => {
     startAdding('claude');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    const link = await screen.findByRole('link', { name: 'Open the Claude sign-in page' });
+    const link = await screen.findByRole('link', { name: 'Open the sign-in page again' });
     expect(link.getAttribute('href')).toBe(URL_);
     expect(link.getAttribute('target')).toBe('_blank');
+    expect(screen.getByText(/Your browser blocked the sign-in tab/)).toBeTruthy();
     expect(screen.getByLabelText('Code from Anthropic')).toBeTruthy();
   });
 
@@ -133,8 +140,9 @@ describe('Claude reconnect in an account row', () => {
     render(<FleetAccountRow account={account} active={false} switchAtPercent={95} index={0} ids={['a1']} workspaceId="ws1" onChanged={mocks.onChanged} />);
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
 
-    const link = await screen.findByRole('link', { name: 'Open the Claude sign-in page' });
+    const link = await screen.findByRole('link', { name: 'Open the sign-in page again' });
     expect(link.getAttribute('href')).toBe(URL_);
+    expect(screen.getByText(/Your browser blocked the sign-in tab/)).toBeTruthy();
     expect(reservedFirst).toBe(true);
     expect(trackEvent).toHaveBeenCalledWith('cloud_provider_signin_started', {
       provider: 'selfhosted', agent: 'claude', method: 'claude_oauth',
@@ -149,7 +157,7 @@ describe('API key and Codex paste in the accounts list', () => {
   ] as const)('tracks the %s API key save failure', async (agent, label, method) => {
     mocks.add.mockRejectedValue(new Error('x'.repeat(300)));
     startAdding(agent);
-    fireEvent.click(screen.getByRole('button', { name: 'Paste an API key' }));
+    fireEvent.click(screen.getByRole('button', { name: agent === 'claude' ? 'Paste an API key' : 'No ChatGPT subscription? Use an OpenAI API key' }));
     fireEvent.change(screen.getByLabelText(label), { target: { value: 'sk-x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
 
@@ -177,7 +185,6 @@ describe('API key and Codex paste in the accounts list', () => {
   ])('tracks the Codex paste: %s', async (_name, value, stage) => {
     mocks.saveConfig.mockRejectedValue(new Error('save refused'));
     startAdding('codex');
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     fireEvent.change(await screen.findByLabelText('Codex auth JSON'), { target: { value } });
     fireEvent.click(screen.getByRole('button', { name: 'Save sign-in' }));
 
@@ -263,7 +270,6 @@ describe('naming an account after it connects', () => {
     mocks.saveConfig.mockResolvedValue({ connected: true, accountId: 'new' });
     render(<Harness agent="codex" initial={[]} added={view('new', 'Codex', 'codex')} />);
     fireEvent.click(screen.getByRole('button', { name: 'Connect Codex' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     fireEvent.change(await screen.findByLabelText('Codex auth JSON'), { target: { value: JSON.stringify({ tokens: { access_token: 'a', refresh_token: 'r' } }) } });
     fireEvent.click(screen.getByRole('button', { name: 'Save sign-in' }));
     await waitFor(() => expect(mocks.saveConfig).toHaveBeenCalledWith('selfhosted', 'ws1', { codexAccessToken: 'a', codexRefreshToken: 'r' }, { codexNewAccount: true }));
@@ -321,7 +327,7 @@ describe('abandoned sign-in in the accounts list', () => {
   const abandoned = () => vi.mocked(trackEvent).mock.calls.filter(([name]) => name === 'cloud_provider_signin_abandoned');
 
   async function awaitCode() {
-    mocks.startClaudeSignIn.mockResolvedValue({ url: URL_ });
+    mocks.startClaudeSignIn.mockResolvedValue({ url: URL_, signInId: 'sid-1' });
     mocks.open.mockResolvedValue(true);
     startAdding('claude');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -335,14 +341,26 @@ describe('abandoned sign-in in the accounts list', () => {
     expect(abandoned()).toHaveLength(1);
     expect(abandoned()[0][1]).toEqual({
       provider: 'selfhosted', agent: 'claude', method: 'claude_oauth', via: 'cancel', elapsed_ms: expect.any(Number),
+      was_hidden: false, hidden_ms: 0, tab_opened: true, resumed: false,
     });
+    expect(mocks.cancelClaudeSignIn).toHaveBeenCalledWith('ws1', 'sid-1');
   });
 
-  it('fires via closed on unmount while awaiting the code', async () => {
+  it('fires via unmounted on unmount while awaiting the code', async () => {
     await awaitCode();
     cleanup();
     expect(abandoned()).toHaveLength(1);
-    expect(abandoned()[0][1]).toMatchObject({ via: 'closed' });
+    expect(abandoned()[0][1]).toMatchObject({ via: 'unmounted' });
+  });
+
+  it('reports a blocked tab', async () => {
+    mocks.startClaudeSignIn.mockResolvedValue({ url: URL_ });
+    mocks.open.mockResolvedValue(false);
+    startAdding('claude');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByLabelText('Code from Anthropic');
+    cleanup();
+    expect(abandoned()[0][1]).toMatchObject({ tab_opened: false });
   });
 
   it('does not fire after connected', async () => {
@@ -365,5 +383,136 @@ describe('abandoned sign-in in the accounts list', () => {
     cleanup();
     expect(trackEvent).toHaveBeenCalledWith('cloud_provider_connect_failed', expect.objectContaining({ stage: 'finish', error_code: 'signin_expired' }));
     expect(abandoned()).toHaveLength(0);
+  });
+});
+
+const PENDING_NEW = { expiresAt: '2099-01-01T00:00:00.000Z', newAccount: true, signInId: 'sid-p' };
+
+function renderPending(claudePending: { expiresAt: string; newAccount?: boolean; accountId?: string } | null, accounts: FleetAccountView[] = []) {
+  return render(<FleetAccountsList agent="claude" workspaceId="ws1" accounts={accounts} activeId={null} switchAtPercent={95}
+    onChanged={mocks.onChanged} claudePending={claudePending} />);
+}
+
+describe('a Claude sign-in the server still holds', () => {
+  const abandoned = () => vi.mocked(trackEvent).mock.calls.filter(([name]) => name === 'cloud_provider_signin_abandoned');
+
+  it('opens on the code step with the instructions, after a reload', () => {
+    renderPending(PENDING_NEW);
+    expect(screen.getByLabelText('Code from Anthropic')).toBeTruthy();
+    expect(screen.getByText('Approve Talyn in the Claude tab.')).toBeTruthy();
+    expect(screen.getByText('Copy the code that Anthropic shows you.')).toBeTruthy();
+    expect(screen.getByText('Paste the code here and select Finish sign-in.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open the sign-in page again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Connect Claude' })).toBeNull();
+    expect(mocks.startClaudeSignIn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a new account', PENDING_NEW, { newAccount: true }],
+    ['an older single sign-in', { expiresAt: PENDING_NEW.expiresAt }, {}],
+  ])('finishes %s with the matching target', async (_name, pending, options) => {
+    mocks.completeClaudeSignIn.mockResolvedValue({ connected: true });
+    renderPending(pending);
+    fireEvent.change(screen.getByLabelText('Code from Anthropic'), { target: { value: 'https://x.test/cb?code=abc&state=def' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    await waitFor(() => expect(mocks.completeClaudeSignIn).toHaveBeenCalledWith('ws1', 'https://x.test/cb?code=abc&state=def', options));
+  });
+
+  it('shows nothing for a reconnect of another account, or with no sign-in', () => {
+    renderPending({ expiresAt: PENDING_NEW.expiresAt, accountId: 'other' });
+    expect(screen.queryByLabelText('Code from Anthropic')).toBeNull();
+    cleanup();
+    renderPending(null);
+    expect(screen.queryByLabelText('Code from Anthropic')).toBeNull();
+  });
+
+  it('opens the live sign-in page again in a tab reserved before the request', async () => {
+    let reservedFirst = false;
+    mocks.claudeSignInPending.mockImplementation(async () => {
+      reservedFirst = mocks.prepareSignInWindow.mock.calls.length === 1;
+      return { url: URL_, expiresAt: PENDING_NEW.expiresAt };
+    });
+    mocks.open.mockResolvedValue(true);
+    renderPending(PENDING_NEW);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in page again' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(URL_));
+    expect(reservedFirst).toBe(true);
+    expect(mocks.startClaudeSignIn).not.toHaveBeenCalled();
+    expect(await screen.findByRole('link', { name: 'Open the sign-in page again' })).toBeTruthy();
+  });
+
+  it('says when the live sign-in has ended', async () => {
+    mocks.claudeSignInPending.mockRejectedValue(Object.assign(new (ApiError as unknown as new (m: string) => Error)('gone'), { code: 'signin_not_found' }));
+    renderPending(PENDING_NEW);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in page again' }));
+    expect(await screen.findByText('This sign-in has ended. Select Start over.')).toBeTruthy();
+    expect(mocks.close).toHaveBeenCalled();
+  });
+
+  it('does not cancel on the server without the sign-in id an older backend leaves out', async () => {
+    renderPending({ expiresAt: PENDING_NEW.expiresAt, newAccount: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByLabelText('Code from Anthropic')).toBeNull());
+    expect(mocks.cancelClaudeSignIn).not.toHaveBeenCalled();
+  });
+
+  it('cancels the sign-in on the server and hides the step', async () => {
+    renderPending(PENDING_NEW);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(mocks.cancelClaudeSignIn).toHaveBeenCalledWith('ws1', 'sid-p'));
+    await waitFor(() => expect(screen.queryByLabelText('Code from Anthropic')).toBeNull());
+    expect(abandoned()[0][1]).toMatchObject({ via: 'cancel', resumed: true });
+  });
+
+  it('offers Start over after a failed finish, and restarts the sign-in', async () => {
+    mocks.completeClaudeSignIn.mockRejectedValue(new Error('That code is from a different sign-in.'));
+    mocks.startClaudeSignIn.mockResolvedValue({ url: URL_ });
+    mocks.open.mockResolvedValue(true);
+    renderPending(PENDING_NEW);
+    expect(screen.queryByRole('button', { name: 'Start over' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Code from Anthropic'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start over' }));
+    await waitFor(() => expect(mocks.startClaudeSignIn).toHaveBeenCalledWith('ws1', { newAccount: true, restart: true }));
+    expect(mocks.prepareSignInWindow).toHaveBeenCalled();
+  });
+
+  describe('the Paste button', () => {
+    const setClipboard = (readText?: () => Promise<string>) =>
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: readText ? { readText } : undefined });
+    afterEach(() => setClipboard());
+
+    it('fills the field from the clipboard', async () => {
+      setClipboard(async () => '  abc#def \n');
+      renderPending(PENDING_NEW);
+      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+      await waitFor(() => expect((screen.getByLabelText('Code from Anthropic') as HTMLInputElement).value).toBe('abc#def'));
+    });
+
+    it.each([
+      ['refused', async () => { throw new Error('denied'); }, 'Could not read the clipboard. Paste the code into the box.'],
+      ['empty', async () => '  ', 'The clipboard is empty. Copy the code from the Claude tab first.'],
+    ])('explains a %s clipboard', async (_name, readText, message) => {
+      setClipboard(readText);
+      renderPending(PENDING_NEW);
+      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+      expect(await screen.findByText(message)).toBeTruthy();
+    });
+
+    it('is hidden when the browser has no clipboard API', () => {
+      setClipboard();
+      renderPending(PENDING_NEW);
+      expect(screen.queryByRole('button', { name: 'Paste' })).toBeNull();
+    });
+  });
+
+  it('resumes a reconnect on its own row', async () => {
+    const account = view('a1', 'Work');
+    mocks.completeClaudeSignIn.mockResolvedValue({ connected: true });
+    renderPending({ expiresAt: PENDING_NEW.expiresAt, accountId: 'a1' }, [account]);
+    expect(screen.queryByLabelText('Code from Anthropic')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Code for Work'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    await waitFor(() => expect(mocks.completeClaudeSignIn).toHaveBeenCalledWith('ws1', 'abc', { accountId: 'a1' }));
   });
 });

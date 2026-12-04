@@ -1,3 +1,4 @@
+import { PLAN_LIMITS } from '@talyn/shared';
 import { Redirect, router, type Href } from 'expo-router';
 import { useEffect, type PropsWithChildren } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -105,8 +106,8 @@ export function AgentStepScreen() {
     router.push(pullsRoute('mine'));
   };
   return <OnboardingShell step="agent" footer={<Footer step="agent" canAdvance={ready} next={next} skip={ready ? undefined : skip} />}>
-    <AppText variant="meta" tone="muted">Use your Claude or ChatGPT subscription. Sessions run on your own plan.</AppText>
-    <ConnectAgentPanel onChoose={(agent) => trackEvent('onboarding_agent_option_selected', { agent })}
+    <ConnectAgentPanel intro={`Talyn runs the agent on your own Claude or ChatGPT subscription. Talyn's sandbox compute is free for ${PLAN_LIMITS.free.includedBoxHours} box-hours a month on the Free plan.`}
+      onChoose={(agent) => trackEvent('onboarding_agent_option_selected', { agent })}
       onConnected={() => { workflow.refresh('readiness'); workflow.refresh('providers'); }} />
     <ReadinessChecklist readiness={readiness.data} />
     {ready ? null : <AppText variant="meta" tone="muted">You need a connected agent to start sessions. You can connect one later.</AppText>}

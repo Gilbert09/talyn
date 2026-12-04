@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
-import { render, cleanup, waitFor, screen } from '@testing-library/react';
+import { render, cleanup, waitFor, screen, fireEvent } from '@testing-library/react';
 import type { PRRow } from '../lib/api';
 import { trackEvent } from '../lib/analytics';
 import { ConnectAgentModal } from '../components/modals/ConnectAgentModal';
@@ -43,7 +43,15 @@ const h = (): Harness =>
   });
 
 vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }));
-vi.mock('../components/panels/SettingsPanel', () => ({ ProviderConnectCards: () => null }));
+vi.mock('../components/panels/SettingsPanel', async () => {
+  const { useMarkSignInWaiting } = await import('../lib/signInFunnel');
+  return {
+    ProviderConnectCards: () => {
+      useMarkSignInWaiting('test', (globalThis as unknown as { __signInWaiting?: boolean }).__signInWaiting === true);
+      return null;
+    },
+  };
+});
 vi.mock('../components/panels/github/useGitHubActions', () => ({
   useGitHubActions: () => {
     const s = (globalThis as unknown as { __talynConnect: Harness }).__talynConnect;
@@ -219,5 +227,30 @@ describe('agent_required_prompt_viewed: an action that needs an agent', () => {
     Object.assign(h(), { open: true, source: 'banner' });
     render(<ConnectAgentModal />);
     expect(calls('agent_required_prompt_viewed')).toHaveLength(0);
+  });
+});
+
+describe('closing while a Claude sign-in waits for its code', () => {
+  const setWaiting = (on: boolean) => { (globalThis as unknown as { __signInWaiting?: boolean }).__signInWaiting = on; };
+  const backdrop = () => document.querySelector('.fixed.inset-0.bg-black\\/50') as HTMLElement;
+  afterEach(() => setWaiting(false));
+
+  it.each([
+    ['waiting', true, false],
+    ['not waiting', false, true],
+  ])('a backdrop click while %s closes: %s', (_name, waiting, closes) => {
+    setWaiting(waiting);
+    Object.assign(h(), { open: true, source: 'banner' });
+    render(<ConnectAgentModal />);
+    fireEvent.click(backdrop());
+    expect(h().closeConnectAgent).toHaveBeenCalledTimes(closes ? 1 : 0);
+  });
+
+  it('still closes from the X while waiting', () => {
+    setWaiting(true);
+    Object.assign(h(), { open: true, source: 'banner' });
+    render(<ConnectAgentModal />);
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(h().closeConnectAgent).toHaveBeenCalledTimes(1);
   });
 });

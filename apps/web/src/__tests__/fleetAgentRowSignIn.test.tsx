@@ -218,14 +218,18 @@ describe('abandoned sign-in', () => {
       method: 'claude_oauth',
       via: 'back',
       elapsed_ms: expect.any(Number),
+      was_hidden: false,
+      hidden_ms: 0,
+      tab_opened: null,
+      resumed: false,
     });
   });
 
-  it('fires via closed when unmounted while awaiting the code', async () => {
+  it('fires via unmounted when unmounted while awaiting the code', async () => {
     const view = await awaitCode();
     view.unmount();
     expect(abandoned()).toHaveLength(1);
-    expect(abandoned()[0][1]).toMatchObject({ via: 'closed', method: 'claude_oauth' });
+    expect(abandoned()[0][1]).toMatchObject({ via: 'unmounted', method: 'claude_oauth' });
   });
 
   it('does not fire after the sign-in connected', async () => {
@@ -260,6 +264,6 @@ describe('abandoned sign-in', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save & verify' }));
     view.unmount();
-    expect(abandoned()[0][1]).toMatchObject({ method: 'codex_paste', via: 'closed' });
+    expect(abandoned()[0][1]).toMatchObject({ method: 'codex_paste', via: 'unmounted' });
   });
 });

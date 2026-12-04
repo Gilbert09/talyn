@@ -70,6 +70,8 @@ const SERVICE_INFO: Record<string, string> = {
   posthog_code: 'PostHog Code cloud-task API — creates and runs cloud agent tasks and streams their transcripts.',
   posthog_oauth:
     'PostHog’s OAuth endpoints — the code exchange when a workspace connects, the self-introspection that resolves its project, and every access-token refresh (they expire hourly, so a healthy connected workspace shows one per hour).',
+  codex_oauth:
+    'OpenAI’s auth endpoints for Codex: ChatGPT token refresh, and the device-code sign-in (request a code, one poll per client poll, then the token exchange).',
   claude_managed_agents:
     'Claude Managed Agents API — creates agents/sessions in Anthropic’s sandbox, polls the event transcript, and opens PRs via the GitHub MCP.',
   posthog_analytics:

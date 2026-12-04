@@ -162,6 +162,27 @@ export function captureCloudProviderConnected(
   });
 }
 
+/** How a credential reached the fleet. */
+export type AgentConnectMethod = 'oauth' | 'api_key' | 'auth_json' | 'codex_device';
+
+/**
+ * `agent_connected`, fired by the server on every path that stores a fleet
+ * credential. The client events miss the users who block client analytics,
+ * and a sign-in that finishes in another tab never reports back at all.
+ */
+export function captureAgentConnected(
+  workspaceId: string,
+  props: { agent: string; kind: string; method: AgentConnectMethod; reconnect?: boolean },
+): void {
+  captureWorkspaceEvent(workspaceId, 'agent_connected', {
+    provider: 'selfhosted',
+    agent: props.agent,
+    kind: props.kind,
+    method: props.method,
+    reconnect: props.reconnect ?? false,
+  });
+}
+
 /**
  * Capture the one-and-only-once `signup` for a brand-new account.
  *

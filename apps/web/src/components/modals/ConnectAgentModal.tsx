@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '../../stores/workspace';
 import { trackEvent } from '../../lib/analytics';
 import { agentRequiredMessage } from '../../lib/agentRequired';
 import { usePostHogCodeOffered } from '../widgets/PostHogCodeRetirement';
+import { noteSignInModalClosed, useSignInWaiting } from '../../lib/signInFunnel';
 
 /**
  * "Connect an agent to run this." Task buttons render even with no cloud
@@ -39,6 +40,13 @@ export function ConnectAgentModal() {
   // One impression per open, not per render: the effect below re-runs whenever
   // the pending task or the provider state changes while the modal is up.
   const announced = useRef(false);
+  // A Claude sign-in waiting for its code ignores a backdrop click. The user is
+  // switching between tabs, and a stray click used to throw the step away.
+  const signInWaiting = useSignInWaiting();
+  const close = () => {
+    noteSignInModalClosed();
+    closeConnectAgent();
+  };
 
   // The top of the connect funnel. Without it "we asked and they refused" and
   // "we never asked" are the same absence, and the only surface we can see
@@ -101,10 +109,10 @@ export function ConnectAgentModal() {
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) closeConnectAgent();
+        if (!next && !signInWaiting) close();
       }}
     >
-      <DialogContent onClose={closeConnectAgent}>
+      <DialogContent onClose={close}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Bot className="h-5 w-5" />

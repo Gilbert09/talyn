@@ -1,7 +1,7 @@
 import type { FleetAccountsResponse, FleetAccountView, WorkbenchReadiness } from '@talyn/shared';
 
 import { defaultOptions, defaultPatch, defaultValue } from '../features/agents/model';
-import { accountActions, accountErrorMessage, agentState, apiKeyError, connectTarget, looksLikeClaudeCode, movedOrder } from '../features/agents/connect/model';
+import { accountActions, accountErrorMessage, agentState, apiKeyError, connectTarget, codexCountdown, looksLikeClaudeCode, movedOrder, resumableClaudeSignIn, resumableCodexDeviceSignIn } from '../features/agents/connect/model';
 import { CONNECT_ACTION, connectNotice } from '../features/create/model';
 
 const account = (patch: Partial<FleetAccountView> = {}): FleetAccountView => ({
@@ -20,11 +20,30 @@ describe('Claude code detection', () => {
     ['two hashes', `AbCdEf0123456789#${state}#${state}`, false],
     ['a space inside', `AbCdEf 0123456789xyz#${state}`, false],
     ['a URL', `https://example.com/page#${state}`, false],
+    ['the callback address', `https://console.anthropic.com/oauth/code/callback?code=AbCdEf0123456789_-xyz&state=${state}`, true],
+    ['the callback address with state first', `https://console.anthropic.com/oauth/code/callback?state=${state}&code=AbCdEf0123456789_-xyz`, true],
+    ['an address with a short code', 'https://example.com/cb?code=abc', false],
+    ['an http address', 'http://example.com/cb?code=AbCdEf0123456789_-xyz', false],
+    ['an address with a code fragment only', `https://example.com/cb#code=AbCdEf0123456789_-xyz`, false],
     ['a sentence', 'Remember to buy milk tomorrow', false],
     ['empty', '', false],
     ['null', null, false],
     ['undefined', undefined, false],
   ])('%s', (_name, text, expected) => expect(looksLikeClaudeCode(text)).toBe(expected));
+});
+
+describe('resumableClaudeSignIn', () => {
+  const live = '2099-01-01T00:00:00.000Z';
+  it.each<[string, Parameters<typeof resumableClaudeSignIn>[0], Parameters<typeof resumableClaudeSignIn>[1], boolean]>([
+    ['nothing pending', null, { newAccount: true }, false],
+    ['a new account for a new account', { expiresAt: live, newAccount: true }, { newAccount: true }, true],
+    ['an older single sign-in for a new account', { expiresAt: live }, { newAccount: true }, true],
+    ['a reconnect for the same account', { expiresAt: live, accountId: 'a1' }, { accountId: 'a1' }, true],
+    ['a reconnect for another account', { expiresAt: live, accountId: 'a2' }, { accountId: 'a1' }, false],
+    ['a reconnect for a new account', { expiresAt: live, accountId: 'a1' }, { newAccount: true }, false],
+    ['a new account for a reconnect', { expiresAt: live, newAccount: true }, { accountId: 'a1' }, false],
+    ['an expired sign-in', { expiresAt: '2000-01-01T00:00:00.000Z', newAccount: true }, { newAccount: true }, false],
+  ])('%s', (_name, pending, target, expected) => expect(resumableClaudeSignIn(pending, target) !== null).toBe(expected));
 });
 
 describe('API key validation', () => {
@@ -158,5 +177,33 @@ it('keeps the saved provider model when the legacy model differs', () => {
     fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' } } as never)).toEqual({
     defaultCloudProvider: 'selfhosted', fleetModel: 'gpt-6-astra',
     fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' },
+  });
+});
+
+describe('resumableCodexDeviceSignIn', () => {
+  const later = new Date(Date.now() + 60_000).toISOString();
+  const device = { pollId: 'p', userCode: 'ABCD-EFGH', verificationUrl: 'https://auth.openai.com/codex/device', intervalSec: 5, expiresAt: later };
+  it.each<[string, Parameters<typeof resumableCodexDeviceSignIn>[0], Parameters<typeof resumableCodexDeviceSignIn>[1], boolean]>([
+    ['a new-account sign-in for a new account', { ...device, newAccount: true }, { newAccount: true }, true],
+    ['a primary sign-in on an older target', device, undefined, true],
+    ['a reconnect for this account', { ...device, accountId: 'a' }, { accountId: 'a' }, true],
+    ['a reconnect for another account', { ...device, accountId: 'b' }, { accountId: 'a' }, false],
+    ['a reconnect seen by an add', { ...device, accountId: 'a' }, { newAccount: true }, false],
+    ['an expired sign-in', { ...device, expiresAt: new Date(0).toISOString() }, { newAccount: true }, false],
+    ['nothing', null, { newAccount: true }, false],
+  ])('%s', (_name, pending, target, resumes) => {
+    expect(resumableCodexDeviceSignIn(pending, target) !== null).toBe(resumes);
+  });
+});
+
+describe('codexCountdown', () => {
+  it.each([
+    [15 * 60_000, 'Code expires in 15:00'],
+    [61_000, 'Code expires in 1:01'],
+    [9_000, 'Code expires in 0:09'],
+    [0, 'The code expired.'],
+    [-5_000, 'The code expired.'],
+  ])('reads %i ms left', (left, text) => {
+    expect(codexCountdown(new Date(1_000_000 + left).toISOString(), 1_000_000)).toBe(text);
   });
 });

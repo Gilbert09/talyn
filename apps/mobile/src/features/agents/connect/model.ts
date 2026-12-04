@@ -1,5 +1,5 @@
 import type { CloudProviderInfo } from '@talyn/client/native';
-import type { AntigravityLoginStage, FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn/shared';
+import type { AntigravityLoginStage, ClaudePendingSignIn, CodexDeviceSignIn, FleetAccountsResponse, FleetAccountView, FleetAgent } from '@talyn/shared';
 
 import type { Tone } from '../../../components/UI';
 
@@ -8,12 +8,22 @@ export const AGENT_SHORT: Record<FleetAgent, string> = { claude: 'Claude', codex
 /** The subscription each agent runs on, by the name people pay for it under. */
 export const SUBSCRIPTION: Record<FleetAgent, string> = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Google Antigravity' };
 
-/** Where the Codex sign-in is finished. It needs `codex login` on a computer. */
-export const CODEX_SETTINGS_PATH = '/settings/integrations';
-export const CODEX_STEPS: readonly string[] = [
-  'Run codex login in a terminal.',
-  'Open Talyn, then Settings, Integrations, Talyn Fleet.',
-  'Paste the contents of ~/.codex/auth.json under Codex and save.',
+/** Web's lines for the ChatGPT device-code sign-in. */
+export const CODEX_DEVICE_SAFETY = 'Only enter this code on auth.openai.com. Never share it.';
+export const CODEX_DEVICE_HINT = 'If ChatGPT says device sign-in is off, turn on device code login in ChatGPT settings, then try again.';
+
+/** The time left on a device code, as web shows it. */
+export function codexCountdown(expiresAt: string, now: number): string {
+  const left = Math.max(0, Math.round((Date.parse(expiresAt) - now) / 1000));
+  if (left === 0) return 'The code expired.';
+  return `Code expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+
+/** The Claude code step, as web shows it. */
+export const CLAUDE_STEPS: readonly string[] = [
+  'Approve Talyn on the Claude page in the browser.',
+  'Copy the code that Anthropic shows you.',
+  'Paste the code here and tap Finish sign-in.',
 ];
 
 /** Web's sentences for a saved sign-in the vendor no longer accepts. */
@@ -30,7 +40,10 @@ export const REAUTH_DETAIL: Record<FleetAgent, string> = {
  */
 export function looksLikeClaudeCode(text: string | null | undefined): boolean {
   if (!text) return false;
-  return /^[A-Za-z0-9._~-]{16,}#[A-Za-z0-9._~-]{16,}$/.test(text.trim());
+  const value = text.trim();
+  // The callback page's own address carries the code too, and the server reads it.
+  return /^[A-Za-z0-9._~-]{16,}#[A-Za-z0-9._~-]{16,}$/.test(value)
+    || /^https:\/\/[^\s?#]+\?(?:[^\s#]*&)?code=[A-Za-z0-9._~%-]{16,}(?:[&#][^\s]*)?$/.test(value);
 }
 
 export type ApiKeyKind = 'anthropic_key' | 'openai_key' | 'gemini_key';
@@ -143,3 +156,17 @@ export const ANTIGRAVITY_STAGE_TEXT: Record<AntigravityLoginStage, string> = {
   waiting_for_url: 'Waiting for the sign-in link…', saving: 'Saving your sign-in…',
   ready: '', connected: '', failed: '', canceled: '',
 };
+
+/** The live Claude sign-in when it is for this target, so the code step can come back. */
+export function resumableClaudeSignIn(pending: ClaudePendingSignIn | null | undefined, target: ConnectTarget): ClaudePendingSignIn | null {
+  if (!pending || Date.parse(pending.expiresAt) <= Date.now()) return null;
+  if (target && 'accountId' in target) return pending.accountId === target.accountId ? pending : null;
+  return pending.accountId ? null : pending;
+}
+
+/** The live ChatGPT device sign-in when it is for this target, so the code comes back. */
+export function resumableCodexDeviceSignIn(pending: CodexDeviceSignIn | null | undefined, target: ConnectTarget): CodexDeviceSignIn | null {
+  if (!pending || Date.parse(pending.expiresAt) <= Date.now()) return null;
+  if (target && 'accountId' in target) return pending.accountId === target.accountId ? pending : null;
+  return pending.accountId ? null : pending;
+}

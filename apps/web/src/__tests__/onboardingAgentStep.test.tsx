@@ -8,6 +8,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
  */
 
 vi.mock('../lib/api', () => ({
+  ApiError: class extends Error { status?: number; code?: string },
   loadAllRepos: vi.fn().mockResolvedValue([]),
   mergeRepos: vi.fn(),
   api: {
@@ -20,7 +21,10 @@ vi.mock('../lib/api', () => ({
     repositories: { list: vi.fn().mockResolvedValue([]) },
     workspaces: { list: vi.fn().mockResolvedValue([]), create: vi.fn() },
     environments: { list: vi.fn().mockResolvedValue([]) },
-    cloudProviders: { list: vi.fn().mockResolvedValue([]) },
+    cloudProviders: {
+      list: vi.fn().mockResolvedValue([]),
+      fleetAccounts: { list: vi.fn().mockResolvedValue({ accounts: [], switchAtPercent: 95, active: { claude: null, codex: null, antigravity: null } }) },
+    },
     posthog: { getStatus: vi.fn().mockResolvedValue({ connected: false }) },
     features: { get: vi.fn().mockResolvedValue(null) },
     ws: { on: vi.fn().mockReturnValue(() => {}) },

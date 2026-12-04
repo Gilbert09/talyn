@@ -2,7 +2,7 @@ import { AntigravityConnect } from '../../settings/AntigravityConnect';
 import { api } from '../../../lib/api';
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, Laptop } from 'lucide-react';
-import type { WorkbenchAgent, WorkbenchLocalReadiness } from '@talyn/shared';
+import { PLAN_LIMITS, type WorkbenchAgent, type WorkbenchLocalReadiness } from '@talyn/shared';
 import { POSTHOG_LOGO } from '../../../assets/providers/logos';
 import { useAgentConnections } from '../../../hooks/useAgentConnections';
 import { FleetAgentMark } from '../../../lib/providerMeta';
@@ -11,14 +11,14 @@ import { cn } from '../../../lib/utils';
 import { useWorkspaceStore } from '../../../stores/workspace';
 import {
   cloudProviderOffered,
-  FleetAgentRow,
+  FleetAgentAccounts,
   PostHogCodeCard,
 } from '../../panels/SettingsPanel';
 import { Card } from '../../ui/card';
 import { usePostHogCodeOffered } from '../../widgets/PostHogCodeRetirement';
 import { LocalAgentStatus } from './LocalAgentStatus';
 
-type AgentChoice = 'antigravity' | 'claude' | 'codex' | 'posthog' | 'local';
+type AgentChoice = 'antigravity' | 'claude' | 'codex' | 'posthog' | 'local' | 'api_key';
 
 /** Where the first session runs: a connected subscription on the fleet, or the CLI on this computer. */
 export type AgentMode = 'cloud' | 'local';
@@ -68,7 +68,6 @@ export function ConnectAgentStep({
   const fleet = (cloudProviders ?? []).find((p) => p.type === 'selfhosted');
   const fleetOffered = cloudProviderOffered(cloudProviders, 'selfhosted');
   const connectedAgents = fleet?.connectedAgents ?? [];
-  const reauthAgents = fleet?.reauthAgents ?? [];
 
   const chooseAgain = () => {
     setChoice(null);
@@ -96,11 +95,18 @@ export function ConnectAgentStep({
     return (
       <ChosenAgent onBack={chooseAgain}>
         <Card className="p-4">
-          <FleetAgentRow
-            agent={choice}
-            connected={connectedAgents.includes(choice)}
-            needsReauth={reauthAgents.includes(choice)}
-          />
+          <FleetAgentAccounts agent={choice} />
+        </Card>
+      </ChosenAgent>
+    );
+  }
+  if (choice === 'api_key' && fleetOffered) {
+    return (
+      <ChosenAgent onBack={chooseAgain}>
+        <p className="text-[13px] text-muted-foreground">Use an Anthropic or OpenAI API key. Usage is billed by Anthropic or OpenAI.</p>
+        <Card className="p-4 space-y-4">
+          <FleetAgentAccounts agent="claude" startWithKey />
+          <FleetAgentAccounts agent="codex" startWithKey />
         </Card>
       </ChosenAgent>
     );
@@ -133,7 +139,7 @@ export function ConnectAgentStep({
           {
             id: 'codex' as const,
             name: 'Codex',
-            detail: 'Use your ChatGPT subscription.',
+            detail: 'Sign in with your ChatGPT subscription, or use an OpenAI API key.',
             connected: connectedAgents.includes('codex'),
             icon: <FleetAgentMark agent="codex" className="w-5 h-5" />,
           },
@@ -170,7 +176,7 @@ export function ConnectAgentStep({
     <div className="space-y-4">
       <p className="text-[13px] text-muted-foreground">
         {fleetOffered
-          ? 'Use your Claude or ChatGPT subscription'
+          ? `Talyn runs the agent on your own Claude or ChatGPT subscription. Talyn's sandbox compute is free for ${PLAN_LIMITS.free.includedBoxHours} box-hours a month on the Free plan.`
           : posthogOffered
             ? 'Connect PostHog Code to run your sessions.'
             : localOffered
@@ -208,6 +214,19 @@ export function ConnectAgentStep({
             </button>
         ))}
       </div>
+      {fleetOffered && (
+        <button
+          type="button"
+          onClick={() => {
+            trackEvent('onboarding_agent_option_selected', { agent: 'api_key' });
+            setChoice('api_key');
+            onModeChange?.('cloud');
+          }}
+          className="text-[13px] font-medium text-foreground underline underline-offset-4 hover:no-underline"
+        >
+          No subscription? Use an API key
+        </button>
+      )}
     </div>
   );
 }

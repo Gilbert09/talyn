@@ -10,30 +10,37 @@ const add = jest.fn();
 const saveConfig = jest.fn();
 const startClaudeSignIn = jest.fn();
 const completeClaudeSignIn = jest.fn();
+const claudeSignInPending = jest.fn();
+const cancelClaudeSignIn = jest.fn();
 const codexSignIn = jest.fn();
 const onChanged = jest.fn();
 
 jest.mock('../renderer/lib/api', () => ({
-  ApiError: class extends Error {},
+  ApiError: class extends Error { code?: string },
   api: {
     cloudProviders: {
       startClaudeSignIn: (...args: unknown[]) => startClaudeSignIn(...args),
       completeClaudeSignIn: (...args: unknown[]) => completeClaudeSignIn(...args),
+      claudeSignInPending: (...args: unknown[]) => claudeSignInPending(...args),
+      cancelClaudeSignIn: (...args: unknown[]) => cancelClaudeSignIn(...args),
       saveConfig: (...args: unknown[]) => saveConfig(...args),
       fleetAccounts: { add: (...args: unknown[]) => add(...args) },
     },
   },
 }));
 jest.mock('../renderer/lib/analytics', () => ({ trackEvent: jest.fn() }));
-jest.mock('../renderer/lib/openExternal', () => ({ openExternal: jest.fn().mockResolvedValue(undefined) }));
+const openExternal = jest.fn();
+jest.mock('../renderer/lib/openExternal', () => ({ openExternal: (...args: unknown[]) => openExternal(...args) }));
 
-function renderList(agent: 'claude' | 'codex', accounts: FleetAccountView[] = []) {
+function renderList(agent: 'claude' | 'codex', accounts: FleetAccountView[] = [], claudePending: { expiresAt: string; newAccount?: boolean; accountId?: string } | null = null) {
   return render(<FleetAccountsList agent={agent} workspaceId="ws1" accounts={accounts} activeId={null}
-    switchAtPercent={95} onChanged={onChanged} />);
+    switchAtPercent={95} onChanged={onChanged} claudePending={claudePending} />);
 }
 
 beforeEach(() => {
   onChanged.mockResolvedValue(undefined);
+  openExternal.mockResolvedValue(undefined);
+  cancelClaudeSignIn.mockResolvedValue(undefined);
   (window as unknown as { electron: unknown }).electron = { codex: { signIn: codexSignIn } };
 });
 afterEach(() => {
@@ -116,7 +123,7 @@ describe('abandoned sign-in in the accounts list', () => {
   const abandoned = () => (trackEvent as jest.Mock).mock.calls.filter(([name]) => name === 'cloud_provider_signin_abandoned');
 
   async function awaitCode() {
-    startClaudeSignIn.mockResolvedValue({ url: 'https://claude.ai/x' });
+    startClaudeSignIn.mockResolvedValue({ url: 'https://claude.ai/x', signInId: 'sid-1' });
     renderList('claude');
     fireEvent.click(screen.getByRole('button', { name: 'Connect Claude' }));
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -130,14 +137,16 @@ describe('abandoned sign-in in the accounts list', () => {
     expect(abandoned()).toHaveLength(1);
     expect(abandoned()[0][1]).toEqual({
       provider: 'selfhosted', agent: 'claude', method: 'claude_oauth', via: 'cancel', elapsed_ms: expect.any(Number),
+      was_hidden: false, hidden_ms: 0, tab_opened: true, resumed: false,
     });
+    expect(cancelClaudeSignIn).toHaveBeenCalledWith('ws1', 'sid-1');
   });
 
-  it('fires via closed on unmount while awaiting the code', async () => {
+  it('fires via unmounted on unmount while awaiting the code', async () => {
     await awaitCode();
     cleanup();
     expect(abandoned()).toHaveLength(1);
-    expect(abandoned()[0][1]).toMatchObject({ via: 'closed' });
+    expect(abandoned()[0][1]).toMatchObject({ via: 'unmounted' });
   });
 
   it('does not fire after connected', async () => {
@@ -169,5 +178,71 @@ describe('abandoned sign-in in the accounts list', () => {
     await waitFor(() => expect(abandoned()).toHaveLength(1));
     expect(abandoned()[0][1]).toMatchObject({ method: 'codex_oauth', via: 'timeout' });
     expect(trackEvent).not.toHaveBeenCalledWith('cloud_provider_connect_failed', expect.anything());
+  });
+});
+
+describe('a Claude sign-in the server still holds', () => {
+  const PENDING = { expiresAt: '2099-01-01T00:00:00.000Z', newAccount: true, signInId: 'sid-p' };
+
+  it('opens on the code step with the instructions', () => {
+    renderList('claude', [], PENDING);
+    expect(screen.getByLabelText('Code from Anthropic')).toBeInTheDocument();
+    expect(screen.getByText('Approve Talyn on the Claude page in your browser.')).toBeInTheDocument();
+    expect(screen.getByText('Copy the code that Anthropic shows you.')).toBeInTheDocument();
+    expect(screen.getByText('Paste the code here and select Finish sign-in.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect Claude' })).toBeNull();
+  });
+
+  it('finishes with a pasted address and the new-account target', async () => {
+    completeClaudeSignIn.mockResolvedValue({ connected: true });
+    renderList('claude', [], PENDING);
+    fireEvent.change(screen.getByLabelText('Code from Anthropic'), { target: { value: 'https://x.test/cb?code=abc&state=def' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    await waitFor(() => expect(completeClaudeSignIn).toHaveBeenCalledWith('ws1', 'https://x.test/cb?code=abc&state=def', { newAccount: true }));
+  });
+
+  it.each([
+    ['asks the server for the live page when it has no URL', null, 1],
+    ['uses the URL it already opened', 'https://claude.ai/first', 0],
+  ])('opens the sign-in page again: %s', async (_name, knownUrl, pendingCalls) => {
+    claudeSignInPending.mockResolvedValue({ url: 'https://claude.ai/live', expiresAt: PENDING.expiresAt });
+    if (knownUrl) {
+      startClaudeSignIn.mockResolvedValue({ url: knownUrl });
+      renderList('claude');
+      fireEvent.click(screen.getByRole('button', { name: 'Connect Claude' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      await screen.findByLabelText('Code from Anthropic');
+      openExternal.mockClear();
+    } else {
+      renderList('claude', [], PENDING);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in page again' }));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith(knownUrl ?? 'https://claude.ai/live'));
+    expect(claudeSignInPending).toHaveBeenCalledTimes(pendingCalls);
+  });
+
+  it('cancels on the server and hides the step', async () => {
+    renderList('claude', [], PENDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(cancelClaudeSignIn).toHaveBeenCalledWith('ws1', 'sid-p'));
+    await waitFor(() => expect(screen.queryByLabelText('Code from Anthropic')).toBeNull());
+  });
+
+  it('restarts after a failed finish', async () => {
+    completeClaudeSignIn.mockRejectedValue(new Error('different sign-in'));
+    startClaudeSignIn.mockResolvedValue({ url: 'https://claude.ai/new' });
+    renderList('claude', [], PENDING);
+    fireEvent.change(screen.getByLabelText('Code from Anthropic'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start over' }));
+    await waitFor(() => expect(startClaudeSignIn).toHaveBeenCalledWith('ws1', { newAccount: true, restart: true }));
+  });
+
+  it('fills the code from the clipboard', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => ' abc#def ' } });
+    renderList('claude', [], PENDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    await waitFor(() => expect(screen.getByLabelText('Code from Anthropic')).toHaveValue('abc#def'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
   });
 });

@@ -13,14 +13,22 @@ const mockLifecycle = fixture().lifecycle;
 const mockLoad = jest.fn(async (_entity: string) => undefined);
 const mockStart = jest.fn();
 const mockComplete = jest.fn();
+const mockPending = jest.fn();
 const mockList = jest.fn();
 const mockAdd = jest.fn();
 const mockRename = jest.fn();
+const mockCodexStart = jest.fn();
+const mockCodexPoll = jest.fn();
+const mockCodexCancel = jest.fn();
 jest.mock('@talyn/client/native', () => ({
   ...jest.requireActual('@talyn/client/native'),
   cloudProviders: {
     startClaudeSignIn: (...args: unknown[]) => mockStart(...args),
     completeClaudeSignIn: (...args: unknown[]) => mockComplete(...args),
+    claudeSignInPending: (...args: unknown[]) => mockPending(...args),
+    startCodexDeviceSignIn: (...args: unknown[]) => mockCodexStart(...args),
+    pollCodexDeviceSignIn: (...args: unknown[]) => mockCodexPoll(...args),
+    cancelCodexDeviceSignIn: (...args: unknown[]) => mockCodexCancel(...args),
     fleetAccounts: {
       list: (...args: unknown[]) => mockList(...args),
       add: (...args: unknown[]) => mockAdd(...args),
@@ -42,6 +50,10 @@ jest.mock('expo-clipboard', () => ({
 }));
 
 const CODE = `AbCdEf0123456789_-xyz#${'a'.repeat(32)}`;
+const DEVICE = {
+  pollId: 'poll-1', userCode: 'ABCD-EFGH', verificationUrl: 'https://auth.openai.com/codex/device', intervalSec: 5,
+  expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+};
 const accounts = (list: FleetAccountsResponse['accounts'] = []): FleetAccountsResponse => ({ accounts: list, switchAtPercent: 90, active: { claude: null, codex: null, antigravity: null } });
 const clipboard = Clipboard as jest.Mocked<typeof Clipboard>;
 const browser = WebBrowser as jest.Mocked<typeof WebBrowser>;
@@ -52,6 +64,9 @@ beforeEach(() => {
   mockList.mockResolvedValue(accounts());
   mockStart.mockResolvedValue({ url: 'https://claude.com/cai/oauth/authorize?x=1' });
   mockComplete.mockResolvedValue({ connected: true });
+  mockCodexStart.mockResolvedValue({ ...DEVICE, reused: false });
+  mockCodexPoll.mockResolvedValue({ status: 'pending' });
+  mockCodexCancel.mockResolvedValue(undefined);
   clipboard.hasStringAsync.mockResolvedValue(true);
   clipboard.getStringAsync.mockResolvedValue('');
 });
@@ -218,21 +233,130 @@ describe('naming a new account', () => {
 });
 
 describe('Codex', () => {
-  it('sends the ChatGPT sign-in to a computer and offers an API key', async () => {
+  async function startDevice() {
+    await act(async () => { fireEvent.press(await screen.findByLabelText('Sign in with ChatGPT')); });
+    await screen.findByLabelText('ChatGPT sign-in code');
+  }
+
+  it('signs in with a device code and offers an API key second', async () => {
     await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
-    expect(await screen.findByText('Finish on your computer')).toBeTruthy();
-    expect(screen.getByText('Run codex login in a terminal.')).toBeTruthy();
-    expect(screen.getByLabelText('OpenAI API key')).toBeTruthy();
-    await act(async () => { fireEvent.press(screen.getByLabelText('Copy the link https://app.talyn.dev/settings/integrations')); });
-    expect(clipboard.setStringAsync).toHaveBeenCalledWith('https://app.talyn.dev/settings/integrations');
+    await startDevice();
+    expect(mockCodexStart).toHaveBeenCalledWith('one', { newAccount: true });
+    expect(screen.getByLabelText('ChatGPT sign-in code').props.children).toBe('ABCD-EFGH');
+    expect(screen.getByText('Only enter this code on auth.openai.com. Never share it.')).toBeTruthy();
+    expect(screen.getByText(/turn on device code login in ChatGPT settings/)).toBeTruthy();
+    expect(screen.getByText(/Code expires in 1[45]:\d\d/)).toBeTruthy();
+    await act(async () => { fireEvent.press(screen.getByLabelText('Open ChatGPT')); });
+    expect(browser.openBrowserAsync).toHaveBeenCalledWith('https://auth.openai.com/codex/device');
+    await act(async () => { fireEvent.press(screen.getByLabelText('Copy code')); });
+    expect(clipboard.setStringAsync).toHaveBeenCalledWith('ABCD-EFGH');
+    expect(screen.getByLabelText('No ChatGPT subscription? Use an OpenAI API key')).toBeTruthy();
+    expect(screen.queryByText(/codex login/)).toBeNull();
+  });
+
+  it('polls at the interval and names the new account when it connects', async () => {
+    jest.useFakeTimers();
+    try {
+      mockCodexPoll.mockResolvedValue({ status: 'complete', accountId: 'acc-new' });
+      mockList.mockResolvedValueOnce(accounts()).mockResolvedValue(accounts([{ id: 'acc-new', agent: 'codex', kind: 'codex_oauth', label: 'Codex',
+        priority: 1, needsReauth: false, held: null, usage: null, over: false }]));
+      await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+      await startDevice();
+      expect(mockCodexPoll).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(5_000); });
+      expect(mockCodexPoll).toHaveBeenCalledWith('one', 'poll-1');
+      expect((await screen.findByLabelText('Account name')).props.value).toBe('Codex');
+      expect(trackEvent).toHaveBeenCalledWith('cloud_provider_connected', { provider: 'selfhosted', agent: 'codex' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['expired', { status: 'expired' }, 'The code expired.'],
+    ['denied', { status: 'denied', error: 'The sign-in was declined on ChatGPT.' }, 'The sign-in was declined on ChatGPT.'],
+  ])('offers Try again when the sign-in is %s', async (_name, result, text) => {
+    jest.useFakeTimers();
+    try {
+      mockCodexPoll.mockResolvedValue(result);
+      await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+      await startDevice();
+      await act(async () => { jest.advanceTimersByTime(5_000); });
+      expect(await screen.findByText(text)).toBeTruthy();
+      await act(async () => { fireEvent.press(screen.getByLabelText('Try again')); });
+      expect(mockCodexStart).toHaveBeenLastCalledWith('one', { newAccount: true, restart: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('shows the server message when device sign-in is off', async () => {
+    mockCodexStart.mockRejectedValue(Object.assign(new Error('Device code sign-in is off for this ChatGPT account.'), { code: 'codex_device_auth_disabled' }));
+    await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+    await act(async () => { fireEvent.press(await screen.findByLabelText('Sign in with ChatGPT')); });
+    expect(await screen.findByText('Device code sign-in is off for this ChatGPT account.')).toBeTruthy();
+    expect(trackEvent).toHaveBeenCalledWith('cloud_provider_connect_failed', expect.objectContaining({ agent: 'codex', stage: 'start', error_code: 'codex_device_auth_disabled' }));
+  });
+
+  it('shows the live code again when the sheet opens', async () => {
+    mockList.mockResolvedValue({ ...accounts(), codexDevicePending: DEVICE });
+    await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+    expect((await screen.findByLabelText('ChatGPT sign-in code')).props.children).toBe('ABCD-EFGH');
+    expect(mockCodexStart).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(screen.getByLabelText('Cancel')); });
+    expect(mockCodexCancel).toHaveBeenCalledWith('one', 'poll-1');
+    expect(screen.getByLabelText('Sign in with ChatGPT')).toBeTruthy();
+  });
+
+  it('polls at the slower interval when OpenAI asks it to slow down', async () => {
+    jest.useFakeTimers();
+    try {
+      mockCodexPoll.mockResolvedValueOnce({ status: 'pending', intervalSec: 12 });
+      await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+      await startDevice();
+      await act(async () => { jest.advanceTimersByTime(5_000); });
+      expect(mockCodexPoll).toHaveBeenCalledTimes(1);
+      await act(async () => { jest.advanceTimersByTime(10_000); });
+      expect(mockCodexPoll).toHaveBeenCalledTimes(1);
+      await act(async () => { jest.advanceTimersByTime(2_000); });
+      expect(mockCodexPoll).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops the code when the workspace changes', async () => {
+    mockList.mockImplementation(async (ws: string) => (ws === 'one' ? { ...accounts(), codexDevicePending: DEVICE } : accounts()));
+    const view = await render(<ConnectAgentPanel agent="codex" workspaceId="one" onConnected={jest.fn()} />);
+    expect(await screen.findByLabelText('ChatGPT sign-in code')).toBeTruthy();
+    await view.rerender(<ConnectAgentPanel agent="codex" workspaceId="two" onConnected={jest.fn()} />);
+    expect(await screen.findByLabelText('Sign in with ChatGPT')).toBeTruthy();
+    expect(screen.queryByLabelText('ChatGPT sign-in code')).toBeNull();
+  });
+
+  it('reconnects the account whose sign-in expired', async () => {
+    mockList.mockResolvedValue(accounts([{ id: 'acc-1', agent: 'codex', kind: 'codex_oauth', label: 'Work', priority: 0, needsReauth: true,
+      held: null, usage: null, over: false }]));
+    await render(<ConnectAgentPanel agent="codex" onConnected={jest.fn()} />);
+    await act(async () => { fireEvent.press(await screen.findByLabelText('Sign in to ChatGPT again')); });
+    expect(mockCodexStart).toHaveBeenCalledWith('one', { accountId: 'acc-1' });
   });
 
   it('asks which agent when none is given', async () => {
     await render(<ConnectAgentPanel onConnected={jest.fn()} />);
     await act(async () => { fireEvent.press(await screen.findByLabelText('Codex: Not connected')); });
-    expect(await screen.findByText('Finish on your computer')).toBeTruthy();
+    expect(await screen.findByLabelText('Sign in with ChatGPT')).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByLabelText('Choose a different agent')); });
     expect(screen.getByLabelText('Claude: Not connected')).toBeTruthy();
+  });
+
+  it('offers both API keys when the person has no subscription', async () => {
+    const onChoose = jest.fn();
+    await render(<ConnectAgentPanel onConnected={jest.fn()} onChoose={onChoose} />);
+    await act(async () => { fireEvent.press(await screen.findByLabelText('No subscription? Use an API key')); });
+    expect(onChoose).toHaveBeenCalledWith('api_key');
+    expect(screen.getByLabelText('Anthropic API key')).toBeTruthy();
+    expect(screen.getByLabelText('OpenAI API key')).toBeTruthy();
   });
 });
 
@@ -247,15 +371,24 @@ describe('Claude sign-in analytics', () => {
     expect(abandoned()).toHaveLength(1);
     expect(abandoned()[0][1]).toEqual({
       provider: 'selfhosted', agent: 'claude', method: 'claude_oauth', via: 'back', elapsed_ms: expect.any(Number),
+      was_hidden: false, hidden_ms: 0, tab_opened: true, resumed: false,
     });
   });
 
-  it('fires via closed when unmounted while awaiting the code', async () => {
+  it('fires via unmounted when unmounted while awaiting the code', async () => {
     const view = await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
     await startSignIn();
     await view.unmount();
     expect(abandoned()).toHaveLength(1);
-    expect(abandoned()[0][1]).toMatchObject({ via: 'closed' });
+    expect(abandoned()[0][1]).toMatchObject({ via: 'unmounted' });
+  });
+
+  it('reports a sign-in page that did not open', async () => {
+    browser.openBrowserAsync.mockRejectedValueOnce(new Error('no browser'));
+    const view = await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
+    await startSignIn();
+    await view.unmount();
+    expect(abandoned()[0][1]).toMatchObject({ tab_opened: false });
   });
 
   it('does not fire after connected', async () => {
@@ -301,4 +434,62 @@ it.each([false, true])('gates the Google connect choices: %s', async (enabled) =
   await render(<ConnectAgentPanel agent="antigravity" onConnected={jest.fn()} />);
   await waitFor(() => expect(Boolean(screen.queryByText('Sign in with Google (subscription)'))).toBe(enabled));
   expect(Boolean(screen.queryByText('Use a Gemini API key'))).toBe(enabled);
+});
+
+describe('a Claude sign-in the server still holds', () => {
+  const PENDING = { expiresAt: '2099-01-01T00:00:00.000Z', newAccount: true };
+  const abandoned = () => (trackEvent as jest.Mock).mock.calls.filter(([name]) => name === 'cloud_provider_signin_abandoned');
+
+  it('opens on the code step with the steps, and finishes with the same target', async () => {
+    mockList.mockResolvedValue({ ...accounts(), claudePending: PENDING });
+    const onConnected = jest.fn();
+    await render(<ConnectAgentPanel agent="claude" onConnected={onConnected} />);
+    expect(await screen.findByLabelText('Code from Anthropic')).toBeTruthy();
+    expect(screen.getByText('Approve Talyn on the Claude page in the browser.')).toBeTruthy();
+    expect(screen.getByText('Copy the code that Anthropic shows you.')).toBeTruthy();
+    expect(screen.getByText('Paste the code here and tap Finish sign-in.')).toBeTruthy();
+    expect(mockStart).not.toHaveBeenCalled();
+    const address = 'https://console.anthropic.com/oauth/code/callback?code=abc&state=def';
+    await act(async () => { fireEvent.changeText(screen.getByLabelText('Code from Anthropic'), address); });
+    await act(async () => { fireEvent.press(screen.getByLabelText('Finish sign-in')); });
+    expect(mockComplete).toHaveBeenCalledWith('one', address, { newAccount: true });
+    await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not resume a reconnect of another account', async () => {
+    mockList.mockResolvedValue({ ...accounts(), claudePending: { expiresAt: PENDING.expiresAt, accountId: 'other' } });
+    await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
+    expect(await screen.findByText('Sign in with Claude')).toBeTruthy();
+    expect(screen.queryByLabelText('Code from Anthropic')).toBeNull();
+  });
+
+  it('opens the live sign-in page again from the server', async () => {
+    mockList.mockResolvedValue({ ...accounts(), claudePending: PENDING });
+    mockPending.mockResolvedValue({ url: 'https://claude.com/cai/oauth/authorize?live=1', expiresAt: PENDING.expiresAt });
+    await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
+    await screen.findByLabelText('Code from Anthropic');
+    await act(async () => { fireEvent.press(screen.getByLabelText('Open the sign-in page again')); });
+    expect(mockPending).toHaveBeenCalledWith('one');
+    expect(browser.openBrowserAsync).toHaveBeenCalledWith('https://claude.com/cai/oauth/authorize?live=1');
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it('says when the live sign-in has ended and restarts it', async () => {
+    mockList.mockResolvedValue({ ...accounts(), claudePending: PENDING });
+    mockPending.mockRejectedValue(Object.assign(new Error('gone'), { status: 404, code: 'signin_not_found' }));
+    await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
+    await screen.findByLabelText('Code from Anthropic');
+    await act(async () => { fireEvent.press(screen.getByLabelText('Open the sign-in page again')); });
+    expect(await screen.findByText('This sign-in has ended. Tap Start over.')).toBeTruthy();
+    await act(async () => { fireEvent.press(screen.getByLabelText('Start over')); });
+    expect(mockStart).toHaveBeenCalledWith('one', { newAccount: true, restart: true });
+  });
+
+  it('reports a resumed sign-in that is abandoned', async () => {
+    mockList.mockResolvedValue({ ...accounts(), claudePending: PENDING });
+    const view = await render(<ConnectAgentPanel agent="claude" onConnected={jest.fn()} />);
+    await screen.findByLabelText('Code from Anthropic');
+    await view.unmount();
+    expect(abandoned()[0][1]).toMatchObject({ via: 'unmounted', resumed: true, tab_opened: null });
+  });
 });

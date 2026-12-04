@@ -22,7 +22,8 @@ import {
  * — a loopback address, which a hosted backend can never be. So the authorize
  * leg runs in the desktop app's main process (`main/codexAuth.ts`), which owns
  * a loopback listener the way `codex login` does, and the backend receives the
- * finished token pair. `apps/web` cannot do this at all and pastes instead.
+ * finished token pair. Web and mobile use the device-code flow instead, which
+ * the server can run (`codexDeviceAuth.ts`).
  *
  * That is also why there is no `codex_oauth_states` table here, unlike PostHog
  * Code's (migration 0040): nothing on the server mints or redeems a PKCE state,
@@ -329,6 +330,7 @@ export async function postToken(params: Record<string, string>): Promise<{
   access_token: string;
   refresh_token?: string;
   expires_in?: number;
+  id_token?: string;
 }> {
   const startedAt = Date.now();
   const res = await fetchWithTimeout(
@@ -361,7 +363,7 @@ export async function postToken(params: Record<string, string>): Promise<{
     throw new CodexOAuthError(`Codex token request failed (${res.status}): ${detail}`);
   }
 
-  let parsed: { access_token?: string; refresh_token?: string; expires_in?: number };
+  let parsed: { access_token?: string; refresh_token?: string; expires_in?: number; id_token?: string };
   try {
     parsed = JSON.parse(res.bodyText) as typeof parsed;
   } catch {

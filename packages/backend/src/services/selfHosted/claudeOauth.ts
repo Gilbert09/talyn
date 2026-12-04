@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { getPoolDbClient, isRealPostgres } from '../../db/client.js';
 import { withBlockingAdvisoryLock } from '../advisoryLock.js';
 import { debugBus } from '../debugBus.js';
@@ -177,13 +178,30 @@ function isExpired(expiresAt: string | undefined): boolean {
  *
  * Split here rather than in the UI: a user copying from that page brings the
  * whole string, and asking them to trim it is an instruction that will be got
- * wrong. A plain code with no `#` is accepted unchanged.
+ * wrong. A plain code with no `#` is accepted unchanged, and so is the page's
+ * whole address (`...?code=...&state=...`), which is the other thing people copy.
+ * A code never contains whitespace, so a line break picked up in the copy is
+ * dropped. An empty `code` means nothing usable was pasted.
  */
 export function splitPastedCode(pasted: string): { code: string; state?: string } {
-  const trimmed = pasted.trim();
+  const trimmed = pasted.replace(/\s+/g, '');
+  if (/(^|[?&#])code=/.test(trimmed)) {
+    const query = trimmed.slice(trimmed.indexOf('?') + 1);
+    const params = new URLSearchParams(query.replace(/#/g, '&'));
+    const code = params.get('code') ?? '';
+    const state = params.get('state');
+    return state ? { code, state } : { code };
+  }
+  if (/^https?:\/\//i.test(trimmed)) return { code: '' };
   const hash = trimmed.indexOf('#');
   if (hash === -1) return { code: trimmed };
-  return { code: trimmed.slice(0, hash), state: trimmed.slice(hash + 1) };
+  const state = trimmed.slice(hash + 1);
+  return state ? { code: trimmed.slice(0, hash), state } : { code: trimmed.slice(0, hash) };
+}
+
+/** The S256 challenge for a stored verifier, so a live sign-in's URL can be built again. */
+export function challengeForVerifier(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url');
 }
 
 /** Build the URL the browser is sent to. PKCE, so the verifier stays with us. */
