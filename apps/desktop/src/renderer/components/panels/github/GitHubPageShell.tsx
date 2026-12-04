@@ -131,12 +131,9 @@ export function GitHubPageShell({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-4 py-1.5 text-xs">
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b px-4 py-1.5 text-xs [&>button]:shrink-0">
         {filters}
-        {/* w-min + grow: the row wraps this group only when its smallest size
-            does not fit. A search term shows "Clear" on the left; the search box
-            then gives up width instead of pushing the group onto a new line. */}
-        <div className="ml-auto flex w-min grow items-center justify-end gap-1 whitespace-nowrap">
+        <div className="ml-auto flex min-w-[320px] flex-1 items-center justify-end gap-1">
           {viewControls}
           <div className="relative min-w-28 max-w-56 flex-1">
             <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

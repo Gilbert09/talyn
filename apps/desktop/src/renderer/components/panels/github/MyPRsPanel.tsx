@@ -246,6 +246,7 @@ export function MyPRsPanel() {
               repositories={repositories}
               allowAllRepositories
               composerShortcut={false}
+              className="min-w-0 max-w-[200px]"
             />
             <SortToggle sortDir={sortDir} onToggle={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))} />
           </>
