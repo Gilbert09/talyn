@@ -60,6 +60,7 @@ export function RepoPicker({
   onChange,
   disabled,
   allowAnyRepository = false,
+  allowAllRepositories = false,
   extraAction,
   emptyText = 'No watched repository matches.',
   allowCustom = false,
@@ -73,6 +74,8 @@ export function RepoPicker({
   disabled?: boolean;
   /** Offer "Any repository", which starts a thread. */
   allowAnyRepository?: boolean;
+  /** Offer all repositories for a list filter. */
+  allowAllRepositories?: boolean;
   /** One more item under the list, like "Add repository to space…". */
   extraAction?: { label: string; onSelect: () => void };
   emptyText?: string;
@@ -94,7 +97,8 @@ export function RepoPicker({
   }, [disabled, composerShortcut]);
   const current = repositories.find((r) => r.id === value);
   const anyRepository = allowAnyRepository && value === ANY_REPOSITORY;
-  const label = anyRepository ? 'Any repository' : current?.fullName ?? (allowCustom && value ? value : placeholder);
+  const allRepositories = allowAllRepositories && value === 'all';
+  const label = allRepositories ? 'All repositories' : anyRepository ? 'Any repository' : current?.fullName ?? (allowCustom && value ? value : placeholder);
   const typed = search.trim();
   const customName =
     allowCustom &&
@@ -158,6 +162,21 @@ export function RepoPicker({
                   <span className="min-w-0 flex-1 truncate">
                     Use <span className="font-medium">{customName}</span>
                   </span>
+                </CommandItem>
+              </CommandGroup>
+            )}
+            {allowAllRepositories && (
+              <CommandGroup>
+                <CommandItem
+                  value="All repositories"
+                  onSelect={() => {
+                    onChange('all');
+                    changeOpen(false);
+                  }}
+                >
+                  <FolderGit2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">All repositories</span>
+                  {allRepositories && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
                 </CommandItem>
               </CommandGroup>
             )}

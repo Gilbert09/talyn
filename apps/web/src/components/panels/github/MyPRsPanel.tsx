@@ -9,10 +9,11 @@ import { cn } from '../../../lib/utils';
 import { Button } from '../../ui/button';
 import { GitHubPageShell } from './GitHubPageShell';
 import { PRTable, isNeedsAttention, isAwaitingReview, isReadyToMerge } from './prTableShared';
-import { ClearFiltersButton, RepoFilter, SortToggle, prMatchesText, type SortDir } from './filters';
+import { ClearFiltersButton, SortToggle, prMatchesText, type SortDir } from './filters';
 import { PRFilterModal, SavedFilterBar, useSavedPRFilters } from './savedFilters';
 import { WatchPRModal } from './WatchPRModal';
 import { AutoKeepToggle } from './AutoKeepToggle';
+import { RepoPicker } from '../../workbench/new/NewWorkbenchControls';
 import { buildStackedRows } from './stacks';
 import { useGitHubActions } from './useGitHubActions';
 
@@ -172,10 +173,12 @@ export function MyPRsPanel() {
         }
         filters={
           <>
-            <RepoFilter
+            <RepoPicker
               value={repoFilter}
               onChange={setRepoFilter}
-              repos={repositories.map((r) => ({ id: r.id, name: r.fullName }))}
+              repositories={repositories}
+              allowAllRepositories
+              composerShortcut={false}
             />
             <button
               type="button"

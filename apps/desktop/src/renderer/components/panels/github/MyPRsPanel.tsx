@@ -6,9 +6,10 @@ import type { TaskStatus, AnyCloudProviderType, PRFilterDefinition } from '@taly
 import { prMatchesAnyFilter } from '@talyn/shared';
 import { taskCloudProvider } from '../../../lib/providerMeta';
 import { DropdownMenuCheckboxItem, DropdownMenuItem } from '../../ui/dropdown-menu';
+import { RepoPicker } from '../../workbench/new/NewWorkbenchControls';
 import { GitHubPageShell } from './GitHubPageShell';
 import { PRTable, isNeedsAttention, isAwaitingReview, isReadyToMerge } from './prTableShared';
-import { ClearFiltersButton, RepoFilter, SortToggle, ToggleChip, prMatchesText, type SortDir } from './filters';
+import { ClearFiltersButton, SortToggle, ToggleChip, prMatchesText, type SortDir } from './filters';
 import { PRFilterModal, SavedFilterMenu, useSavedPRFilters } from './savedFilters';
 import { WatchPRModal } from './WatchPRModal';
 import { useAutoKeepDefault } from './AutoKeepToggle';
@@ -239,10 +240,12 @@ export function MyPRsPanel() {
         }
         viewControls={
           <>
-            <RepoFilter
+            <RepoPicker
               value={repoFilter}
               onChange={setRepoFilter}
-              repos={repositories.map((r) => ({ id: r.id, name: r.fullName }))}
+              repositories={repositories}
+              allowAllRepositories
+              composerShortcut={false}
             />
             <SortToggle sortDir={sortDir} onToggle={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))} />
           </>
