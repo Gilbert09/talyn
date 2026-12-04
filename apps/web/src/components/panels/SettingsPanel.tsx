@@ -46,6 +46,7 @@ import { RepositoryInstructionsSection } from '../settings/RepositoryInstruction
 import { MemorySection } from '../settings/MemorySection';
 import { SandboxSetupSettings } from '../settings/sections/SandboxSetupSettings';
 import { SettingsPage, SettingsSection as SettingsSectionCard } from '../ui/settings';
+import { AgentModelDefaults } from '../settings/AgentModelDefaults';
 import { FleetAgentOrder } from '../settings/FleetAgentOrder';
 import { ApiTokensSettings } from '../settings/sections/ApiTokensSettings';
 import { DeveloperInternals } from './DeveloperInternals';
@@ -59,7 +60,6 @@ import { ApiError, api, GitHubRepo, getMcpEndpoint, loadAllRepos, mergeRepos } f
 import { toast } from '../../stores/toast';
 import { getSupabase, isSupabaseConfigured } from '../../lib/supabase';
 import { setLogoutReason } from '../../lib/logoutReason';
-import { useFleetModelCatalog } from '../../lib/fleetModelCatalog';
 import { downscaleImage } from '../../lib/imageDownscale';
 import { cn } from '../../lib/utils';
 import { formatKeys } from '../../lib/shortcuts';
@@ -134,7 +134,7 @@ const SETTINGS_SEARCH_TERMS: Record<SettingsSection, string> = {
   shortcuts: 'keyboard hotkeys keys navigation',
   workspace: 'name logo repositories GitHub delete code review',
   sandboxSetup: 'dotfiles setup steps install commands branch repository',
-  integrations: 'GitHub Anthropic Claude Codex PostHog providers API keys connect',
+  integrations: 'agents integrations GitHub Anthropic Claude Codex Antigravity PostHog providers API keys connect default models',
   skills: 'SKILL.md local repository workspace tools',
   instructions: 'AGENTS.md CLAUDE.md prompts templates plan implement review fix repository files',
   memory: 'notes session remember forget review clean up cleanup schedule overlap contradict',
@@ -167,7 +167,7 @@ export function SettingsPanel() {
       : []),
     { id: 'sessions' as const, icon: SquareTerminal, label: 'Sessions' },
     { id: 'shortcuts' as const, icon: Keyboard, label: 'Shortcuts' },
-    { id: 'integrations' as const, icon: Settings, label: 'Integrations' },
+    { id: 'integrations' as const, icon: Settings, label: 'Agents' },
     { id: 'skills' as const, icon: Wand2, label: 'Skills' },
     { id: 'instructions' as const, icon: FileText, label: 'Instructions' },
     ...(features?.workbenches === true
@@ -1042,7 +1042,7 @@ export function GithubConnectionCard() {
 function IntegrationsSettings() {
   return (
     <div className="space-y-6">
-      <h3 className="text-lg font-medium">Integrations</h3>
+      <h3 className="text-lg font-medium">Agents</h3>
 
       {/* Cloud providers — the vendors that run the agent loop and open PRs. */}
       <div className="space-y-3">
@@ -1057,6 +1057,7 @@ function IntegrationsSettings() {
         <SelfHostedFleetCard />
 
         <CloudProviderDefaultSelector />
+        <AgentModelDefaults />
         <SettingsSectionCard title="Fleet switching">
           <FleetAgentOrder />
         </SettingsSectionCard>
@@ -1234,7 +1235,6 @@ export function ProviderConnectCards() {
  */
 function SelfHostedFleetCard() {
   const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
-  const modelCatalog = useFleetModelCatalog();
   const cloudProviders = useWorkspaceStore((s) => s.cloudProviders);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setCloudProviders = useWorkspaceStore((s) => s.setCloudProviders);
@@ -1330,18 +1330,6 @@ function SelfHostedFleetCard() {
         {!accountsError && !fleetAccounts && (['claude', 'codex'] as const).map((agent) => <div key={agent} role="status" aria-label={`Loading ${agent} accounts`} className="flex items-center gap-2 py-1.5 animate-pulse"><div className="h-4 w-4 rounded bg-muted" /><div className="h-3 w-16 rounded bg-muted" /><div className="h-3 w-24 rounded bg-muted" /></div>)}
       </div>
 
-      {connected && (
-        <div className="mt-4 border-t pt-4">
-          <WorkspaceModelSelector
-            providerType="selfhosted"
-            title="Model"
-            description="Which model fleet runs use, and therefore which agent runs them — the model carries its vendor. Sonnet 5 handles the mechanical work (rebases, conflicts, re-running CI) at a fraction of Opus's cost."
-            models={modelCatalog.models}
-            defaultId={modelCatalog.defaults.claude}
-            settingKey="fleetModel"
-          />
-        </div>
-      )}
     </Card>
   );
 }
@@ -2002,8 +1990,8 @@ export function CloudProviderDefaultSelector() {
           // vendor's choice with the shipped default — flip to Claude and back
           // and your Codex model was silently gone.
           patch.fleetModels = {
-            ...(settings?.fleetModels ?? {}),
             ...(isStoredFleetModelId(fleetModel) ? { [leaving]: fleetModel } : {}),
+            ...(settings?.fleetModels ?? {}),
           };
           patch.fleetModel =
             storedFleetModelForAgent(settings, agent as FleetAgent) ??

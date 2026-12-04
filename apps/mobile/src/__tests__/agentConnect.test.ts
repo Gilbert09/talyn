@@ -152,3 +152,11 @@ describe('composer connect notice', () => {
 
   it.each([['connect', 'Connect'], ['reauth', 'Sign in again']] as const)('model sheet action for %s', (kind, label) => expect(CONNECT_ACTION[kind]).toBe(label));
 });
+
+it('keeps the saved provider model when the legacy model differs', () => {
+  expect(defaultPatch('selfhosted:codex', { fleetModel: 'claude-sonnet-5',
+    fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' } } as never)).toEqual({
+    defaultCloudProvider: 'selfhosted', fleetModel: 'gpt-6-astra',
+    fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' },
+  });
+});

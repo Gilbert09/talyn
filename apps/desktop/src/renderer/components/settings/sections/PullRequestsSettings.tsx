@@ -314,8 +314,8 @@ export function CloudProviderDefaultSelector() {
           // vendor's choice with the shipped default — flip to Claude and back
           // and your Codex model was silently gone.
           patch.fleetModels = {
-            ...(settings?.fleetModels ?? {}),
             ...(isStoredFleetModelId(fleetModel) ? { [leaving]: fleetModel } : {}),
+            ...(settings?.fleetModels ?? {}),
           };
           patch.fleetModel =
             storedFleetModelForAgent(settings, agent as FleetAgent) ??

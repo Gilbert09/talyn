@@ -134,7 +134,7 @@ export function defaultPatch(value: string, settings: Pick<WorkspaceSettings, 'f
   if (agent !== 'claude' && agent !== 'codex') return patch;
   const leaving = fleetAgentForModel(settings?.fleetModel);
   if (leaving === agent) return patch;
-  patch.fleetModels = { ...(settings?.fleetModels ?? {}), ...(isStoredFleetModelId(settings?.fleetModel) ? { [leaving]: settings?.fleetModel } : {}) };
+  patch.fleetModels = { ...(isStoredFleetModelId(settings?.fleetModel) ? { [leaving]: settings?.fleetModel } : {}), ...(settings?.fleetModels ?? {}) };
   patch.fleetModel = storedFleetModelForAgent(settings as WorkspaceSettings, agent) ?? defaultFleetModelForAgent(agent);
   return patch;
 }

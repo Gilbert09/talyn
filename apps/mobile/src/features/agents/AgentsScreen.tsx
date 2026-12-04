@@ -13,12 +13,13 @@ import { useFeatures } from '../../lib/features';
 import { useNow } from '../../lib/time';
 import { useTheme } from '../../theme/tokens';
 import { useResource } from '../../workflow/hooks';
-import { Fact, Loading, Page, WebRow } from '../more/Page';
+import { Loading, Page } from '../more/Page';
 import { useRemote } from '../more/useRemote';
 import { automaticDefaultCopy, integrationsLinkTitle } from '../integrations/posthogRetirement';
 import { ConnectAgentSheet, loadFleetAccounts } from './connect/ConnectAgentSheet';
+import { AgentModelDefaults } from './AgentModelDefaults';
 import { accountActions, agentAccounts, agentState, FLEET_AGENTS, movedOrder, type AccountAction } from './connect/model';
-import { accountBadge, accountKindLabel, accountUsageText, defaultFleetModel, defaultOptions, defaultPatch, defaultProviderLabel,
+import { accountBadge, accountKindLabel, accountUsageText, defaultOptions, defaultPatch, defaultProviderLabel,
   defaultValue, formatUsageWindow, providerRows } from './model';
 
 interface ConnectRequest { agent: FleetAgent; accountId?: string; add?: boolean }
@@ -91,7 +92,6 @@ export function AgentsScreen() {
         await workflow.load('workspace');
       });
     } })) });
-  const fleetModel = defaultFleetModel(workspace.data?.settings);
   const agentOrder = resolveFleetAgentOrder(workspace.data?.settings?.fleetAgentOrder);
   const visibleAgents = agentOrder.filter((agent) => agent !== 'antigravity' || features?.antigravity === true);
   const moveAgent = (agent: FleetAgent, adjacent: FleetAgent) => {
@@ -128,14 +128,14 @@ export function AgentsScreen() {
           ] })} />)}
       </Group> : null}
       {loaded && rows.length ? <Group title="Defaults">
-        <Row title="New work goes to" divider={Boolean(fleetModel)} onPress={chooseDefault} disabled={busy === 'default' || offline}
+        <Row title="New work goes to" divider={false} onPress={chooseDefault} disabled={busy === 'default' || offline}
           accessibilityLabel={`New work goes to: ${currentLabel}`}
           trailing={<AppText variant="meta" tone="muted" numberOfLines={2} style={{ maxWidth: '55%', textAlign: 'right' }}>{currentLabel}</AppText>} />
-        {fleetModel ? <Fact label="Talyn Fleet model" value={fleetModel} divider={false} /> : null}
       </Group> : null}
-      <Group footer="Change the Talyn Fleet model in Talyn on the web.">
-        <Row title={integrationsLinkTitle(features, providers.data ?? [])} subtitle="Connect keys and sign in" chevron href="/integrations" divider />
-        <WebRow title="Talyn Fleet model" path="/settings/integrations" />
+      {workspace.data ? <AgentModelDefaults workspace={workspace.data} offline={offline}
+        openSheet={menu.open} refresh={() => workflow.load('workspace')} /> : null}
+      <Group>
+        <Row title={integrationsLinkTitle(features, providers.data ?? [])} subtitle="Connect keys and sign in" chevron href="/integrations" divider={false} />
       </Group>
     </Page>
     {menu.sheet}

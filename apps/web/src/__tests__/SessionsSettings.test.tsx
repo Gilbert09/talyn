@@ -1,9 +1,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { FLEET_MODELS, fleetAgentForModel, type SpacesTeam, type Workspace } from '@talyn/shared';
+import { type SpacesTeam, type Workspace } from '@talyn/shared';
 import { SESSION_DEFAULTS_KEY } from '../lib/sessionDefaults';
-import { SessionsSettings, sessionSettingsWorkspaceId } from '../components/settings/sections/SessionsSettings';
+import { SessionsSettings } from '../components/settings/sections/SessionsSettings';
+import { sessionSettingsWorkspaceId } from '../components/settings/SessionSettingsWorkspace';
 import { useSpacesStore } from '../stores/spaces';
 
 const { update, setWorkspaces, setSidebarOrder, state } = vi.hoisted(() => ({
@@ -66,15 +67,6 @@ describe('SessionsSettings', () => {
     expect(select.value).toBe('active_first');
     fireEvent.change(select, { target: { value: 'repository' } });
     expect(setSidebarOrder).toHaveBeenCalledWith('repository');
-  });
-
-  it.each(['claude', 'codex'] as const)('lists %s models', (agent) => {
-    localStorage.setItem(SESSION_DEFAULTS_KEY, JSON.stringify({ agent }));
-    render(<SessionsSettings />);
-    const select = screen.getByLabelText('Default model') as HTMLSelectElement;
-    expect([...select.options].map((option) => option.value)).toEqual(
-      FLEET_MODELS.filter((model) => fleetAgentForModel(model.id) === agent).map((model) => model.id),
-    );
   });
 
   it('saves the branch prefix', async () => {

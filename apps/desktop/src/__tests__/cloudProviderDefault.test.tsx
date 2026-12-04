@@ -134,3 +134,13 @@ describe('CloudProviderDefaultSelector', () => {
     expect(sentSettings(1)).toEqual({ defaultCloudProvider: 'ask' });
   });
 });
+
+it('keeps the saved provider model when the legacy model differs', async () => {
+  seed({ defaultCloudProvider: 'selfhosted', fleetModel: 'claude-sonnet-5',
+    fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' } });
+  render(<CloudProviderDefaultSelector />);
+  fireEvent.change(select(), { target: { value: 'selfhosted:codex' } });
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  expect(sentSettings(0)).toEqual({ defaultCloudProvider: 'selfhosted', fleetModel: 'gpt-6-astra',
+    fleetModels: { claude: 'claude-opus-5-5', codex: 'gpt-6-astra' } });
+});
