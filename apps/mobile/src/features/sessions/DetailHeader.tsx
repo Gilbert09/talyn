@@ -239,9 +239,9 @@ export function HeaderTitle({ item, row, background, showRepository = false, onP
  * Shows the full session title, metadata, and related work.
  * `sessions` lists the sessions that this thread or session started.
  */
-export function SessionDetailsSheet({ visible, onClose, item, row, background, readiness, onRetry, retrying, sessions }: {
+export function SessionDetailsSheet({ visible, onClose, item, row, background, readiness, onRetry, retrying, sessions, onSessionLongPress }: {
   visible: boolean; onClose(): void; item: Workbench; row: PRRow | null; background?: StateBackground | null; readiness?: WorkbenchReadiness;
-  onRetry(): void; retrying: boolean; sessions?: Workbench[];
+  onRetry(): void; retrying: boolean; sessions?: Workbench[]; onSessionLongPress?(session: Workbench): void;
 }) {
   const { workflow } = useMobileRuntime();
   const offline = useNetwork() === 'offline';
@@ -294,7 +294,7 @@ export function SessionDetailsSheet({ visible, onClose, item, row, background, r
         onPress={() => go({ pathname: '/integrations/[kind]/[id]', params: { kind: automation.kind, id: automation.id } })} /> : null}
       {sessions?.length ? <View>
         <SectionLabel title={`${kind === 'thread' ? 'Sessions' : 'Sessions started'} (${sessions.length})`} />
-        {sessions.map((child, index) => <WorkbenchRow key={child.id} item={child} now={now} details divider={index < sessions.length - 1}
+        {sessions.map((child, index) => <WorkbenchRow key={child.id} item={child} now={now} details onLongPress={onSessionLongPress} divider={index < sessions.length - 1}
           onPress={() => go(workbenchKind(child) === 'thread' ? threadRoute(child.id) : sessionRoute(child.id))} />)}
       </View> : null}
     </ScrollView>

@@ -2,12 +2,11 @@ import { cloneElement, useMemo, useState, type ReactElement } from 'react';
 import { Archive, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { splitViewOffered, workbenchDisplayName, type SpaceSessionRow, type Workbench, type WorkbenchChat } from '@talyn/shared';
 import { cn } from '../../lib/utils';
-import { sessionPr, sessionState, spaceSessionState, sessionStateText, withServerAttention, type SessionState } from '../../lib/sessionState';
+import { sessionState, spaceSessionState, sessionStateText, withServerAttention, type SessionState } from '../../lib/sessionState';
 import { useAttentionReason } from '../../lib/contextRail';
 import { useBackground } from '../../stores/sessionBackground';
 import { liveThreads, runningSessionCount, threadChildren, threadSummary } from '../../lib/threads';
 import { newestSessions } from '../../lib/sessionOrder';
-import { usePullRequestStore } from '../../stores/pullRequests';
 import { useNavigationStore } from '../../stores/navigation';
 import { useWorkbenchStore } from '../../stores/workbenches';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
@@ -15,7 +14,8 @@ import { ArchiveWorkbenchDialog, archiveWorkbench, type ArchiveOptions } from '.
 import { SpaceSessionHoverCard, WorkbenchHoverCard } from '../workbench/SessionHoverCard';
 import { PrPill, SessionStateIcon } from '../workbench/WorkbenchBadges';
 import { openNewThread } from '../workbench/new/openNewWorkbench';
-import { spacesOffered } from '../../lib/spaces';
+import { WorkbenchRow } from './SidebarWorkbenchList';
+import { isWorkbenchOwner, spacesOffered } from '../../lib/spaces';
 import { sessionDragProps } from '../../lib/splitView';
 import { useSpacesStore } from '../../stores/spaces';
 import { useWorkspaceStore } from '../../stores/workspace';
@@ -293,42 +293,15 @@ function ThreadChildRow({
   spaceId?: string;
   onSelect: () => void;
 }) {
-  const chats = useWorkbenchStore((s) => s.chats[session.id]);
-  const unread = useWorkbenchStore((s) => s.unread);
-  const row = usePullRequestStore((s) =>
-    session.pullRequestId ? s.rows.find((r) => r.id === session.pullRequestId) : undefined
-  );
-  const pr = sessionPr(session, row);
-  const background = useBackground(session.id);
-  const attention = useAttentionReason(session.id);
-  const state = withServerAttention(sessionState(session, chats ?? [], unread, pr, false, background), attention);
-  const repo = session.repoFullName.split('/').pop() || session.repoFullName;
-  const splitOn = useWorkspaceStore((s) => splitViewOffered(s.features));
   return (
-    <WorkbenchHoverCard workbench={session} state={state}>
-    <button
-      type="button"
-      onClick={onSelect}
-      data-attr="sidebar-thread-child"
-      aria-current={selected ? 'page' : undefined}
-      {...sessionDragProps(session.id, splitOn)}
-      className={cn(
-        'app-region-no-drag flex w-full items-center gap-1.5 rounded-md py-0.5 pl-8 pr-3 text-left text-xs transition-colors',
-        selected ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-      )}
-    >
-      <span className="min-w-0 flex-1 truncate">
-        <span className="text-foreground/80">{repo}</span>
-        <span aria-hidden> · </span>
-        <span className="font-mono">{session.branch || workbenchDisplayName(session)}</span>
-      </span>
-      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-        <SessionStateIcon state={state} />
-      </span>
-      {pr && <PrPill number={pr.number} state={pr.state} draft={pr.summary.draft} />}
-      {spaceId && <SessionViewers spaceId={spaceId} sessionId={session.id} />}
-    </button>
-    </WorkbenchHoverCard>
+    <WorkbenchRow
+      workbench={session}
+      selected={selected}
+      shortcut={null}
+      onSelect={onSelect}
+      variant="thread-child"
+      trailing={spaceId ? <SessionViewers spaceId={spaceId} sessionId={session.id} /> : undefined}
+    />
   );
 }
 
@@ -344,35 +317,53 @@ function SpaceThreadChildRow({
   spaceId?: string;
   onSelect: () => void;
 }) {
+  const owner = useWorkspaceStore((s) => isWorkbenchOwner(row, s.workspaces, s.currentWorkspaceId));
+  const spacesOn = useWorkspaceStore((s) => spacesOffered(s.features));
   const attention = useAttentionReason(row.id);
   const state = withServerAttention(spaceSessionState(row), attention);
   const repo = row.repoFullName.split('/').pop() || row.repoFullName;
   const name = row.title || row.name;
   const prState = row.pullRequest?.state === 'merged' || row.pullRequest?.state === 'closed' ? row.pullRequest.state : 'open';
   return (
-    <SpaceSessionHoverCard row={row} state={state}>
-    <button
-      type="button"
-      onClick={onSelect}
-      data-attr="sidebar-thread-child"
-      aria-current={selected ? 'page' : undefined}
-      className={cn(
-        'app-region-no-drag flex w-full items-center gap-1.5 rounded-md py-0.5 pl-8 pr-3 text-left text-xs transition-colors',
-        selected ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-      )}
-    >
-      <span className="min-w-0 flex-1 truncate">
-        <span className="text-foreground/80">{repo}</span>
-        <span aria-hidden> · </span>
-        <span className="font-mono">{row.branch || name}</span>
-      </span>
-      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-        <SessionStateIcon state={state} />
-      </span>
-      {row.pullRequest && <PrPill number={row.pullRequest.number} state={prState} />}
-      {spaceId && <SessionViewers spaceId={spaceId} sessionId={row.id} />}
-    </button>
-    </SpaceSessionHoverCard>
+    <ContextMenu>
+      <SpaceSessionHoverCard row={row} state={state}>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            onClick={onSelect}
+            data-attr="sidebar-thread-child"
+            aria-current={selected ? 'page' : undefined}
+            className={cn(
+              'app-region-no-drag flex w-full items-center gap-1.5 rounded-md py-0.5 pl-8 pr-3 text-left text-xs transition-colors',
+              selected ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              <span className="text-foreground/80">{repo}</span>
+              <span aria-hidden> · </span>
+              <span className="font-mono">{row.branch || name}</span>
+            </span>
+            <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+              <SessionStateIcon state={state} />
+            </span>
+            {row.pullRequest && <PrPill number={row.pullRequest.number} state={prState} />}
+            {spaceId && <SessionViewers spaceId={spaceId} sessionId={row.id} />}
+          </button>
+        </ContextMenuTrigger>
+      </SpaceSessionHoverCard>
+      <ContextMenuContent className="min-w-[10rem]">
+        <ContextMenuItem onSelect={onSelect}>Open</ContextMenuItem>
+        {owner && spacesOn && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => useSpacesStore.getState().openDialog({ kind: 'move', target: 'session', id: row.id, spaceId: row.spaceId })}>
+              Move to space…
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => void moveToSpace('session', row.id, row.spaceId, null)}>Move to Personal</ContextMenuItem>
+          </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

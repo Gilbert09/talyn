@@ -91,7 +91,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
   const router = useRouter();
   const list = kind === 'session' ? '/sessions' as const : '/threads' as const;
   const menu = useSessionMenu({ onThreadScreen: kind === 'thread',
-    onArchived: () => { if (router.canGoBack()) router.back(); else router.replace(list); } });
+    onArchived: (archived) => { if (archived.id !== id) return; if (router.canGoBack()) router.back(); else router.replace(list); } });
   useEffect(() => { if (valid) completeIntent(`/${kind === 'session' ? 'sessions' : 'threads'}/${encodeURIComponent(id)}`); }, [valid, kind, id]);
   const childItems = showChildren ? children.data ?? [] : [];
   const keyboard = useKeyboardInset();
@@ -131,7 +131,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
       top={!creation && showChildren ? (pause) => <View style={{ gap: 4 }}>
         <StateNotice resource={children} offline={offline} refresh={children.refresh} refreshLabel="Refresh child sessions" />
         {childItems.length ? <Disclosure title={`${kind === 'thread' ? 'Related sessions' : 'Sessions started'} (${childItems.length})`} onToggle={pause}>
-          <View>{childItems.map((child, index) => <WorkbenchRow key={child.id} item={child} now={now} divider={index < childItems.length - 1} />)}</View>
+          <View>{childItems.map((child, index) => <WorkbenchRow key={child.id} item={child} now={now} divider={index < childItems.length - 1} onLongPress={menu.open} />)}</View>
         </Disclosure> : kind === 'thread' && children.status === 'ready' ? <AppText variant="meta" tone="muted">No sessions started from this thread yet.</AppText> : null}
       </View> : undefined} />;
   }
@@ -204,7 +204,7 @@ export function WorkbenchDetailScreen({ kind, creation, created }: {
         </ScrollView>}
     </KeyboardAvoidingView>
     {item && !creation ? <>
-      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} background={background.data} readiness={readiness.data} onRetry={retry} retrying={retrying} sessions={childItems} />
+      <SessionDetailsSheet visible={view === 'details'} onClose={close} item={item} row={row} background={background.data} readiness={readiness.data} onRetry={retry} retrying={retrying} sessions={childItems} onSessionLongPress={(child) => { close(); menu.open(child); }} />
       <SheetModal visible={view === 'changes'} onClose={close} title="Changes" full>
         {view === 'changes' ? <ChangesTab item={item} /> : null}
       </SheetModal>

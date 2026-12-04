@@ -268,6 +268,9 @@ The thread keeps track of its sessions. When a session finishes a turn, opens a 
 
 When a session in a thread asks a question, the thread gets the question too. If the plan or your earlier messages give the answer, the thread answers for you, and the session shows that answer as **From thread**. If the thread does not know the answer, it asks you. You can also answer in the session yourself.
 
+Right-click a session under a thread in the sidebar to open its session menu.
+On mobile, press and hold a session in the thread’s session list or details to open its menu.
+
 Every session a thread starts is an ordinary session. You can open it, read its diff and send it messages yourself.
 
 To turn a session into a thread, open **More actions** in the session header and select **Continue as thread**. The new thread starts with a recap of the session, and the session joins it.
