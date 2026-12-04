@@ -1,6 +1,6 @@
 import type { WorkbenchReadiness } from '@talyn/shared';
 
-import { activePullRequest, agentChoice, agentForModel, blockedReason, branchSuggestions, chipLabel, composerChips, createInput, defaultRepositoryId,
+import { activePullRequest, agentChoice, agentForModel, blockedReason, branchSuggestions, chipLabel, composerChips, connectNotice, createInput, defaultRepositoryId,
   effectiveBranch, filterBranches, filterRepositories, forgetLastRepositories, internetMessage, lastRepositoryKey, loadLastRepository, modelFor, modelSections, modelsFor, rememberRepository,
   pullRequestChoices, pullRequestSource, sandboxChoice, sendState, usableAgent, type ChipState, type ComposerChip, type NewWorkForm } from '../features/create/model';
 
@@ -15,10 +15,24 @@ const codexOff: Sandbox = { ok: true, reasons: [], agents: { claude: { ok: true 
 const claudeReauth: Sandbox = { ok: true, reasons: [], agents: { claude: { ok: false, reason: { code: 'agent_reauth_required', message: 'Sign in to Claude again.' } },
   codex: { ok: true } } };
 const down: Sandbox = { ok: false, reasons: [{ code: 'fleet_disabled', message: 'Sessions are paused.' }], agents: { claude: { ok: true }, codex: { ok: true } } };
+const none = { ok: false, reason: { code: 'agent_not_connected', message: 'No subscription.' } };
+const noAgentOld: Sandbox = { ok: false, reasons: [], agents: { claude: none, codex: none } };
+const noAgentNew: Sandbox = { ok: false, reasons: [{ code: 'agent_not_connected', message: 'Connect Claude or Codex to start a session.' }], agents: { claude: none, codex: none } };
+const noAgentReauth: Sandbox = { ok: false, reasons: [{ code: 'agent_reauth_required', message: 'Reconnect Claude to start a session. The sign-in has expired.' }],
+  agents: { claude: { ok: false, reason: { code: 'agent_reauth_required', message: 'x' } }, codex: none } };
 const form = (patch: Partial<NewWorkForm> = {}): NewWorkForm => ({ mode: 'session', prompt: 'Fix the bug', repository: { id: 'repo-one', fullName: 'a/b' },
   agent: 'claude', model: 'claude-sonnet-5-5', baseBranch: '', internetAccess: true, ...patch });
 
 describe('agent readiness', () => {
+  it.each([
+    ['an old backend', noAgentOld, 'Connect Claude or Codex to start a session.', 'connect'],
+    ['a new backend', noAgentNew, 'Connect Claude or Codex to start a session.', 'connect'],
+    ['a reconnect', noAgentReauth, 'Reconnect Claude to start a session. The sign-in has expired.', 'reauth'],
+  ] as const)('with no agent connected, %s offers the connect sheet', (_name, sandbox, reason, connect) => {
+    expect(sandboxChoice(sandbox)).toEqual({ available: false, reason, connect });
+    expect(agentChoice(sandbox, 'codex')).toEqual({ available: false, reason, connect });
+    expect(connectNotice(sandbox, 'codex')).toMatchObject({ message: reason, kind: connect });
+  });
   it.each([
     [null, 'claude', { available: false, reason: 'Checking cloud availability' }],
     [ready, 'codex', { available: true }],

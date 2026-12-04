@@ -23,6 +23,42 @@ describe('agentChoice', () => {
     const sandbox = { ok: false, reasons: [], agents: okSandbox.agents };
     expect(agentChoice({ sandbox }, 'claude')).toEqual({ available: false, reason: 'Cloud sessions are unavailable' });
   });
+  const NOT_CONNECTED = { ok: false, reason: { code: 'agent_not_connected', message: 'No subscription.' } };
+  const REAUTH = { ok: false, reason: { code: 'agent_reauth_required', message: 'Expired.' } };
+  it.each([
+    ['an old backend with nothing connected', [], { claude: NOT_CONNECTED, codex: NOT_CONNECTED }, 'Connect Claude or Codex to start a session.', 'connect'],
+    ['an old backend with one sign-in expired', [], { claude: REAUTH, codex: NOT_CONNECTED }, 'Reconnect Claude or Codex to start a session.', 'reauth'],
+    [
+      'a new backend with nothing connected',
+      [{ code: 'agent_not_connected', message: 'Connect Claude or Codex to start a session.' }],
+      { claude: NOT_CONNECTED, codex: NOT_CONNECTED },
+      'Connect Claude or Codex to start a session.',
+      'connect',
+    ],
+    [
+      'a new backend with a sign-in expired',
+      [{ code: 'agent_reauth_required', message: 'Reconnect Claude to start a session. The sign-in has expired.' }],
+      { claude: REAUTH, codex: NOT_CONNECTED },
+      'Reconnect Claude to start a session. The sign-in has expired.',
+      'reauth',
+    ],
+  ])('offers the connect action for %s', (_name, reasons, agents, reason, connect) => {
+    const sandbox = { ok: false, reasons, agents };
+    expect(agentChoice({ sandbox }, 'claude')).toEqual({ available: false, reason, connect });
+    expect(sandboxChoice({ sandbox })).toEqual({ available: false, reason, connect });
+  });
+  it('keeps a non-connect reason and its own message when agents are blocked too', () => {
+    const sandbox = {
+      ok: false,
+      reasons: [{ code: 'fleet_disabled', message: 'Fleet is off.' }],
+      agents: { claude: NOT_CONNECTED, codex: NOT_CONNECTED },
+    };
+    expect(sandboxChoice({ sandbox })).toEqual({ available: false, reason: 'Fleet is off.' });
+  });
+  it('does not offer connect when the agents give no connect codes', () => {
+    const sandbox = { ok: false, reasons: [], agents: { claude: { ok: false }, codex: NOT_CONNECTED } };
+    expect(agentChoice({ sandbox }, 'claude')).toEqual({ available: false, reason: 'Cloud sessions are unavailable' });
+  });
   it('uses the per-agent sandbox reason', () => {
     const sandbox = {
       ...okSandbox,

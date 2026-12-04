@@ -18,8 +18,15 @@ jest.mock('../features/create/NewWorkScreen', () => ({ NewWorkScreen: () => null
 jest.mock('../features/prs/PullRequestsScreen', () => ({ PullRequestsScreen: () => null }));
 
 const reason = (code: string, message = `${code} message`) => ({ code, message });
-const readiness = (claude: object, codex: object, ok = true, reasons: Array<{ code: string; message: string }> = []): WorkbenchReadiness =>
-  ({ sandbox: { ok, reasons, agents: { claude, codex } } } as WorkbenchReadiness);
+// The backend always reports Antigravity, as flag_off when the workspace does not have it.
+const readiness = (
+  claude: object,
+  codex: object,
+  ok = true,
+  reasons: Array<{ code: string; message: string }> = [],
+  antigravity: object | undefined = { ok: false, reason: reason('flag_off') },
+): WorkbenchReadiness =>
+  ({ sandbox: { ok, reasons, agents: { claude, codex, ...(antigravity ? { antigravity } : {}) } } } as WorkbenchReadiness);
 const install = (accountLogin: string, suspended = false): GitHubInstallation =>
   ({ accountLogin, accountType: 'Organization', suspended, repositorySelection: 'all' });
 const repo = (full: string, isPrivate = false): GitHubRepo => {
@@ -141,29 +148,55 @@ describe('GitHub install', () => {
 
 describe('readiness checklist', () => {
   it('shows loading rows before an answer', () => {
-    expect(readinessRows(undefined).map((row) => `${row.label}:${row.state}`)).toEqual(['Sandbox:loading', 'Claude Code:loading', 'Codex:loading']);
+    expect(readinessRows(undefined).map((row) => `${row.label}:${row.state}`))
+      .toEqual(['Sandbox:loading', 'Claude Code:loading', 'Codex:loading', 'Antigravity:loading']);
   });
+  const notConnected = { ok: false, reason: reason('agent_not_connected') };
   it.each([
-    ['everything ready', readiness({ ok: true }, { ok: true }), ['ready:-', 'ready:-', 'ready:-']],
-    ['Codex needs a connection', readiness({ ok: true }, { ok: false, reason: reason('agent_not_connected') }), ['ready:-', 'ready:-', 'blocked:connect']],
-    ['Claude needs a new sign-in', readiness({ ok: false, reason: reason('agent_reauth_required') }, { ok: false, reason: reason('agent_not_connected') }),
-      ['blocked:-', 'blocked:reauth', 'blocked:connect']],
-    ['an agent blocked for another reason', readiness({ ok: false, reason: reason('quota') }, { ok: true }), ['ready:-', 'blocked:-', 'ready:-']],
-    ['the sandbox is off', readiness({ ok: true }, { ok: true }, false, [reason('fleet_disabled', 'Paused.')]), ['blocked:-', 'blocked:-', 'blocked:-']],
+    ['everything ready', readiness({ ok: true }, { ok: true }), ['ready:-', 'ready:-', 'ready:-', 'blocked:-']],
+    ['Antigravity is on too', readiness({ ok: true }, { ok: true }, true, [], { ok: true }), ['ready:-', 'ready:-', 'ready:-', 'ready:-']],
+    ['Codex needs a connection', readiness({ ok: true }, notConnected), ['ready:-', 'ready:-', 'blocked:connect', 'blocked:-']],
+    ['Claude needs a new sign-in', readiness({ ok: false, reason: reason('agent_reauth_required') }, notConnected),
+      ['blocked:-', 'blocked:reauth', 'blocked:connect', 'blocked:-']],
+    ['an agent blocked for another reason', readiness({ ok: false, reason: reason('quota') }, { ok: true }), ['ready:-', 'blocked:-', 'ready:-', 'blocked:-']],
+    ['nothing connected on an old backend', readiness(notConnected, notConnected, false), ['blocked:-', 'blocked:connect', 'blocked:connect', 'blocked:-']],
+    ['nothing connected on a new backend', readiness(notConnected, notConnected, false, [reason('agent_not_connected')]),
+      ['blocked:-', 'blocked:connect', 'blocked:connect', 'blocked:-']],
+    ['nothing connected and no Antigravity entry', readiness(notConnected, notConnected, false, [], undefined),
+      ['blocked:-', 'blocked:connect', 'blocked:connect', 'blocked:-']],
+    ['the sandbox is off', readiness({ ok: true }, { ok: true }, false, [reason('fleet_disabled', 'Paused.')]), ['blocked:-', 'blocked:-', 'blocked:-', 'blocked:-']],
   ])('rows when %s', (_name, value, expected) => {
     expect(readinessRows(value).map((row) => `${row.state}:${row.fix ?? '-'}`)).toEqual(expected);
   });
   it.each([
+    ['an old backend', readiness(notConnected, notConnected, false), 'Connect Claude or Codex to start a session.'],
+    ['a new backend', readiness(notConnected, notConnected, false, [reason('agent_not_connected', 'Connect Claude or Codex to start a session.')]),
+      'Connect Claude or Codex to start a session.'],
+    ['a reconnect', readiness({ ok: false, reason: reason('agent_reauth_required') }, notConnected, false), 'Reconnect Claude or Codex to start a session.'],
+    ['a sandbox that is off', readiness(notConnected, {}, false, [reason('fleet_disabled', 'Paused.')]), 'Paused.'],
+  ])('the sandbox row explains %s', (_name, value, expected) => expect(readinessRows(value)[0].detail).toBe(expected));
+  it.each([
     ['the sandbox reason first', readiness({ ok: false, reason: reason('agent_not_connected') }, {}, false, [reason('fleet_disabled', 'Paused.')]), 'Paused.'],
     ['the agent reason', readiness({ ok: false, reason: reason('agent_not_connected', 'Connect Claude.') }, {}), 'Connect Claude.'],
     ['a fallback with no reason', readiness({ ok: false }, {}), 'Claude Code is not connected'],
+    ['a connect reason in the sandbox list', readiness({ ok: false, reason: reason('agent_not_connected', 'Connect Claude.') }, {}, false,
+      [reason('agent_not_connected', 'Connect Claude or Codex to start a session.')]), 'Connect Claude.'],
   ])('explains with %s', (_name, value, expected) => expect(agentChoice(value, 'claude').reason).toBe(expected));
   it.each([
+    ['Antigravity on a backend that does not report it', readiness({ ok: true }, { ok: true }, true, [], undefined), false],
+    ['Antigravity switched on', readiness({ ok: true }, { ok: true }, true, [], { ok: true }), true],
+  ])('Antigravity is available with %s', (_name, value, expected) => expect(agentChoice(value, 'antigravity').available).toBe(expected));
+  it.each([
     ['nothing loaded', undefined, false],
-    ['both agents unconnected', readiness({ ok: false, reason: reason('agent_not_connected') }, { ok: false, reason: reason('agent_not_connected') }), true],
-    ['one agent connected', readiness({ ok: true }, { ok: false, reason: reason('agent_not_connected') }), false],
-    ['a reconnect needed', readiness({ ok: false, reason: reason('agent_reauth_required') }, { ok: false, reason: reason('agent_not_connected') }), false],
-    ['a sandbox outage', readiness({ ok: false, reason: reason('agent_not_connected') }, { ok: false, reason: reason('agent_not_connected') }, false), false],
+    ['both agents unconnected', readiness(notConnected, notConnected), true],
+    ['one agent connected', readiness({ ok: true }, notConnected), false],
+    ['a reconnect needed', readiness({ ok: false, reason: reason('agent_reauth_required') }, notConnected), false],
+    ['a sandbox outage', readiness(notConnected, notConnected, false, [reason('fleet_disabled')]), false],
+    ['an old backend that gives no reason', readiness(notConnected, notConnected, false), true],
+    ['a new backend reason', readiness(notConnected, notConnected, false, [reason('agent_not_connected')]), true],
+    ['a reconnect reason', readiness({ ok: false, reason: reason('agent_reauth_required') }, notConnected, false, [reason('agent_reauth_required')]), false],
+    ['a backend that does not report Antigravity', readiness(notConnected, notConnected, false, [], undefined), true],
+    ['Antigravity switched on and connected', readiness(notConnected, notConnected, true, [], { ok: true }), false],
   ])('nothing is connected with %s', (_name, value, expected) => expect(nothingConnected(value)).toBe(expected));
   it.each([
     ['a space is active', { repositories: [], readiness: undefined, inSpace: true }, 'composer'],

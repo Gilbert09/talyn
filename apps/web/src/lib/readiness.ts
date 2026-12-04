@@ -32,6 +32,29 @@ const CONNECT_CODES: Record<string, Choice['connect']> = {
   agent_reauth_required: 'reauth',
 };
 
+/**
+ * A backend that predates the top-level reason answers an empty list when no
+ * agent is connected. The same answer is read from the agents here.
+ */
+function connectChoiceFromAgents(sandbox: SandboxReadiness): Choice | null {
+  const entries = (['claude', 'codex'] as const).map((agent) => sandbox.agents?.[agent]);
+  if (!entries.every((entry) => entry && !entry.ok && entry.reason && CONNECT_CODES[entry.reason.code])) return null;
+  const reauth = entries.some((entry) => entry?.reason?.code === 'agent_reauth_required');
+  return reauth
+    ? { available: false, reason: 'Reconnect Claude or Codex to start a session.', connect: 'reauth' }
+    : { available: false, reason: 'Connect Claude or Codex to start a session.', connect: 'connect' };
+}
+
+/** The choice when no agent can run: the sandbox's own reason, else what the agents say. */
+function sandboxBlocked(sandbox: SandboxReadiness): Choice {
+  const reason = sandbox.reasons[0];
+  if (reason) {
+    const connect = CONNECT_CODES[reason.code];
+    return { available: false, reason: reason.message, ...(connect ? { connect } : {}) };
+  }
+  return connectChoiceFromAgents(sandbox) ?? { available: false, reason: 'Cloud sessions are unavailable' };
+}
+
 const AGENT_NAMES: Record<WorkbenchAgent, string> = {
   antigravity: 'Antigravity',
   claude: 'Claude Code',
@@ -41,8 +64,7 @@ const AGENT_NAMES: Record<WorkbenchAgent, string> = {
 export function agentChoice(readiness: ReadinessState, agent: WorkbenchAgent): Choice {
   const { sandbox } = readiness;
   if (!sandbox) return { available: false, reason: 'Checking cloud availability' };
-  if (!sandbox.ok)
-    return { available: false, reason: sandbox.reasons[0]?.message ?? 'Cloud sessions are unavailable' };
+  if (!sandbox.ok) return sandboxBlocked(sandbox);
   const entry = sandbox.agents?.[agent];
   if (agent === 'antigravity' && !entry) return { available: false, reason: 'Antigravity is not available.' };
   if (entry && !entry.ok)
@@ -58,7 +80,13 @@ export function agentChoice(readiness: ReadinessState, agent: WorkbenchAgent): C
 export function sandboxChoice(readiness: ReadinessState): Choice {
   const agents: WorkbenchAgent[] = ['claude', 'codex'];
   const choices = agents.map((agent) => agentChoice(readiness, agent));
-  return choices.find((choice) => choice.available) ?? { available: false, reason: choices[0]?.reason };
+  return (
+    choices.find((choice) => choice.available) ?? {
+      available: false,
+      reason: choices[0]?.reason,
+      ...(choices[0]?.connect ? { connect: choices[0].connect } : {}),
+    }
+  );
 }
 
 const UNREACHABLE_RETRY_MS = 10_000;

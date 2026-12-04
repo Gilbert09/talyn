@@ -1342,17 +1342,39 @@ describe('workbench routes', () => {
     });
 
     it.each([
-      ['codex not connected', { claudeToken: 'c' }, [], { claude: true, codex: 'agent_not_connected' }, true],
-      ['claude not connected', { openaiKey: 'o' }, [], { claude: 'agent_not_connected', codex: true }, true],
-      ['claude needs a new sign-in', { claudeToken: 'c', openaiKey: 'o' }, ['claude'], { claude: 'agent_reauth_required', codex: true }, true],
-      ['nothing connected', null, [], { claude: 'agent_not_connected', codex: 'agent_not_connected' }, false],
-      ['both need a new sign-in', { claudeToken: 'c', openaiKey: 'o' }, ['claude', 'codex'], { claude: 'agent_reauth_required', codex: 'agent_reauth_required' }, false],
-    ] as const)('reports each agent on its own: %s', async (_name, held, needsReauth, expected, sandboxOk) => {
+      ['codex not connected', { claudeToken: 'c' }, [], { claude: true, codex: 'agent_not_connected' }, true, null],
+      ['claude not connected', { openaiKey: 'o' }, [], { claude: 'agent_not_connected', codex: true }, true, null],
+      ['claude needs a new sign-in', { claudeToken: 'c', openaiKey: 'o' }, ['claude'], { claude: 'agent_reauth_required', codex: true }, true, null],
+      [
+        'nothing connected',
+        null,
+        [],
+        { claude: 'agent_not_connected', codex: 'agent_not_connected' },
+        false,
+        { code: 'agent_not_connected', message: 'Connect Claude or Codex to start a session.' },
+      ],
+      [
+        'both need a new sign-in',
+        { claudeToken: 'c', openaiKey: 'o' },
+        ['claude', 'codex'],
+        { claude: 'agent_reauth_required', codex: 'agent_reauth_required' },
+        false,
+        { code: 'agent_reauth_required', message: 'Reconnect Claude and Codex to start a session. The sign-in has expired.' },
+      ],
+      [
+        'one needs a new sign-in and one is not connected',
+        { claudeToken: 'c' },
+        ['claude'],
+        { claude: 'agent_reauth_required', codex: 'agent_not_connected' },
+        false,
+        { code: 'agent_reauth_required', message: 'Reconnect Claude to start a session. The sign-in has expired.' },
+      ],
+    ] as const)('reports each agent on its own: %s', async (_name, held, needsReauth, expected, sandboxOk, reason) => {
       creds = held;
       reauth = [...needsReauth];
       const { sandbox } = (await readiness()).body.data;
       expect(sandbox.ok).toBe(sandboxOk);
-      expect(sandbox.reasons).toEqual([]);
+      expect(sandbox.reasons).toEqual(reason ? [reason] : []);
       for (const agent of ['claude', 'codex'] as const) {
         const want = expected[agent];
         if (want === true) expect(sandbox.agents[agent]).toEqual({ ok: true });
@@ -1362,6 +1384,13 @@ describe('workbench routes', () => {
           expect(sandbox.agents[agent].reason.message).toMatch(/Settings → Talyn Fleet/);
         }
       }
+    });
+
+    it('keeps a global reason first when no agent is connected either', async () => {
+      creds = null;
+      fleetRegistered = false;
+      const { sandbox } = (await readiness()).body.data;
+      expect(sandbox.reasons.map((r: { code: string }) => r.code)).toEqual(['fleet_disabled']);
     });
 
     it("answers 404 for another owner's workspace and 400 with no workspace", async () => {

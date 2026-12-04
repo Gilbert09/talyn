@@ -86,6 +86,10 @@ export async function workbenchReadiness(
     antigravity: (await workspaceHasFeature('antigravity', workspaceId)).enabled ? agentReadiness('antigravity')
       : { ok: false, reason: { code: 'flag_off', message: 'Antigravity is not enabled for this workspace.' } },
   };
+  if (reasons.length === 0) {
+    const noAgentReason = noAgentConnectedReason(agents);
+    if (noAgentReason) reasons.push(noAgentReason);
+  }
   const usageFallback = accounts && await subscriptionUsageFallback(accounts, (agent) => workspaceAgentModel(workspaceId, agent));
 
   return {
@@ -96,6 +100,31 @@ export async function workbenchReadiness(
       ...(usageFallback && { usageFallback }),
     },
   };
+}
+
+/**
+ * The one top-level reason when no agent can run and nothing else blocks:
+ * what a person must do next. Agents switched off by a flag are not a choice.
+ */
+function noAgentConnectedReason(
+  agents: Record<WorkbenchAgent, WorkbenchAgentReadiness>,
+): WorkbenchReadinessReason | null {
+  const entries = (Object.keys(agents) as WorkbenchAgent[])
+    .map((agent) => ({ agent, entry: agents[agent] }))
+    .filter(({ entry }) => entry.reason?.code !== 'flag_off');
+  if (entries.length === 0 || entries.some(({ entry }) => entry.ok)) return null;
+  const reauth = entries.filter(({ entry }) => entry.reason?.code === 'agent_reauth_required');
+  if (reauth.length > 0) {
+    const names = reauth.map(({ agent }) => AGENT_LABEL[agent]).join(' and ');
+    return {
+      code: 'agent_reauth_required',
+      message: `Reconnect ${names} to start a session. The sign-in has expired.`,
+    };
+  }
+  if (entries.every(({ entry }) => entry.reason?.code === 'agent_not_connected')) {
+    return { code: 'agent_not_connected', message: 'Connect Claude or Codex to start a session.' };
+  }
+  return null;
 }
 
 /** The HTTP status for a reason, when a route refuses on it. */

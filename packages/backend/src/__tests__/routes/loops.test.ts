@@ -430,6 +430,41 @@ describe('loop routes', () => {
       });
     });
 
+    it.each([
+      ['agent_reauth_required', 'Reconnect Claude to start a session. The sign-in has expired.', { enabled: false }],
+      ['agent_reauth_required', 'Reconnect Claude to start a session. The sign-in has expired.', { name: 'Renamed' }],
+      ['agent_not_connected', 'Connect Claude or Codex to start a session.', { enabled: false }],
+    ])('still saves a loop when readiness reports %s at the top level', async (code, message, patch) => {
+      // An expired sign-in stays in connectedAgents, and the loop must stay editable.
+      const made = await create();
+      vi.mocked(workbenchReadiness.workbenchReadiness).mockResolvedValue({
+        sandbox: {
+          ok: false,
+          reasons: [{ code, message }],
+          agents: { claude: { ok: false, reason: { code, message } }, codex: { ok: false, reason: { code, message } } },
+        },
+      } as never);
+      const res = await fetch(`${url}/api/v1/loops/${made.id}`, { method: 'PATCH', headers, body: JSON.stringify(patch) });
+      expect(res.status).toBe(200);
+    });
+
+    it('still refuses a loop for a top-level reason that is not about the agent', async () => {
+      const made = await create();
+      vi.mocked(workbenchReadiness.workbenchReadiness).mockResolvedValue({
+        sandbox: {
+          ok: false,
+          reasons: [
+            { code: 'agent_reauth_required', message: 'Reconnect Claude to start a session. The sign-in has expired.' },
+            { code: 'fleet_disabled', message: 'Talyn Fleet is down.' },
+          ],
+          agents: READY.sandbox.agents,
+        },
+      } as never);
+      const res = await fetch(`${url}/api/v1/loops/${made.id}`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'Renamed' }) });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe('Talyn Fleet is down.');
+    });
+
     it('clears next_run_at when the loop is switched off', async () => {
       const made = await create();
       const res = await fetch(`${url}/api/v1/loops/${made.id}`, {

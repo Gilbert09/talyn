@@ -18,10 +18,33 @@ type Sandbox = WorkbenchReadiness['sandbox'];
 
 const CONNECT_CODES: Record<string, Choice['connect']> = { agent_not_connected: 'connect', agent_reauth_required: 'reauth' };
 
+/**
+ * A backend that predates the top-level reason answers an empty list when no
+ * agent is connected. The same answer is read from the agents here.
+ */
+function connectChoiceFromAgents(sandbox: Sandbox): Choice | null {
+  const entries = (['claude', 'codex'] as const).map((agent) => sandbox.agents?.[agent]);
+  if (!entries.every((entry) => entry && !entry.ok && entry.reason && CONNECT_CODES[entry.reason.code])) return null;
+  const reauth = entries.some((entry) => entry?.reason?.code === 'agent_reauth_required');
+  return reauth
+    ? { available: false, reason: 'Reconnect Claude or Codex to start a session.', connect: 'reauth' }
+    : { available: false, reason: 'Connect Claude or Codex to start a session.', connect: 'connect' };
+}
+
+/** The choice when no agent can run: the sandbox's own reason, else what the agents say. */
+function sandboxBlocked(sandbox: Sandbox): Choice {
+  const reason = sandbox.reasons[0];
+  if (reason) {
+    const connect = CONNECT_CODES[reason.code];
+    return { available: false, reason: reason.message, ...(connect ? { connect } : {}) };
+  }
+  return connectChoiceFromAgents(sandbox) ?? { available: false, reason: 'Cloud sessions are unavailable' };
+}
+
 /** Whether `agent` can start a session. Mirrors web `agentChoice`. */
 export function agentChoice(sandbox: Sandbox | null | undefined, agent: WorkbenchAgent): Choice {
   if (!sandbox) return { available: false, reason: 'Checking cloud availability' };
-  if (!sandbox.ok) return { available: false, reason: sandbox.reasons[0]?.message ?? 'Cloud sessions are unavailable' };
+  if (!sandbox.ok) return sandboxBlocked(sandbox);
   const entry = sandbox.agents?.[agent];
   if (agent === 'antigravity' && !entry) return { available: false, reason: 'Antigravity is not available.' };
   if (entry && !entry.ok) {
@@ -34,7 +57,7 @@ export function agentChoice(sandbox: Sandbox | null | undefined, agent: Workbenc
 /** Whether a session can start at all: the first agent that can run, or why none can. */
 export function sandboxChoice(sandbox: Sandbox | null | undefined): Choice {
   const choices = AGENTS.map((agent) => agentChoice(sandbox, agent));
-  return choices.find((choice) => choice.available) ?? { available: false, reason: choices[0]?.reason, connect: choices.find((c) => c.connect)?.connect };
+  return choices.find((choice) => choice.available) ?? { available: false, reason: choices[0]?.reason, connect: choices[0]?.connect };
 }
 
 /** The agent to use: the wanted one when it can run, else the first that can. */
@@ -306,6 +329,15 @@ export interface ConnectNotice { agent: WorkbenchAgent; kind: NonNullable<Choice
 export function connectNotice(sandbox: Sandbox | null | undefined, agent: WorkbenchAgent): ConnectNotice | null {
   const choice = agentChoice(sandbox, agent);
   if (!choice.connect) return null;
+  // No agent can run: the sandbox's own sentence, with the sheet for Claude or Codex.
+  if (sandbox && !sandbox.ok && choice.reason) {
+    return {
+      agent: agent === 'antigravity' ? 'claude' : agent,
+      kind: choice.connect,
+      message: choice.reason,
+      action: choice.connect === 'reauth' ? 'Sign in' : 'Connect',
+    };
+  }
   const name = AGENT_SHORT[agent];
   if (choice.connect === 'reauth') {
     return { agent, kind: 'reauth', message: `The ${name} sign-in has expired. Sign in again to start.`, action: 'Sign in' };

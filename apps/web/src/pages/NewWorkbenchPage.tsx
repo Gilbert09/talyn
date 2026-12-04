@@ -435,7 +435,8 @@ export function NewWorkbenchPage() {
                     {error}
                   </p>
                 )}
-                {unavailable && (
+                {/* No agent connected: NoAgentNotice below says so and offers the connect dialog. */}
+                {unavailable && !agentMissing && (
                   <p className="text-muted-foreground" data-attr="new-workbench-sandbox-reason">
                     <span className="font-medium">Sandbox unavailable:</span> {sandbox.reason}
                     <>

@@ -173,7 +173,10 @@ export function loopRoutes(): Router {
         .limit(1);
       if (!owner[0]) return 'The workspace owner no longer exists.';
       const readiness = await workbenchReadiness(workspaceId, owner[0]);
-      const reason = readiness.sandbox.reasons[0];
+      // The agent's own connection is checked above, from `connectedAgents`.
+      // Readiness also reports "no agent can run" as a top-level reason, and a
+      // loop whose sign-in expired must still be editable and switchable off.
+      const reason = readiness.sandbox.reasons.find((r) => r.code !== 'agent_not_connected' && r.code !== 'agent_reauth_required');
       if (reason) return reason.message;
     }
     return null;

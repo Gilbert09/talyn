@@ -573,6 +573,31 @@ describe('NewWorkbenchPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Open pull requests' }));
       expect(navigate).toHaveBeenCalledWith({ view: 'prs', tab: 'my_prs' });
       useNavigationStore.setState({ navigate: realNavigate });
+  });
+
+  // The backend answers ok: false when no agent is connected. Older backends send no
+  // top-level reason; newer ones send agent_not_connected or agent_reauth_required.
+  it.each([
+    ['an old backend with no reason', [], 'agent_not_connected'],
+    ['a backend with the connect reason', [{ code: 'agent_not_connected', message: 'Connect Claude or Codex to start a session.' }], 'agent_not_connected'],
+    ['a backend with the reconnect reason', [{ code: 'agent_reauth_required', message: 'Reconnect Claude to start a session. The sign-in has expired.' }], 'agent_reauth_required'],
+  ])('with no agent from %s, shows the connect notice and no outage', async (_name, reasons, claudeCode) => {
+    mockReadiness.mockResolvedValue({
+      sandbox: {
+        ok: false,
+        reasons,
+        agents: {
+          claude: { ok: false, reason: { code: claudeCode, message: 'Claude needs a sign-in.' } },
+          codex: { ok: false, reason: { code: 'agent_not_connected', message: 'Connect Codex to Talyn Fleet.' } },
+        },
+      },
+    });
+    await renderPage();
+    expect(
+      await screen.findByText(/Connect Claude or ChatGPT so Talyn can run this session\./)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Sandbox unavailable:/)).toBeNull();
+    expect(screen.queryByText(/Cloud sessions are unavailable/)).toBeNull();
     });
 
     it('leaves it to "Sandbox unavailable" when no agent can run', async () => {
