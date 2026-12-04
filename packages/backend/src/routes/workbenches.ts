@@ -1,6 +1,6 @@
 import { requireAntigravity } from '../services/selfHosted/antigravityAccess.js';
 import { cancelLimitResume } from '../services/workbenches/limitResume.js';
-import { validateAgentModel } from '../services/workbenches/credentialPolicy.js';
+import { requestedModel, validateAgentModel } from '../services/workbenches/credentialPolicy.js';
 import { scriptSnapshots } from '../services/workbenches/scriptStore.js';
 import express, { Router, type Request, type Response } from 'express';
 import { forwardRequestHeaders, isSafePreviewPath, proxyBody, proxyPortRequest } from '../services/preview/portsHttp.js';
@@ -407,7 +407,7 @@ export function workbenchRoutes(): Router {
       } catch (error) {
         return fail(res, error);
       }
-      patch.model = body.model?.trim() || null;
+      patch.model = requestedModel(body.model);
     }
     if (body.effort !== undefined) {
       if (body.effort !== null && !WORKBENCH_EFFORTS.includes(body.effort)) return bad(res, 400, 'unknown effort');
@@ -421,7 +421,7 @@ export function workbenchRoutes(): Router {
       let chat = found.chat;
       if (body.agent === 'antigravity') await requireAntigravity(chat.workspaceId);
       if (body.agent !== undefined && body.agent !== chat.agent) {
-        chat = await switchChatAgent(chat, found.workbench, body.agent, body.model?.trim() || null);
+        chat = await switchChatAgent(chat, found.workbench, body.agent, requestedModel(body.model));
         delete patch.model;
       }
       if (Object.keys(patch).length > 0) chat = await patchChat(chat, patch);
@@ -1208,7 +1208,7 @@ export function workbenchRoutes(): Router {
       title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : 'Chat',
       // New chats use the session agent by default.
       agent: row.agent,
-      model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : row.model,
+      model: requestedModel(body.model) ?? row.model,
       effort: (body.effort as WorkbenchEffort | undefined) ?? null,
       planMode: body.planMode === true,
     });

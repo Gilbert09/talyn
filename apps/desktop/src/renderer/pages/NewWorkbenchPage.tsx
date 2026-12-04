@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, FolderOpen, Globe2, History, Loader2 } from 'lucide-react';
 import {
-  defaultFleetModelForAgent,
-  storedFleetModelForAgent,
+  fleetModelForAgent,
   workbenchesOffered,
   type WorkbenchAgent,
   type WorkbenchEffort,
@@ -141,7 +140,7 @@ export function NewWorkbenchPage() {
   const wantedAgent = agentSelection?.agent ?? (effectiveRuntime === 'sandbox' ? readiness.sandbox?.usageFallback : undefined) ?? defaults.agent;
   const agent = choiceFor(wantedAgent).available ? wantedAgent : AGENTS.find((a) => choiceFor(a).available) ?? wantedAgent;
   const model = (agentSelection?.agent === agent ? agentSelection.model : undefined)
-    ?? storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
+    ?? fleetModelForAgent(workspace?.settings, agent);
   const agentOk = choiceFor(agent);
   const readinessKnown = !readiness.loading && (readiness.sandbox !== null || !workspaceId);
 

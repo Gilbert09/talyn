@@ -82,6 +82,7 @@ import { archiveRestoreNote, archiveTooLargeMessage, recoveryWorkNote } from './
 import { talynMcpServerFor, unclaimedTalynMcpServer } from './talynMcp.js';
 import { claimWarmBox, noteWarmStartReady, type WarmClaim } from './warmPool.js';
 import { meterWorkbenchAwake, meterWorkbenchBoxGone } from './usageMeter.js';
+import { captureWorkbenchFailed } from './failureAnalytics.js';
 import { isMaintenanceClaimHeld, withMaintenanceClaim } from './maintenanceClaim.js';
 import {
   claimArchive,
@@ -363,6 +364,16 @@ async function failProvision(workbenchId: string, sandboxId: string | null, rawM
     return;
   }
   recordWorkbenchEvent(row, 'provision_failed', message, false);
+  captureWorkbenchFailed({
+    workspaceId: row.workspaceId,
+    workbenchId: row.id,
+    reason: message === SANDBOX_LOST_FAILED_MESSAGE ? 'sandbox_lost' : 'provision_failed',
+    agent: row.agent,
+    requestedModel: row.model,
+    runtime: row.runtime,
+    kind: row.kind,
+    message,
+  });
   await emitWorkbenchUpdated(await publicWorkbench(row));
   await failQueued(row.id, message);
 }

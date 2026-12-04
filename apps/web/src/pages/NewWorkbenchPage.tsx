@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Globe2, Loader2 } from 'lucide-react';
 import {
-  defaultFleetModelForAgent,
-  storedFleetModelForAgent,
+  fleetModelForAgent,
   type WorkbenchAgent,
   type WorkbenchEffort,
 } from '@talyn/shared';
@@ -107,7 +106,7 @@ export function NewWorkbenchPage() {
   const wantedAgent = agentSelection?.agent ?? readiness.sandbox?.usageFallback ?? defaults.agent;
   const agent = choiceFor(wantedAgent).available ? wantedAgent : AGENTS.find((a) => choiceFor(a).available) ?? wantedAgent;
   const model = (agentSelection?.agent === agent ? agentSelection.model : undefined)
-    ?? storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
+    ?? fleetModelForAgent(workspace?.settings, agent);
   const agentOk = choiceFor(agent);
   const readinessKnown = !readiness.loading && (readiness.sandbox !== null || !workspaceId);
 

@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Globe2, Loader2 } from 'lucide-react';
 import {
-  defaultFleetModelForAgent,
-  storedFleetModelForAgent,
+  fleetModelForAgent,
   type SpaceSessionRow,
   type SpaceTaskRow,
   type WorkbenchAgent,
@@ -181,7 +180,7 @@ function SpaceComposer({ active }: { active: SpaceRef }) {
   const wantedAgent = agentSelection?.agent ?? readiness.sandbox?.usageFallback ?? defaults.agent;
   const agent = choiceFor(wantedAgent).available ? wantedAgent : AGENTS.find((a) => choiceFor(a).available) ?? wantedAgent;
   const model = (agentSelection?.agent === agent ? agentSelection.model : undefined)
-    ?? storedFleetModelForAgent(homeWorkspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
+    ?? fleetModelForAgent(homeWorkspace?.settings, agent);
   const agentOk = choiceFor(agent);
   const sandbox = runtimeChoice(readiness).sandbox;
   const focus = () => textareaRef.current?.focus();

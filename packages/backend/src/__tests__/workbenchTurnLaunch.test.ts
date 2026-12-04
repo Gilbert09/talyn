@@ -26,6 +26,7 @@ const { addFleetAccount, setFleetAccountUsage, getFleetAccount } = await import(
 const { encryptString } = await import('../services/tokenCrypto.js');
 const { setWorkbenchFleetClientForTests } = await import('../services/workbenches/sandboxRuntime.js');
 const store = await import('../services/workbenches/store.js');
+const failureAnalytics = await import('../services/workbenches/failureAnalytics.js');
 const emit = await import('../services/workbenches/emit.js');
 const { durablePaths } = await import('../services/workbenches/durableExec.js');
 const { TURN_OWNER, resetWorkbenchDrainForTests } = await import('../services/workbenches/ownership.js');
@@ -477,6 +478,7 @@ describe('workbench turn launch', () => {
   });
 
   it('settles with a clear error once every attempt failed to launch', async () => {
+    const failed = vi.spyOn(failureAnalytics, 'captureWorkbenchFailed');
     const launchErrors: string[] = [];
     fleet.launchHandler = (log) => {
       launchErrors.push(log);
@@ -494,6 +496,10 @@ describe('workbench turn launch', () => {
       expect.objectContaining({ is_error: true, result: expect.stringContaining(LAUNCH_FAILED_MESSAGE) }),
     ]);
     expectNoTransientStop('error');
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'chat', reason: 'launch_failed', turn: 1, message: expect.stringContaining(LAUNCH_FAILED_MESSAGE),
+    }));
     // Settled for good: nothing to adopt, nothing launched again.
     expect(await sweepOrphanedTurns()).toBe(0);
     expect(fleet.launches).toHaveLength(MAX_TURN_ATTEMPTS);

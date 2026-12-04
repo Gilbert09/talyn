@@ -1,9 +1,14 @@
 import { eq, sql } from 'drizzle-orm';
-import { fleetProviderForModel, type FleetAgent } from '@talyn/shared';
+import { fleetProviderForModel, resolveFleetModel, type FleetAgent } from '@talyn/shared';
 import { getPoolDbClient } from '../../db/client.js';
 import { workbenches } from '../../db/schema.js';
 import { WorkbenchError } from './errors.js';
 import type { WorkbenchRow } from './store.js';
+
+/** A model from a request: trimmed, and a retired id replaced, so no row or message keeps a withdrawn id. */
+export function requestedModel(model: unknown): string | null {
+  return typeof model === 'string' && model.trim() ? resolveFleetModel(model.trim()) : null;
+}
 
 export function validateAgentModel(agent: string, model: unknown): void {
   if (typeof model !== 'string' || !model.trim()) return;
