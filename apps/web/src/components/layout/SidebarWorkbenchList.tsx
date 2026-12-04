@@ -18,7 +18,7 @@ import { formatKeys } from '../../lib/shortcuts';
 import { usePullRequestStore } from '../../stores/pullRequests';
 import { isPrOnlyUnseen, useWorkbenchStore } from '../../stores/workbenches';
 import { useNavigationStore } from '../../stores/navigation';
-import { SessionStateIcon } from '../workbench/WorkbenchBadges';
+import { PrPill, SessionStateIcon } from '../workbench/WorkbenchBadges';
 import { WorkbenchHoverCard } from '../workbench/SessionHoverCard';
 import { ThreadTag } from '../threads/ThreadChip';
 import { SlackSessionMark } from '../workbench/SlackThreadChip';
@@ -195,12 +195,14 @@ export function WorkbenchRow({
   shortcut,
   onSelect,
   trailing,
+  variant = 'session',
 }: {
   workbench: Workbench;
   selected: boolean;
   shortcut: number | null;
   onSelect: () => void;
   trailing?: ReactNode;
+  variant?: 'session' | 'thread-child';
 }) {
   const chats = useWorkbenchStore((s) => s.chats[workbench.id]);
   const unread = useWorkbenchStore((s) => s.unread);
@@ -272,39 +274,57 @@ export function WorkbenchRow({
                 onSelect();
               }
             }}
-            data-attr="sidebar-workbench-row"
+            data-attr={variant === 'thread-child' ? 'sidebar-thread-child' : 'sidebar-workbench-row'}
             aria-current={selected ? 'page' : undefined}
             {...sessionDragProps(workbench.id, splitOn)}
             className={cn(
-              'flex w-full items-center gap-2 rounded-md px-3 py-1 text-left text-[13px] transition-colors',
-              selected ? 'bg-secondary text-foreground' : 'text-foreground/90 hover:bg-accent/60'
+              variant === 'thread-child'
+                ? 'app-region-no-drag flex w-full items-center gap-1.5 rounded-md py-0.5 pl-8 pr-3 text-left text-xs transition-colors'
+                : 'flex w-full items-center gap-2 rounded-md px-3 py-1 text-left text-[13px] transition-colors',
+              selected ? 'bg-secondary text-foreground' : variant === 'thread-child' ? 'text-muted-foreground hover:bg-accent/60 hover:text-foreground' : 'text-foreground/90 hover:bg-accent/60'
             )}
           >
-            <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-              <SessionStateIcon state={state} />
-            </span>
-            <span
-              className={cn(
-                'min-w-[5rem] flex-1 truncate',
-                isUnread ? 'font-semibold' : 'font-normal',
-                done && !selected && 'opacity-60'
-              )}
-            >
-              {workbenchDisplayName(workbench)}
-            </span>
-            {diff && !done && (
-              // All or nothing: when the counts do not fit, they wrap to a hidden second line.
-              <span className="flex h-4 min-w-0 shrink flex-wrap justify-end overflow-hidden font-mono text-[11px] leading-4 tabular-nums">
-                <span className="w-0" aria-hidden />
-                <span className="whitespace-nowrap">
-                  <span className="text-success">+{compactCount(diff.added)}</span>{' '}
-                  <span className="text-destructive">−{compactCount(diff.removed)}</span>
+            {variant === 'thread-child' ? (
+              <>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="text-foreground/80">{workbench.repoFullName.split('/').pop() || workbench.repoFullName}</span>
+                  <span aria-hidden> · </span>
+                  <span className="font-mono">{workbench.branch || workbenchDisplayName(workbench)}</span>
                 </span>
-              </span>
+                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                  <SessionStateIcon state={state} />
+                </span>
+                {pullRequest && <PrPill number={pullRequest.number} state={pullRequest.state} draft={pullRequest.summary.draft} />}
+              </>
+            ) : (
+              <>
+                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                  <SessionStateIcon state={state} />
+                </span>
+                <span
+                  className={cn(
+                    'min-w-[5rem] flex-1 truncate',
+                    isUnread ? 'font-semibold' : 'font-normal',
+                    done && !selected && 'opacity-60'
+                  )}
+                >
+                  {workbenchDisplayName(workbench)}
+                </span>
+                {diff && !done && (
+                  // All or nothing: when the counts do not fit, they wrap to a hidden second line.
+                  <span className="flex h-4 min-w-0 shrink flex-wrap justify-end overflow-hidden font-mono text-[11px] leading-4 tabular-nums">
+                    <span className="w-0" aria-hidden />
+                    <span className="whitespace-nowrap">
+                      <span className="text-success">+{compactCount(diff.added)}</span>{' '}
+                      <span className="text-destructive">−{compactCount(diff.removed)}</span>
+                    </span>
+                  </span>
+                )}
+                <ThreadTag threadId={workbench.threadId} />
+                <SlackSessionMark source={slackSourceOf(workbench)} />
+                {showBackgroundMark && <span aria-label={backgroundTitle}><Timer className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', runningJob && 'text-emerald-500')} aria-hidden /></span>}
+              </>
             )}
-            <ThreadTag threadId={workbench.threadId} />
-            <SlackSessionMark source={slackSourceOf(workbench)} />
-            {showBackgroundMark && <span aria-label={backgroundTitle}><Timer className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', runningJob && 'text-emerald-500')} aria-hidden /></span>}
             {trailing}
           </div>
         </ContextMenuTrigger>

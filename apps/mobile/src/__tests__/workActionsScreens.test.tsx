@@ -119,6 +119,23 @@ describe('session controls', () => {
     expect(screen.getByRole('button', { name: 'Archive' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Share link' })).toBeEnabled();
   });
+  it.each(['list', 'details'])('opens a child session menu from the thread %s', async (surface) => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockParams = { id: 'thread-one' };
+    await render(<WorkbenchDetailScreen kind="thread" />);
+    if (surface === 'details') {
+      await fireEvent.press(await screen.findByRole('header', { name: /^Planning work\./ }));
+    } else {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Related sessions (1)' }));
+    }
+    await fireEvent(await screen.findByRole(surface === 'details' ? 'button' : 'link', { name: /Current work/ }), 'longPress');
+    expect(screen.getByRole('header', { name: 'Current work' })).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: 'Archive' }));
+    await confirmLast(alert, 'Archive');
+    expect(mockActive.api.workbenches.archive).toHaveBeenCalledWith('session-one');
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
   it('opens the menu from a long press on a list row', async () => {
     await render(<WorkbenchListScreen kind="session" />);
     const row = await screen.findByRole('link', { name: /Current work/ });

@@ -4,10 +4,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { Features, Workbench, WorkbenchChat } from '@talyn/shared';
+import type { Features, SpaceSessionRow, Workbench, WorkbenchChat } from '@talyn/shared';
 import type { PRRow } from '../lib/api';
 import { AppSidebar } from '../components/layout/AppSidebar';
-import { SidebarThreadList } from '../components/layout/SidebarThreadList';
+import { SidebarThreadList, SidebarThreadSection } from '../components/layout/SidebarThreadList';
 import { useSpacesStore } from '../stores/spaces';
 import { useWorkspaceStore } from '../stores/workspace';
 import { useWorkbenchStore } from '../stores/workbenches';
@@ -212,6 +212,70 @@ describe('Thread menu', () => {
     if (toSpace) {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to space…' }));
       expect(useSpacesStore.getState().dialog).toEqual({ kind: 'move', target: 'session', id: 'plan', spaceId });
+    }
+  });
+});
+
+
+describe('Thread session menu', () => {
+  beforeAll(() => {
+    (globalThis as { DOMRect: unknown }).DOMRect = class {
+      constructor(public x = 0, public y = 0, public width = 0, public height = 0) {}
+      static fromRect(rect: DOMRectInit = {}) {
+        return new globalThis.DOMRect(rect.x, rect.y, rect.width, rect.height);
+      }
+      get left() { return this.x; }
+      get top() { return this.y; }
+      get right() { return this.x + this.width; }
+      get bottom() { return this.y + this.height; }
+    };
+  });
+
+  it.each([
+    ['Copy branch name', 'tom/child'],
+    ['Copy session ID', 'child'],
+  ])('copies the child %s', async (label, value) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    render(<SidebarThreadList workbenches={[thread('parent'), wb('child', { threadId: 'parent' })]} />);
+    fireEvent.contextMenu(screen.getByText('tom/child'));
+    expect(useNavigationStore.getState().route).toEqual({ view: 'home' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: label }));
+    expect(writeText).toHaveBeenCalledWith(value);
+  });
+
+  it.each([
+    ['Rename…', 'Rename session', 'dialog'],
+    ['Archive…', 'Archive child?', 'alertdialog'],
+  ])('opens %s for the child', async (label, title, role) => {
+    render(<SidebarThreadList workbenches={[thread('parent'), wb('child', { threadId: 'parent' })]} />);
+    fireEvent.contextMenu(screen.getByText('tom/child'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: label }));
+    expect(await screen.findByRole(role)).toHaveTextContent(title);
+  });
+
+  it.each([false, true])('shows split view when enabled: %s', async (splitView) => {
+    useWorkspaceStore.setState({ features: { workbenches: true, splitView } as Features });
+    render(<SidebarThreadList workbenches={[thread('parent'), wb('child', { threadId: 'parent' })]} />);
+    fireEvent.contextMenu(screen.getByText('tom/child'));
+    const open = await screen.findByRole('menuitem', { name: 'Open' });
+    expect(screen.queryByRole('menuitem', { name: 'Open in split view' }) !== null).toBe(splitView);
+    fireEvent.click(open);
+    expect(useNavigationStore.getState().route).toEqual({ view: 'workbench', id: 'child' });
+  });
+
+  it.each([true, false])('keeps space moves restricted to the owner: %s', async (owner) => {
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws1', workspaces: [], features: { workbenches: true, spaces: true } as Features });
+    const row = { ...wb('child', { threadId: 'parent', spaceId: 's1', workspaceId: owner ? 'ws1' : 'other' }), running: false } as unknown as SpaceSessionRow;
+    render(<SidebarThreadSection entries={[{ thread: { id: 'parent', workbench: thread('parent') }, children: [{ id: row.id, workbench: null, row }] }]} onOpen={() => {}} spaceId="s1" />);
+    fireEvent.contextMenu(screen.getByText('tom/child'));
+    expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Move to space…' }) !== null).toBe(owner);
+    expect(screen.queryByRole('menuitem', { name: 'Move to Personal' }) !== null).toBe(owner);
+    expect(screen.queryByRole('menuitem', { name: 'Archive…' })).not.toBeInTheDocument();
+    if (owner) {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to space…' }));
+      expect(useSpacesStore.getState().dialog).toEqual({ kind: 'move', target: 'session', id: 'child', spaceId: 's1' });
     }
   });
 });
