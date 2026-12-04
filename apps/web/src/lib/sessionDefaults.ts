@@ -31,7 +31,7 @@ export const DEFAULT_SESSION_DEFAULTS: SessionDefaults = {
   notifyOnFinish: true,
 };
 
-const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex'];
+const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
 
 function storage(): Storage | null {
   try {

@@ -16,15 +16,17 @@ jest.mock('../renderer/stores/toast', () => ({
 const setWorkspaces = jest.fn();
 const setSidebarOrder = jest.fn();
 let workspaces: Workspace[] = [];
+let features: Record<string, boolean> = {};
 jest.mock('../renderer/stores/workspace', () => ({
   useWorkspaceStore: (selector: (s: unknown) => unknown) =>
-    selector({ workspaces, currentWorkspaceId: 'ws1', setWorkspaces, sidebarOrder: 'active_first', setSidebarOrder }),
+    selector({ workspaces, currentWorkspaceId: 'ws1', setWorkspaces, sidebarOrder: 'active_first', setSidebarOrder, features }),
 }));
 
 const field = () => screen.getByLabelText('Branch prefix') as HTMLInputElement;
 
 beforeEach(() => {
   workspaces = [{ id: 'ws1', name: 'WS', settings: {} } as unknown as Workspace];
+  features = {};
   mockUpdate.mockResolvedValue({});
 });
 
@@ -46,6 +48,33 @@ describe('SessionsSettings', () => {
     expect(select.value).toBe('active_first');
     fireEvent.change(select, { target: { value: 'repository' } });
     expect(setSidebarOrder).toHaveBeenCalledWith('repository');
+  });
+});
+
+describe('SessionsSettings default agent', () => {
+  const options = () => Array.from((screen.getByLabelText('Default agent') as HTMLSelectElement).options).map((o) => o.value);
+
+  it.each([
+    ['off', {}, ['claude', 'codex']],
+    ['on', { antigravity: true }, ['claude', 'codex', 'antigravity']],
+  ])('with the Antigravity flag %s, lists %#', (_name, flags, expected) => {
+    features = flags;
+    render(<SessionsSettings />);
+    expect(options()).toEqual(expected);
+  });
+
+  it('saves Antigravity as the default agent', () => {
+    features = { antigravity: true };
+    render(<SessionsSettings />);
+    fireEvent.change(screen.getByLabelText('Default agent'), { target: { value: 'antigravity' } });
+    expect(JSON.parse(window.localStorage.getItem(SESSION_DEFAULTS_KEY) ?? '{}')).toMatchObject({ agent: 'antigravity' });
+    expect((screen.getByLabelText('Default agent') as HTMLSelectElement).value).toBe('antigravity');
+  });
+
+  it('keeps a stored Antigravity default visible when the flag is off', () => {
+    window.localStorage.setItem(SESSION_DEFAULTS_KEY, JSON.stringify({ agent: 'antigravity' }));
+    render(<SessionsSettings />);
+    expect((screen.getByLabelText('Default agent') as HTMLSelectElement).value).toBe('antigravity');
   });
 });
 
