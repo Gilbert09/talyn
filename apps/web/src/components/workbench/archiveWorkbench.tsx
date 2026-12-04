@@ -57,6 +57,7 @@ export function ArchiveWorkbenchDialog({
       title={`Archive ${workbenchDisplayName(workbench)}?`}
       description="The session moves to History. The branch, its chats and any PR stay, and you can restore it later."
       confirmLabel="Archive"
+      initialFocus="confirm"
       busy={busy}
       onConfirm={onConfirm}
       onCancel={onCancel}

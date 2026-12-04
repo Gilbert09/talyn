@@ -95,8 +95,8 @@ export function useSessionMenu({ onArchived, onThreadScreen = false }: { onArchi
       case 'archive': {
         const copy = archiveCopy(item);
         Alert.alert(copy.title, copy.message, [
-          { text: 'Cancel', style: 'cancel', isPreferred: true },
-          { text: 'Archive', style: 'destructive', onPress: () => void attempt(`Could not archive the ${noun}`, async () => {
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Archive', style: 'destructive', isPreferred: true, onPress: () => void attempt(`Could not archive the ${noun}`, async () => {
             await workflow.archiveWorkbench(item.id);
             trackEvent('session_archived', { workbench_id: item.id, kind: item.kind ?? 'session', runtime: item.runtime });
             onArchived?.(item);
