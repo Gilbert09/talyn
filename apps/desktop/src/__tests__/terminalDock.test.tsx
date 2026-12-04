@@ -187,14 +187,22 @@ describe('terminal dock', () => {
 });
 
 
-it('shows each preview port and label in the Run tab', async () => {
+it('shows preview ports and labels in the Run tab menu', async () => {
   useWorkspaceStore.setState({ features: { workbenches: true } as Features });
   useWorkbenchStore.setState({ terminalOpen: true, terminalTab: 'run' });
   await renderDock();
   expect(await screen.findByRole('button', { name: 'Open localhost:5173 (App)' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open localhost:8010' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Open localhost:8010' })).not.toBeInTheDocument();
+  const ports = screen.getByRole('button', { name: 'Choose a preview port (2 ports)' });
+  fireEvent.keyDown(ports, { key: 'Enter' });
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    expect.stringContaining('App:5173'),
+    expect.stringContaining('Port 8010:8010'),
+  ]);
+  fireEvent.keyDown(ports, { key: 'Escape' });
   fireEvent.click(screen.getByRole('tab', { name: 'Setup' }));
   expect(screen.queryByRole('button', { name: /Open localhost/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Choose a preview port/ })).not.toBeInTheDocument();
 });
 
 it.each(['flag-off', 'coder', 'off', 'local'])('hides preview chips for %s', async (mode) => {
