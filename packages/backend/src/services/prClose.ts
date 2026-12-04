@@ -13,9 +13,8 @@ import { prMonitorService } from './prMonitor.js';
  * work, so the rules are strict:
  * - The PR's GitHub author must be the connected user, or a Talyn session must
  *   have opened it.
- * - From a session token, the PR must be in the session's own repository, and
- *   it must not be the session's own PR. That PR is the work in progress, and
- *   the person closes it in the app.
+ * - From a session token, the PR must be in the session's own repository. The
+ *   session's own PR is allowed, so the person can ask the session to close it.
  * - A merged PR is refused. A closed PR is a no-op success, and Talyn posts no
  *   comment on it.
  * - The comment is posted only after every rule passes.
@@ -167,15 +166,9 @@ export async function closePullRequest(input: ClosePullRequestInput): Promise<Cl
   const fullName = `${owner}/${repo}`;
   const ref = `${fullName}#${number}`;
 
-  let session: { repoFullName: string; branch: string; pullRequestId: string | null } | null = null;
   if (input.sessionId) {
     const [wb] = await db
-      .select({
-        kind: workbenchesTable.kind,
-        repoFullName: workbenchesTable.repoFullName,
-        branch: workbenchesTable.branch,
-        pullRequestId: workbenchesTable.pullRequestId,
-      })
+      .select({ kind: workbenchesTable.kind, repoFullName: workbenchesTable.repoFullName })
       .from(workbenchesTable)
       .where(and(eq(workbenchesTable.id, input.sessionId), eq(workbenchesTable.workspaceId, workspaceId)))
       .limit(1);
@@ -194,16 +187,7 @@ export async function closePullRequest(input: ClosePullRequestInput): Promise<Cl
         'not_session_repository'
       );
     }
-    session = wb;
   }
-
-  const ownSessionPr = () =>
-    new PrCloseError(
-      `${ref} is this session's own pull request. Talyn does not close it from the session. Ask the person to close it in the app.`,
-      403,
-      'own_session_pull_request'
-    );
-  if (session && row && session.pullRequestId === row.id) throw ownSessionPr();
 
   let gh: Awaited<ReturnType<typeof githubService.getPullRequest>>;
   try {
@@ -213,11 +197,6 @@ export async function closePullRequest(input: ClosePullRequestInput): Promise<Cl
       throw new PrCloseError(`GitHub has no pull request ${ref} that you can see.`, 404, 'pr_not_found');
     }
     throw err;
-  }
-
-  if (session && gh.head?.ref === session.branch) {
-    const headRepo = gh.head.repo?.full_name;
-    if (!headRepo || headRepo.toLowerCase() === session.repoFullName.toLowerCase()) throw ownSessionPr();
   }
 
   const author = gh.user?.login ?? '';
