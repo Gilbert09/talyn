@@ -97,9 +97,10 @@ export type AccountAction = 'reconnect' | 'refresh' | 'up' | 'down' | 'rename' |
 /** The actions an account row offers, like web `FleetAccountRow`. An API key has no usage to refresh. */
 export function accountActions(account: Pick<FleetAccountView, 'kind' | 'needsReauth'>, index: number, count: number): AccountAction[] {
   const oauth = account.kind === 'claude_oauth' || account.kind === 'codex_oauth';
+  const antigravity = account.kind === 'antigravity_login';
   return [
-    ...(account.needsReauth && (oauth || account.kind === 'antigravity_login') ? ['reconnect' as const] : []),
-    ...(oauth ? ['refresh' as const] : []),
+    ...(account.needsReauth && (oauth || antigravity) ? ['reconnect' as const] : []),
+    ...(oauth || (antigravity && !account.needsReauth) ? ['refresh' as const] : []),
     ...(index > 0 ? ['up' as const] : []),
     ...(index < count - 1 ? ['down' as const] : []),
     'rename', 'remove',

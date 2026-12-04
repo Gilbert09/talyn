@@ -610,7 +610,7 @@ export async function updateFleetAccountCredential(
 ): Promise<void> {
   const rows = await getDbClient()
     .update(fleetAccounts)
-    .set({ credential, reauthRequiredAt: null, updatedAt: new Date() })
+    .set({ credential, reauthRequiredAt: null, updatedAt: new Date(), ...('stateEnc' in credential ? { usage: null } : {}) })
     .where(eq(fleetAccounts.id, accountId))
     .returning(TOUCHED_COLUMNS);
   await mirrorTouched(rows);
@@ -621,8 +621,9 @@ export async function updateFleetAccountCredential(
 
 export async function updateAntigravityLoginState(
   workspaceId: string, accountId: string, previous: StoredAntigravityLogin, next: StoredAntigravityLogin,
+  usage?: FleetAccountUsage,
 ): Promise<boolean> {
-  const rows = await getDbClient().update(fleetAccounts).set({ credential: next, updatedAt: new Date() })
+  const rows = await getDbClient().update(fleetAccounts).set({ credential: next, usage, updatedAt: new Date() })
     .where(and(eq(fleetAccounts.id, accountId), eq(fleetAccounts.workspaceId, workspaceId),
       eq(fleetAccounts.kind, 'antigravity_login'), isNull(fleetAccounts.reauthRequiredAt),
       sql`${fleetAccounts.credential} = ${JSON.stringify(previous)}::jsonb`))

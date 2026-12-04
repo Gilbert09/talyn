@@ -3,7 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { FleetAccountView, Workspace } from '@talyn/shared';
 import { ApiError } from '../renderer/lib/api';
-import { FleetAccountsList, formatResetAt, formatRetryAt } from '../renderer/components/settings/FleetAccountsList';
+import { FleetAccountRow, FleetAccountsList, formatResetAt, formatRetryAt } from '../renderer/components/settings/FleetAccountsList';
 import { FleetFullQuotaRow, FleetSwitchThresholdRow } from '../renderer/components/settings/sections/AgentsSettings';
 
 const list = jest.fn();
@@ -103,6 +103,24 @@ it('shows account status and API key usage text', () => {
   expect(screen.getByText(/Limit reached, can retry/)).toBeInTheDocument();
   expect(screen.getByText('Over 95%')).toBeInTheDocument();
   expect(screen.getByText(/No usage data for API keys/)).toBeInTheDocument();
+});
+
+it('refreshes Antigravity quota and shows the model group limits', async () => {
+  const usage = { fetchedAt: new Date().toISOString(), windows: [
+    { key: 'gemini:weekly', label: 'Gemini Models · Weekly', usedPercent: 75, resetsAt: null },
+    { key: 'gemini:5h', label: 'Gemini Models · 5-hour', usedPercent: 25, resetsAt: null },
+  ] };
+  const subscription = account('1', { agent: 'antigravity', kind: 'antigravity_login', label: 'Antigravity US' });
+  const row = (value: FleetAccountView) => <FleetAccountRow account={value} active switchAtPercent={95}
+    index={0} ids={['1']} workspaceId="ws1" onChanged={onChanged} />;
+  const view = render(row(subscription));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh Antigravity US usage' }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  expect(refreshUsage).toHaveBeenCalledWith('1');
+  view.rerender(row({ ...subscription, usage }));
+  expect(screen.getByText(/Gemini Models · Weekly 75%/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+  expect(screen.getByRole('progressbar', { name: 'Gemini Models · 5-hour usage' })).toHaveAttribute('aria-valuenow', '25');
 });
 
 it('shows a single kind label only when it differs from the account name', () => {

@@ -19,7 +19,7 @@ import { automaticDefaultCopy, integrationsLinkTitle } from '../integrations/pos
 import { ConnectAgentSheet, loadFleetAccounts } from './connect/ConnectAgentSheet';
 import { accountActions, agentAccounts, agentState, FLEET_AGENTS, movedOrder, type AccountAction } from './connect/model';
 import { accountBadge, accountKindLabel, accountUsageText, defaultFleetModel, defaultOptions, defaultPatch, defaultProviderLabel,
-  defaultValue, providerRows } from './model';
+  defaultValue, formatUsageWindow, providerRows } from './model';
 
 interface ConnectRequest { agent: FleetAgent; accountId?: string; add?: boolean }
 
@@ -68,7 +68,12 @@ export function AgentsScreen() {
         { text: 'Remove', style: 'destructive', onPress: () => { void run(account.id, 'Could not remove the account', () => cloudProviders.fleetAccounts.remove(account.id)); } },
       ]),
     };
-    menu.open({ title: account.label, message: accountKindLabel(account.kind),
+    const details = [accountKindLabel(account.kind)];
+    if (account.kind === 'antigravity_login' && account.usage && 'windows' in account.usage) {
+      const now = new Date();
+      details.push(...account.usage.windows.map((window) => formatUsageWindow(window, now)));
+    }
+    menu.open({ title: account.label, message: details.join('\n'),
       actions: accountActions(account, index, list.length).map((action): SheetAction => ({
         label: ACTION_LABEL[action], destructive: action === 'remove', onPress: perform[action],
         detail: action === 'up' || action === 'down' ? 'Talyn uses accounts in this order.' : undefined,
@@ -153,7 +158,7 @@ function FleetAccounts({ accounts, status, fleet, busy, offline, retry, onConnec
         const badge = accountBadge(account, accounts.switchAtPercent, new Date(now));
         const kind = accountKindLabel(account.kind);
         return <Row key={account.id} title={account.label} leading={<ToneDot tone={badge.tone} />}
-          subtitle={agent === 'antigravity' ? kind : `${account.label.toLowerCase() === kind.toLowerCase() ? '' : `${kind} · `}${accountUsageText(account, new Date(now))}`}
+          subtitle={account.kind === 'gemini_key' ? kind : `${account.label.toLowerCase() === kind.toLowerCase() ? '' : `${kind} · `}${accountUsageText(account, new Date(now))}`}
           trailing={active === account.id ? <Pill label="Active" /> : undefined} chevron disabled={busy === account.id}
           onPress={() => onAccount(account, list, index)}
           accessibilityLabel={`${account.label}, ${badge.label}${active === account.id ? ', active' : ''}`}>

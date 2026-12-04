@@ -89,5 +89,5 @@ If the CLI rejects its saved sign-in, Talyn stops the turn and shows **Reconnect
 Reconnect the account in Settings. Transient network errors do not require a new sign-in.
 
 If a sign-in expires, start it again. Talyn deletes the temporary sign-in box after completion, cancellation, or timeout.
-Antigravity has no usage bars. A quota error shows a reset time only when the CLI supplies it.
+A quota error shows a reset time when the CLI supplies one. Select **Refresh usage** in Settings to check your subscription limits.
 Quota patterns and the Gemini API key path still need live verification.

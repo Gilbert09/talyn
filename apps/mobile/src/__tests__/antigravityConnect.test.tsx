@@ -101,11 +101,26 @@ describe('Google Antigravity on mobile', () => {
     await render(<AgentsScreen />);
     expect(screen.getByText('Google Antigravity')).toBeTruthy();
     expect(screen.getByText('Subscription')).toBeTruthy();
-    expect(screen.getByText('Google Antigravity subscription')).toBeTruthy();
+    expect(screen.getByText(/Google Antigravity subscription/)).toBeTruthy();
     expect(screen.getByText('Key')).toBeTruthy();
     expect(screen.getByText('Gemini API key')).toBeTruthy();
     expect(screen.getByText('Reconnect needed')).toBeTruthy();
     expect(screen.getByText('Add another Google Antigravity account')).toBeTruthy();
+  });
+
+  it('shows subscription quota and offers a refresh in the account menu', async () => {
+    mockAccounts.accounts = [{
+      ...account('Subscription', 'antigravity_login'),
+      usage: { fetchedAt: new Date().toISOString(), windows: [
+        { key: 'gemini:weekly', label: 'Gemini Models · Weekly', usedPercent: 75, resetsAt: null },
+        { key: 'gemini:5h', label: 'Gemini Models · 5-hour', usedPercent: 25, resetsAt: null },
+      ] },
+    }];
+    await render(<AgentsScreen />);
+    expect(screen.getByText(/Gemini Models · Weekly 75%/)).toBeTruthy();
+    await act(async () => { fireEvent.press(screen.getByLabelText('Subscription, Connected')); });
+    expect(screen.getByText('Refresh usage')).toBeTruthy();
+    expect(screen.getByText(/Gemini Models · 5-hour 25%/)).toBeTruthy();
   });
 
   it('shows both methods in the add flow', async () => {

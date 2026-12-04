@@ -657,6 +657,10 @@ Each file is limited to 64 KiB. YAS writes files with mode 600 and parent direct
 Talyn reads the files through `/file`, compares their hash, and encrypts changed state.
 Talyn never parses the file contents or refreshes the token.
 
+Select **Refresh usage** to run `agy -p /usage --output-format json` in a temporary Google sandbox.
+Talyn restores the selected account's encrypted login state and saves the reported quota for each model group.
+Settings and `talyn_list_accounts` read the saved quota. Antigravity still routes accounts based on limits reported during turns.
+
 Sign-in uses a temporary Google box and the existing framed `/pty` API.
 The client opens the printed URL and returns the pasted code. No mobile redirect is required.
 `POST /cloud-providers/selfhosted/antigravity/start` returns `{ loginId, url }`.
@@ -669,7 +673,7 @@ Subscription traffic uses CONNECT to `cloudcode-pa.googleapis.com`, `daily-cloud
 The API key path adds `generativelanguage.googleapis.com` through the host proxy.
 Do not add an updater route. Existing open internet mode is unchanged.
 
-Live verification remains necessary for quota wording, available models, and Gemini API key routing.
+Live verification remains necessary for quota error wording, available models, and Gemini API key routing.
 The model catalog has Gemini 4 Hydrogen, Neon and Carbon. Hydrogen accepts the efforts low to xhigh. Neon and Carbon accept only xhigh.
 `agy` takes the effort as part of the model id (`gemini-4-hydrogen-medium`) and refuses `--effort`.
 The composer effort picker sets the effort, and `antigravityCliModel` adds it to the id. `max` runs at `xhigh`.

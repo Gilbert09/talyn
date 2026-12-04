@@ -8,18 +8,23 @@ import {
   type StoredClaudeOAuth,
   type StoredCodexOAuth,
 } from './accounts.js';
+import { refreshAntigravityUsage } from './antigravityUsage.js';
 import { resolveClaudeAccessToken } from './claudeOauth.js';
 import { resolveCodexAccessToken } from './codexOauth.js';
 import { claudeStore } from './credentials.js';
 import { fetchClaudeUsage, fetchCodexUsage, refreshOnce, usageIsStale } from './usage.js';
 
-/** Refresh one OAuth account. A contended lock leaves its current snapshot in place. */
+/** Refresh one subscription. A contended lock leaves its current snapshot in place. */
 export async function refreshFleetAccountUsage(
   account: FleetAccount,
   maxAgeMs = 60_000,
   force = false,
 ): Promise<FleetAccountUsage | null> {
-  if (account.kind !== 'claude_oauth' && account.kind !== 'codex_oauth') return account.usage;
+  // Antigravity needs a sandbox. Only an explicit refresh starts one.
+  const antigravity = account.kind === 'antigravity_login';
+  const canRefresh = antigravity ? force && !account.reauthRequiredAt
+    : account.kind === 'claude_oauth' || account.kind === 'codex_oauth';
+  if (!canRefresh) return account.usage;
   if (!force && !usageIsStale(account.usage, maxAgeMs)) return account.usage;
 
   // `refreshOnce` shares this promise with every caller, so it must not run in
@@ -32,6 +37,9 @@ export async function refreshFleetAccountUsage(
       const current = await getFleetAccountWithCredential(account.id);
       if (!current) return null;
       if (!force && !usageIsStale(current.usage, maxAgeMs)) return current.usage;
+      if (current.kind === 'antigravity_login') {
+        return current.reauthRequiredAt ? current.usage : refreshAntigravityUsage(current);
+      }
       const fetchedAt = new Date().toISOString();
       let result;
       try {
@@ -61,7 +69,7 @@ export async function refreshFleetAccountUsage(
         : { fetchedAt, error: result.error };
       await setFleetAccountUsage(current.id, usage);
       return usage;
-    }, { maxHoldMs: 15_000 });
+    }, { maxHoldMs: antigravity ? 180_000 : 15_000 });
     return outcome.acquired ? (outcome.result ?? null) : account.usage;
   }));
 }

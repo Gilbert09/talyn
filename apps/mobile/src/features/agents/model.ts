@@ -45,6 +45,10 @@ export function accountKindLabel(kind: FleetAccountView['kind']): string {
 
 type UsageWindow = Extract<NonNullable<FleetAccountView['usage']>, { windows: unknown }>['windows'][number];
 
+export function formatUsageWindow(window: UsageWindow, now: Date): string {
+  return `${window.label} ${window.usedPercent}%${window.resetsAt ? ` · ${formatTimeAt(window.resetsAt, 'resets', now)}` : ''}`;
+}
+
 /** The window web summarises: the weekly all-models one, else a plain weekly one, else the fullest. */
 export function summaryWindow(windows: readonly UsageWindow[]): UsageWindow | null {
   return windows.find((window) => window.key === 'weekly_all')
@@ -60,7 +64,7 @@ export function accountUsageText(account: Pick<FleetAccountView, 'kind' | 'usage
   if ('error' in usage) return `Usage unavailable: ${usage.error}`;
   const window = summaryWindow(usage.windows);
   if (!window) return 'Usage not checked yet';
-  return `${window.label} ${window.usedPercent}%${window.resetsAt ? ` · ${formatTimeAt(window.resetsAt, 'resets', now)}` : ''}`;
+  return formatUsageWindow(window, now);
 }
 
 export interface ProviderRow { type: string; name: string; detail: string; tone: Tone; agents: string[] }

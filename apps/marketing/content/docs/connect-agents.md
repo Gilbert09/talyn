@@ -84,4 +84,5 @@ Talyn stores the CLI's login encrypted and never uses it itself.
 Only the official CLI reads and refreshes the login. Talyn does not send subscription requests through a model proxy.
 The saved login is restored only for the workspace and account that connected it.
 
-Usage bars are not available for Antigravity. Talyn shows a reset time only when the CLI supplies one.
+Select **Refresh usage** on an Antigravity subscription account. On mobile, open the account menu to find this action.
+Talyn shows the percentage used and the reset time for each limit that the CLI reports.
