@@ -97,6 +97,8 @@ export type MoveResult =
 
 export interface MoveOptions {
   agent?: FleetAgent;
+  /** Keep this chat's queue on hold until its agent switch is complete. */
+  deferQueuedChatId?: string;
   /** The chat whose turn asked for the move. It is running, and is not a reason to refuse. */
   ownerChatId?: string;
   /** Called with true once the claim is held, or false when the move will not happen. */
@@ -1187,7 +1189,7 @@ async function afterCommit(
       if (text) await note(current, 'sandbox_moved', text, manifest?.skipped.length ? { skippedFiles: manifest.skipped } : {});
     });
   }
-  await bestEffort(committed, 'starting queued messages', () => startQueued(committed.id, opts.ownerChatId));
+  await bestEffort(committed, 'starting queued messages', () => startQueued(committed.id, opts.ownerChatId ?? opts.deferQueuedChatId));
 }
 
 async function handleFailure(f: {
@@ -1224,7 +1226,7 @@ async function handleFailure(f: {
   if (err instanceof MoveBusy) {
     const released = await releaseMove(row.id, from, targetId, f.previousMessage).catch(() => null);
     if (released) await emitWorkbenchUpdated(await publicWorkbench(released)).catch(() => undefined);
-    await startQueued(row.id, f.opts.ownerChatId).catch(() => undefined);
+    await startQueued(row.id, f.opts.ownerChatId ?? f.opts.deferQueuedChatId).catch(() => undefined);
     return { moved: false, reason: 'busy' };
   }
 
@@ -1265,7 +1267,7 @@ async function handleFailure(f: {
     const { scheduleArchive } = await import('./lifecycle.js');
     scheduleArchive(row.id);
   } else {
-    await startQueued(row.id, f.opts.ownerChatId).catch(() => undefined);
+    await startQueued(row.id, f.opts.ownerChatId ?? f.opts.deferQueuedChatId).catch(() => undefined);
   }
   return { moved: false, reason: blocked ? 'blocked' : 'failed', message };
 }

@@ -435,9 +435,9 @@ export async function createWorkbenchSandbox(
   const agents: ('claude' | 'codex' | 'antigravity')[] = google
     ? [agent]
     : (['claude', 'codex'] as const).filter((vendor) => credentials[vendor]?.token);
-  const provider = google
+  const provider = google || opts.agent !== undefined
     ? providerForAgent(agent)
-    : providerForAgent(credentials[row.agent === 'codex' ? 'codex' : 'claude']?.token ? row.agent : agents[0]);
+    : providerForAgent(credentials[agent === 'codex' ? 'codex' : 'claude']?.token ? agent : agents[0]);
   // Best effort: without it the box boots the base image and the clone script
   // clones as it always did. A thread has no repository.
   const repositoryId = row.repositoryId;
@@ -453,9 +453,7 @@ export async function createWorkbenchSandbox(
     id: sandboxId,
     workspaceId: row.workspaceId,
     provider,
-    model: google
-      ? (agent === row.agent && row.model ? row.model : defaultFleetModelForAgent(agent))
-      : row.model ?? (provider === 'openai' ? 'Codex' : 'Claude'),
+    model: agent === row.agent && row.model ? row.model : defaultFleetModelForAgent(agent),
     creds: google ? resolved.creds : { claudeToken: credentials.claude?.token, openaiKey: credentials.codex?.token },
     githubToken: resolved.githubToken,
     mcpServerIds: null,
