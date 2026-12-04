@@ -196,14 +196,29 @@ export function parseCodexUsage(body: unknown, now: number = Date.now()): UsageW
   return windows.length > 0 ? windows : null;
 }
 
-export function parseAntigravityUsage(stdout: string): UsageWindow[] | null {
-  let report: unknown;
-  try {
-    report = JSON.parse(stdout);
-  } catch {
-    return null;
+/**
+ * The JSON report that `agy -p ... --output-format json` prints. Other lines
+ * can come before it (a fleet without quiet exec mixes stderr into the output),
+ * so look for the last line that is a JSON object.
+ */
+export function antigravityReport(output: string): Record<string, unknown> | null {
+  const candidates = [output, ...output.split('\n').reverse()];
+  for (const text of candidates) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // Not the report line.
+    }
   }
-  if (!isRecord(report) || report.status !== 'SUCCESS' || !isRecord(report.command)) return null;
+  return null;
+}
+
+export function parseAntigravityUsage(stdout: string): UsageWindow[] | null {
+  const report = antigravityReport(stdout);
+  if (!report || report.status !== 'SUCCESS' || !isRecord(report.command)) return null;
   const { name, data } = report.command;
   if (name !== 'usage' || !isRecord(data) || !Array.isArray(data.groups)) return null;
 

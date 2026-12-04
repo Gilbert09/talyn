@@ -8,7 +8,8 @@ import { workspaces } from '../../db/schema.js';
 import { cloudProviderReadRoutes, cloudProviderRoutes } from '../../routes/cloudProviders.js';
 import { addFleetAccount, getFleetAccountWithCredential, listFleetAccounts, setFleetAccountUsage, updateFleetAccountCredential } from '../../services/selfHosted/accounts.js';
 import { patchSelfHostedConfig, readSelfHostedConfig } from '../../services/selfHosted/credentials.js';
-import { FleetClient } from '../../services/selfHosted/client.js';
+import { ANTIGRAVITY_USAGE_COMMAND } from '../../services/selfHosted/antigravityUsage.js';
+import { FleetClient, type FleetExecOutcome } from '../../services/selfHosted/client.js';
 import { registerCloudProvider } from '../../services/cloudProviders/registry.js';
 import { selfHostedProvider } from '../../services/cloudProviders/selfhosted/provider.js';
 import { decryptString, encryptString } from '../../services/tokenCrypto.js';
@@ -121,7 +122,7 @@ describe('fleet accounts API', () => {
     expect(vendor).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['report', 'malformed', 'reconnected'] as const)('checks Antigravity usage on demand: %s', async (scenario) => {
+  it.each(['report', 'malformed', 'reconnected', 'events', 'signedOut', 'waitingForLogin', 'timeout', 'cliError'] as const)('checks Antigravity usage on demand: %s', async (scenario) => {
     vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
     vi.stubEnv('FLEET_PINNED_ENDPOINT', 'https://fleet.test');
     vi.stubEnv('FLEET_GATEWAY_TOKEN', 'fleet-test-token');
@@ -148,9 +149,28 @@ describe('fleet accounts API', () => {
       ] },
     ] } } };
     const replacement = { stateEnc: encryptString('new login') };
+    const failure = (error: string) => JSON.stringify({ conversation_id: '', status: 'ERROR', response: '', error, finished_reason: 'error' });
+    const outcomes: Record<typeof scenario, FleetExecOutcome> = {
+      report: { kind: 'quiet', result: { stdout: JSON.stringify(report), stderr: '', exitCode: 0 } },
+      malformed: { kind: 'quiet', result: { stdout: 'unknown output', stderr: '', exitCode: 0 } },
+      reconnected: { kind: 'quiet', result: { stdout: JSON.stringify(report), stderr: '', exitCode: 0 } },
+      events: { kind: 'events', frame: { cursor: 3, terminal: true, events: [
+        { seq: 1, at: reset, event: { type: 'exec_output', raw: { data: 'Checking quota…' } } },
+        { seq: 2, at: reset, event: { type: 'exec_output', raw: { data: JSON.stringify(report) } } },
+        { seq: 3, at: reset, event: { type: 'exec_exit', raw: { exitCode: 0 } } },
+      ] } },
+      signedOut: { kind: 'quiet', result: {
+        stdout: failure('authentication failed or timed out'),
+        stderr: "Error: authentication required. Run 'agy' to log in, then retry.", exitCode: 1 } },
+      waitingForLogin: { kind: 'quiet', result: {
+        stdout: '', stderr: 'Open https://accounts.google.com/o/oauth2/auth?state=x\nWaiting for authentication (timeout 60s)', exitCode: -1, timedOut: true } },
+      timeout: { kind: 'quiet', result: { stdout: '', stderr: '', exitCode: -1, timedOut: true } },
+      cliError: { kind: 'quiet', result: { stdout: failure('quota service unavailable'), stderr: '', exitCode: 1 } },
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const check = vi.spyOn(FleetClient.prototype, 'quietExec').mockImplementation(async () => {
       if (scenario === 'reconnected') await updateFleetAccountCredential(account.id, replacement, { wakeResumes: false });
-      return { kind: 'quiet', result: { stdout: scenario === 'malformed' ? 'unknown output' : JSON.stringify(report), stderr: '', exitCode: 0 } };
+      return outcomes[scenario];
     });
 
     await api(`/selfhosted/accounts?workspaceId=${WS}`);
@@ -159,18 +179,29 @@ describe('fleet accounts API', () => {
     expect(response.status).toBe(200);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WS, provider: 'google', googleState }));
     const box = create.mock.calls[0][0].id;
-    expect(check).toHaveBeenCalledWith(box, expect.objectContaining({ cmd: ['agy', '-p', '/usage', '--output-format', 'json', '--print-timeout', '15s'] }));
+    expect(ANTIGRAVITY_USAGE_COMMAND).toEqual(['agy', '-p', '/usage', '--output-format', 'json', '--print-timeout', '45s']);
+    expect(check).toHaveBeenCalledWith(box, expect.objectContaining({ cmd: ANTIGRAVITY_USAGE_COMMAND, timeoutMs: 60_000 }));
     expect(remove).toHaveBeenCalledWith(box);
+    const windows = [
+      { key: 'Gemini Models:five', label: 'Gemini Models · 5-hour', usedPercent: 12.5, resetsAt: '2026-12-05T05:30:00.000Z' },
+      { key: 'Gemini Models:week', label: 'Gemini Models · Weekly', usedPercent: 100, resetsAt: null },
+      { key: 'Claude and GPT models:week', label: 'Claude and GPT models · Weekly', usedPercent: 0, resetsAt: null },
+    ];
+    const failed = (error: string) => ({ fetchedAt: expect.any(String), error });
     const snapshots = {
-      report: { fetchedAt: expect.any(String), windows: [
-        { key: 'Gemini Models:five', label: 'Gemini Models · 5-hour', usedPercent: 12.5, resetsAt: '2026-12-05T05:30:00.000Z' },
-        { key: 'Gemini Models:week', label: 'Gemini Models · Weekly', usedPercent: 100, resetsAt: null },
-        { key: 'Claude and GPT models:week', label: 'Claude and GPT models · Weekly', usedPercent: 0, resetsAt: null },
-      ] },
-      malformed: { fetchedAt: expect.any(String), error: 'Antigravity did not report quota' },
+      report: { fetchedAt: expect.any(String), windows },
+      malformed: failed('Antigravity did not report quota'),
       reconnected: null,
+      events: { fetchedAt: expect.any(String), windows },
+      signedOut: failed('Antigravity sign-in expired. Reconnect this account'),
+      waitingForLogin: failed('Antigravity sign-in expired. Reconnect this account'),
+      timeout: failed('Antigravity took too long to report usage'),
+      cliError: failed('Could not check Antigravity usage'),
     };
     expect(await response.json()).toMatchObject({ data: snapshots[scenario] });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged.includes('[antigravity-usage] no quota')).toBe(!['report', 'reconnected', 'events'].includes(scenario));
+    expect(logged).not.toContain('accounts.google.com');
     const payload = await (await api(`/selfhosted/accounts?workspaceId=${WS}`)).json() as { data: FleetAccountsResponse };
     expect(payload.data.accounts[0]).toMatchObject({ usage: snapshots[scenario], over: false });
     expect(payload.data.active.antigravity).toBe(account.id);
