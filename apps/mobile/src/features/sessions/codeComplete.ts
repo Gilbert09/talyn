@@ -43,6 +43,10 @@ export interface ReviewCardView {
   sent: string | null;
   /** The label of the button that starts a review, or null for none. */
   start: string | null;
+  /** Running or waiting: the label of the button that stops the review or its fix. */
+  stop: string | null;
+  /** The fix task that the stop button stops, instead of the review. */
+  stopFixTaskId: string | null;
   viewFindings: boolean;
   tone: Tone;
 }
@@ -64,17 +68,21 @@ export function reviewCard(facts: CodeCompleteFacts): ReviewCardView | null {
 
 function reviewCardFor(facts: CodeCompleteFacts, review: CodeReviewPublic | null, state: SessionReviewState): ReviewCardView {
   const sent = review ? sessionReportLine(review, facts.item.id) : null;
-  const base = { state, text: null, findings: null, progress: null, sent, start: null, viewFindings: false };
+  const base = { state, text: null, findings: null, progress: null, sent, start: null, stop: null, stopFixTaskId: null, viewFindings: false };
   switch (state) {
     case 'none':
       return { ...base, sent: null, title: 'Ready for review', text: 'The work is pushed and the pull request is open.',
         start: 'Run code review', tone: 'primary' };
     case 'running': {
       const progress = codeReviewProgress(review!);
-      return { ...base, title: 'Code review running', text: progress.label, progress: progress.fraction, tone: 'information' };
+      // Stopping a fix stops its task, not the review. Mirrors web.
+      const fixTaskId = review!.phase === 'fixing' ? review!.fixTaskId ?? null : null;
+      return { ...base, title: 'Code review running', text: progress.label, progress: progress.fraction, tone: 'information',
+        stop: fixTaskId ? 'Stop the fix' : 'Stop review', stopFixTaskId: fixTaskId };
     }
     case 'waiting':
-      return { ...base, title: 'Code review is waiting for a runner', text: 'The review starts when a runner is free.', tone: 'warning' };
+      return { ...base, title: 'Code review is waiting for a runner', text: 'The review starts when a runner is free.', tone: 'warning',
+        stop: 'Stop review' };
     case 'failed':
       return { ...base, title: 'The code review did not finish.', text: review!.failureReason, start: 'Run again', viewFindings: true,
         tone: 'destructive' };

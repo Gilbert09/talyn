@@ -1,5 +1,5 @@
 import React, { useLayoutEffect } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Loader2, ScanSearch } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Loader2, ScanSearch, Square } from 'lucide-react';
 import { sessionReviewCardShown, sessionReviewState, type SessionReviewState, type Workbench } from '@talyn/shared';
 import type { PRRow } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -11,6 +11,7 @@ import { CodeReviewRowChip } from '../widgets/codeReview/CodeReviewRowChip';
 import { CodeReviewSeverityCounts } from '../widgets/codeReview/CodeReviewSeverityCounts';
 import { sessionReportText } from '../widgets/codeReview/sessionReportText';
 import { useStartCodeReview } from './useStartCodeReview';
+import { useStopCodeReview } from './useStopCodeReview';
 import { useSessionCodeComplete, useSessionCodeCompleteBlockers } from './workbenchSelectors';
 
 const CARD_ATTR = 'code-complete-review-card';
@@ -34,6 +35,7 @@ const TITLES: Record<SessionReviewState, string> = {
  * request is ready for a code review: offers to run one. A review that runs,
  * waits, failed or finished shows also when the session is not code complete
  * (for example while a script runs), so a running review is never invisible.
+ * A running or waiting review can be stopped from the card.
  * See `sessionReviewCardShown`.
  */
 export function CodeCompleteReviewCard({
@@ -49,6 +51,7 @@ export function CodeCompleteReviewCard({
   const complete = blockers.length === 0;
   const openPrDetail = useWorkbenchStore((s) => s.openPrDetail);
   const { busy, start } = useStartCodeReview(pr);
+  const stopper = useStopCodeReview(pr);
   const review = pr?.codeReview ?? null;
   const state = sessionReviewState(review);
   const shown = pr !== null && sessionReviewCardShown(blockers, state);
@@ -118,6 +121,20 @@ export function CodeCompleteReviewCard({
           </p>
         )}
       </div>
+      {(state === 'running' || state === 'waiting') && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-3 py-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void stopper.stop()}
+            disabled={stopper.busy}
+            data-attr="code-complete-review-stop"
+          >
+            {stopper.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
+            {stopper.fixing ? 'Stop the fix' : 'Stop review'}
+          </Button>
+        </div>
+      )}
       {(state === 'none' || state === 'failed' || state === 'done') && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-3 py-2">
           {canRun && (

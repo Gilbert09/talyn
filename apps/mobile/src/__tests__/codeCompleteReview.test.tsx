@@ -51,9 +51,9 @@ const openMenu = async () => fireEvent.press(await screen.findByRole('button', {
 describe('end-of-chat code review card', () => {
   it.each([
     ['no review', null, ['Ready for review', 'The work is pushed and the pull request is open.'], ['Run code review'], 'Ready for review'],
-    ['a running review', review({ phase: 'reviewing', runsDone: 1, runsTotal: 4 }), ['Code review running', 'Looking for problems (2 of 4)'], [], 'Reviewing'],
+    ['a running review', review({ phase: 'reviewing', runsDone: 1, runsTotal: 4 }), ['Code review running', 'Looking for problems (2 of 4)'], ['Stop review'], 'Reviewing'],
     ['a review waiting for a runner', review({ phase: 'queued', runsDone: 0, deferredSince: '2026-11-08T10:00:00Z' }),
-      ['Code review is waiting for a runner', 'The review starts when a runner is free.'], [], 'Waiting for a runner'],
+      ['Code review is waiting for a runner', 'The review starts when a runner is free.'], ['Stop review'], 'Waiting for a runner'],
     ['a failed review', review({ phase: 'failed', openCount: 0, failureReason: 'The runner stopped.' }),
       ['The code review did not finish.', 'The runner stopped.'], ['Run again', 'View findings'], 'Review failed'],
     ['a done review with findings', review(), ['Code review done', 'Must fix 1 · Should fix 1'], ['View findings'], '2 findings'],
@@ -104,6 +104,29 @@ describe('end-of-chat code review card', () => {
     await show({ codeReview: review({ phase: 'failed', openCount: 0, failureReason: 'The runner stopped.' }) });
     await fireEvent.press(within(await screen.findByTestId('code-complete-review-card')).getByRole('button', { name: 'Run again' }));
     await waitFor(() => expect(mockActive.api.pullRequests.startCodeReview).toHaveBeenCalledWith('pr-one', {}));
+  });
+
+  it('stops a running review from the card', async () => {
+    await show({ codeReview: review({ phase: 'reviewing', runsDone: 1, runsTotal: 4 }) });
+    await fireEvent.press(within(await screen.findByTestId('code-complete-review-card')).getByRole('button', { name: 'Stop review' }));
+    await waitFor(() => expect(mockActive.api.pullRequests.cancelCodeReview).toHaveBeenCalledWith('pr-one'));
+    expect(mockActive.api.tasks.stop).not.toHaveBeenCalled();
+    expect(await within(card()).findByText('Ready for review')).toBeVisible();
+  });
+
+  it('stops the fix, not the review, while a fix runs', async () => {
+    await show({ codeReview: review({ phase: 'fixing', fixTaskId: 'task-fix' }) });
+    await fireEvent.press(within(await screen.findByTestId('code-complete-review-card')).getByRole('button', { name: 'Stop the fix' }));
+    await waitFor(() => expect(mockActive.api.tasks.stop).toHaveBeenCalledWith('task-fix'));
+    expect(mockActive.api.pullRequests.cancelCodeReview).not.toHaveBeenCalled();
+  });
+
+  it('says when the review could not stop', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockActive.api.pullRequests.cancelCodeReview.mockRejectedValueOnce(new Error('Gone.'));
+    await show({ codeReview: review({ phase: 'reviewing', runsDone: 1, runsTotal: 4 }) });
+    await fireEvent.press(within(await screen.findByTestId('code-complete-review-card')).getByRole('button', { name: 'Stop review' }));
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('Could not stop the code review', 'Gone.'));
   });
 
   it('says when the review could not start', async () => {

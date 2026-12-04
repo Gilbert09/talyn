@@ -21,12 +21,18 @@ jest.mock('../renderer/lib/api', () => ({
   api: {
     pullRequests: {
       startCodeReview: jest.fn(),
+      cancelCodeReview: jest.fn(),
+      codeReview: jest.fn(),
       get: jest.fn(() => new Promise(() => {})),
     },
+    tasks: { stop: jest.fn() },
   },
 }));
 
 const startCodeReview = api.pullRequests.startCodeReview as unknown as jest.Mock;
+const cancelCodeReview = api.pullRequests.cancelCodeReview as unknown as jest.Mock;
+const getCodeReview = api.pullRequests.codeReview as unknown as jest.Mock;
+const stopTask = api.tasks.stop as unknown as jest.Mock;
 
 const WB = {
   id: 'wb1',
@@ -171,14 +177,14 @@ describe('CodeCompleteReviewCard states', () => {
       codeReview: review({ phase: 'reviewing', phasePlan: ['preparing', 'reviewing', 'validating'], runsDone: 1, runsTotal: 3 }),
       state: 'running',
       texts: ['Code review running'],
-      buttons: [],
+      buttons: ['Stop review'],
     },
     {
       name: 'a review that waits for a runner',
       codeReview: review({ phase: 'queued', deferredSince: '2026-11-20T00:00:00Z' }),
       state: 'waiting',
       texts: ['Code review is waiting for a runner'],
-      buttons: [],
+      buttons: ['Stop review'],
     },
     {
       name: 'a failed review',
@@ -205,7 +211,7 @@ describe('CodeCompleteReviewCard states', () => {
     render(<CodeCompleteReviewCard workbench={arrange({ pr: { codeReview } })} />);
     expect(card()).toHaveAttribute('data-state', state);
     for (const text of texts) expect(card()).toHaveTextContent(text);
-    for (const name of ['Run code review', 'Run again', 'View findings']) {
+    for (const name of ['Run code review', 'Run again', 'View findings', 'Stop review', 'Stop the fix']) {
       if (buttons.includes(name)) expect(screen.getByRole('button', { name })).toBeInTheDocument();
       else expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
@@ -295,6 +301,49 @@ describe('CodeCompleteReviewCard runs a review', () => {
     await act(async () => resolve(review({ phase: 'preparing', phasePlan: ['preparing', 'reviewing'] })));
     await waitFor(() => expect(card()).toHaveAttribute('data-state', 'running'));
     expect(trackEvent).toHaveBeenCalledWith('code_review_started', { preset: 'standard', depth: 'standard' });
+  });
+});
+
+describe('CodeCompleteReviewCard stops a review', () => {
+  const running = review({ phase: 'reviewing', phasePlan: ['preparing', 'reviewing'], runsDone: 1, runsTotal: 3 });
+
+  it.each([
+    { name: 'a running review', codeReview: running, over: {} },
+    { name: 'a waiting review', codeReview: review({ phase: 'queued', deferredSince: '2026-11-20T00:00:00Z' }), over: {} },
+    { name: 'a running review while a background job runs', codeReview: running, over: { jobs: 1 } },
+    { name: 'a fix with no task yet', codeReview: review({ phase: 'fixing', fixTaskId: null }), over: {} },
+  ])('Stop review cancels $name', async ({ codeReview, over }) => {
+    let resolve: (value: unknown) => void = () => {};
+    cancelCodeReview.mockReturnValue(new Promise((r) => (resolve = r)));
+    render(<CodeCompleteReviewCard workbench={arrange({ ...over, pr: { codeReview } })} />);
+    const button = screen.getByRole('button', { name: 'Stop review' });
+    fireEvent.click(button);
+    expect(cancelCodeReview).toHaveBeenCalledWith('pr1');
+    expect(stopTask).not.toHaveBeenCalled();
+    expect(button).toBeDisabled();
+    await act(async () => resolve(review({ phase: 'cancelled' })));
+    await waitFor(() => expect(usePullRequestStore.getState().rows[0].codeReview?.phase).toBe('cancelled'));
+    expect(screen.queryByRole('button', { name: 'Stop review' })).not.toBeInTheDocument();
+  });
+
+  it('Stop the fix stops the fix task, not the review', async () => {
+    stopTask.mockResolvedValue({});
+    getCodeReview.mockResolvedValue({ review: review({ openCount: 1, counts: { ...COUNTS, major: 1 } }), findings: [] });
+    render(<CodeCompleteReviewCard workbench={arrange({ pr: { codeReview: review({ phase: 'fixing', fixTaskId: 't1' }) } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the fix' }));
+    await waitFor(() => expect(card()).toHaveAttribute('data-state', 'done'));
+    expect(stopTask).toHaveBeenCalledWith('t1');
+    expect(getCodeReview).toHaveBeenCalledWith('pr1');
+    expect(cancelCodeReview).not.toHaveBeenCalled();
+  });
+
+  it('keeps the review running when the stop fails', async () => {
+    cancelCodeReview.mockRejectedValue(new Error('Gone'));
+    render(<CodeCompleteReviewCard workbench={arrange({ pr: { codeReview: running } })} />);
+    const button = screen.getByRole('button', { name: 'Stop review' });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).not.toBeDisabled());
+    expect(card()).toHaveAttribute('data-state', 'running');
   });
 });
 

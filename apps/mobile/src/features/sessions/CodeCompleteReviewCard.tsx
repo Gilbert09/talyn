@@ -22,6 +22,7 @@ export function CodeCompleteReviewCard({ view, row, workbenchId }: { view: Revie
   const router = useRouter();
   const c = useTheme();
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const tone = toneColor(c, view.tone);
   const start = async () => {
     setBusy(true);
@@ -33,6 +34,14 @@ export function CodeCompleteReviewCard({ view, row, workbenchId }: { view: Revie
       showActionError('Could not start the code review', error);
     } finally { setBusy(false); }
   };
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await workflow.stopCodeReview(row.id, view.stopFixTaskId);
+    } catch (error) {
+      showActionError(view.stopFixTaskId ? 'Could not stop the fix' : 'Could not stop the code review', error);
+    } finally { setStopping(false); }
+  };
   return <View testID="code-complete-review-card" style={[local.card, {
     borderColor: withAlpha(tone, 0.45), backgroundColor: withAlpha(tone, c.mode === 'dark' ? 0.08 : 0.05) }]}>
     <View style={local.head}>
@@ -43,7 +52,9 @@ export function CodeCompleteReviewCard({ view, row, workbenchId }: { view: Revie
     {view.text ? <AppText variant="meta" tone={view.state === 'failed' ? 'destructive' : 'muted'}>{view.text}</AppText> : null}
     {view.findings ? <AppText variant="meta">{view.findings}</AppText> : null}
     {view.sent ? <AppText variant="meta" tone="muted">{view.sent}</AppText> : null}
-    {view.start || view.viewFindings ? <View style={local.actions}>
+    {view.start || view.stop || view.viewFindings ? <View style={local.actions}>
+      {view.stop ? <Button size="sm" variant="secondary" title={view.stop} icon={{ ios: 'stop.fill', android: 'stop' }} loading={stopping}
+        disabled={stopping || offline} onPress={() => { void stop(); }} /> : null}
       {view.start ? <Button size="sm" title={view.start} icon={{ ios: 'checklist', android: 'checklist' }} loading={busy}
         disabled={busy || offline} onPress={() => { void start(); }} /> : null}
       {view.viewFindings ? <Button size="sm" variant={view.start ? 'secondary' : 'primary'} title="View findings"
