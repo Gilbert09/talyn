@@ -34,7 +34,7 @@ export const DEFAULT_SESSION_DEFAULTS: SessionDefaults = {
 };
 
 const RUNTIMES: readonly WorkbenchRuntime[] = ['sandbox', 'local'];
-const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex'];
+const AGENTS: readonly WorkbenchAgent[] = ['claude', 'codex', 'antigravity'];
 
 function storage(): Storage | null {
   try {
