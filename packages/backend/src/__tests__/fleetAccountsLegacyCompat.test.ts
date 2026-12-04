@@ -388,7 +388,11 @@ describe('fleet accounts: old clients, old data and rollback', () => {
       }
       const started = await call('POST', '/cloud-providers/selfhosted/claude/authorize', { workspaceId: WS });
       expect(started.status).toBe(200);
-      expect(Object.keys(started.json.data as object)).toEqual(['url']);
+      // An old client reads only `url`. The newer fields are additive and carry no secret.
+      const startedData = started.json.data as Record<string, unknown>;
+      expect(typeof startedData.url).toBe('string');
+      expect(Object.keys(startedData).every((key) => ['url', 'expiresAt', 'reused', 'signInId'].includes(key))).toBe(true);
+      expect(JSON.stringify(startedData)).not.toMatch(/verifier/i);
 
       exchangeCode.mockResolvedValue(oauthCredential('sk-ant-oat01-signed-in'));
       const state = new URL((started.json.data as { url: string }).url).searchParams.get('state');
