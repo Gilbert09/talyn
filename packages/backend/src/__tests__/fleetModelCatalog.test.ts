@@ -199,6 +199,34 @@ describe('setFleetModelCatalog', () => {
   });
 });
 
+describe('agent switch tiers', () => {
+  it.each<[string, string[], string]>([
+    ['strong', ['fast', 'flagship'], 'flagship'],
+    ['flagship', ['economy', 'strong'], 'strong'],
+    ['economy', ['flagship', 'fast'], 'fast'],
+    ['strong', ['ultra', 'economy', 'fast'], 'fast'],
+    ['ultra', ['fast', 'ultra'], 'ultra'],
+    ['ultra', ['fast', 'flagship'], 'fast'],
+    ['strong', ['ultra'], 'ultra'],
+  ])('maps %s across the served tiers %j to %s', (sourceTier, targetTiers, expected) => {
+    setFleetModelCatalog({
+      models: [
+        model({ id: 'claude-source', tier: sourceTier }),
+        ...targetTiers.map((tier) => model({ id: `gpt-target-${tier}`, provider: 'openai', tier })),
+      ],
+      defaults: { codex: `gpt-target-${targetTiers[0]}` },
+    });
+
+    expect(fleetModelForAgentSwitch('claude-source', 'codex')).toBe(`gpt-target-${expected}`);
+  });
+
+  it('uses the default when the target provider has no models', () => {
+    setFleetModelCatalog({ models: [model({ id: 'claude-source', tier: 'strong' })] });
+
+    expect(fleetModelForAgentSwitch('claude-source', 'codex')).toBe(DEFAULT_FLEET_CODEX_MODEL_ID);
+  });
+});
+
 describe('model efforts', () => {
   it.each<[string, unknown, WorkbenchEffort[] | undefined]>([
     ['a list in any order', ['xhigh', 'low'], ['low', 'xhigh']],

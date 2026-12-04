@@ -245,6 +245,20 @@ describe('restarting a session', () => {
       expect(fleet.scripts.some((script) => script.includes('unstaged.patch.gz') && script.includes('git apply'))).toBe(true);
     });
 
+    it.each([
+      ['gemini-4-neon', 'claude', 'claude-fable-5-2'],
+      ['gemini-4-neon', 'codex', 'gpt-6-astra'],
+      ['gemini-4-carbon', 'claude', 'claude-fable-5-2'],
+      ['gemini-4-carbon', 'codex', 'gpt-6-astra'],
+    ] as const)('keeps the session tier when switching %s to %s', async (sourceModel, agent, expectedModel) => {
+      vi.spyOn(turns, 'startQueuedIfIdle').mockResolvedValue(false);
+      await store.updateWorkbench(WB, { agent: 'antigravity', model: sourceModel });
+      await store.updateChat('chat-a', { agent: 'antigravity', model: null });
+
+      await expect(switchChatAgent((await store.getChat('chat-a'))!, await row(), agent, null))
+        .resolves.toMatchObject({ agent, model: expectedModel, agentSessionId: null });
+    });
+
     it.each(['claude', 'codex'] as const)('moves the sandbox after stopping an Antigravity turn before switching to %s', async (agent) => {
       vi.spyOn(turns, 'startQueuedIfIdle').mockResolvedValue(false);
       const cancel = vi.spyOn(turns, 'cancelTurn').mockImplementation(async (id) => {
