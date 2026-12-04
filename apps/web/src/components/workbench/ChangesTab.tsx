@@ -46,6 +46,7 @@ import { useDiffComments, useDiffCommentsStore } from '../../stores/diffComments
 import { Button } from '../ui/button';
 import { createSessionChat } from './createSessionChat';
 import { StoredBanner } from './StoredBanner';
+import { PagedFileList } from './PagedFileList';
 import { maybeHandleBillingLimit } from '../../stores/billing';
 
 /**
@@ -165,11 +166,17 @@ export function ChangesTab({
     return () => window.clearInterval(timer);
   }, [visible, showChanges, refresh, blocked, stored, active]);
 
-  const files = changes?.files ?? [];
-  const groups = changes?.uncommitted && changes.committed ? [
+  const groups = useMemo(() => changes?.uncommitted && changes.committed ? [
     { scope: 'uncommitted' as const, label: 'Uncommitted', files: changes.uncommitted, empty: 'No uncommitted changes.' },
     { scope: 'committed' as const, label: 'Committed on this branch', files: changes.committed, empty: 'No committed changes.' },
-  ] : [{ scope: 'combined' as const, label: 'Changes against base', files, empty: 'No changes against the base branch.' }];
+  ] : [{ scope: 'combined' as const, label: 'Changes against base', files: changes?.files ?? [], empty: 'No changes against the base branch.' }], [changes]);
+  const scopesByPath = useMemo(() => {
+    const result = new Map<string, WorkbenchDiffScope[]>();
+    for (const group of groups) {
+      for (const file of group.files) result.set(file.path, [...result.get(file.path) ?? [], group.scope]);
+    }
+    return result;
+  }, [groups]);
   const selected = groups.find((g) => g.scope === selection?.scope)?.files.find((f) => f.path === selection?.path) ?? null;
 
   const [sending, setSending] = useState(false);
@@ -199,7 +206,7 @@ export function ChangesTab({
     }
   };
   // The diffs that hold a file now. A draft whose own diff lost the file shows in these.
-  const fileScopes = (path: string) => groups.filter((g) => g.files.some((f) => f.path === path)).map((g) => g.scope);
+  const fileScopes = (path: string) => scopesByPath.get(path) ?? [];
   const openComment = (c: DiffComment) => {
     if (!changes) {
       // The list is not loaded yet (the merged notice was up): open it when it is.
@@ -308,8 +315,9 @@ export function ChangesTab({
               {!collapsed[group.scope] && (group.files.length === 0 ? (
                 <p className="px-3 pb-3 text-xs text-muted-foreground">{group.empty}</p>
               ) : (
-                <ul>
-                  {group.files.map((f) => (
+                <PagedFileList key={`${workbench.id}:${group.scope}`} items={group.files} label={group.label} revealKey={selection}
+                  selectedIndex={group.scope === selection?.scope ? group.files.findIndex((file) => file.path === selection.path) : -1}>
+                  {(f) => (
                     <FileRow
                       key={f.path}
                       file={f}
@@ -318,8 +326,8 @@ export function ChangesTab({
                       onClick={() => setSelection((current) => current?.path === f.path && current.scope === group.scope
                         ? null : { path: f.path, scope: group.scope })}
                     />
-                  ))}
-                </ul>
+                  )}
+                </PagedFileList>
               ))}
             </section>
           ))}

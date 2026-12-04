@@ -9,6 +9,7 @@ import { needsWake, type WorkbenchOps } from '../../lib/workbenchOps';
 import { RECONNECTING_TEXT, readWithReconnect } from '../../lib/sandboxReconnect';
 import { MarkdownImage } from '../../lib/imagePreview';
 import { FileIcon } from './FileIcon';
+import { PagedFileList } from './PagedFileList';
 import { StoredBanner } from './StoredBanner';
 import { Button } from '../ui/button';
 import { lazyWithReload } from '../../lib/lazyWithReload';
@@ -70,6 +71,17 @@ export function FilesTab({ workbench, ops, visible }: { workbench: Workbench; op
   }, [visible, paths, ops, wake]);
 
   const tree = useMemo(() => buildFileTree(paths ?? []), [paths]);
+  const rows = useMemo(() => {
+    const result: { node: FileTreeNode; depth: number }[] = [];
+    const visit = (nodes: FileTreeNode[], depth: number) => {
+      for (const node of nodes) {
+        result.push({ node, depth });
+        if (node.children && openDirs.has(node.path)) visit(node.children, depth + 1);
+      }
+    };
+    visit(tree, 0);
+    return result;
+  }, [tree, openDirs]);
 
   if (blocked) return <p className="p-3 text-xs text-muted-foreground">{blocked}</p>;
 
@@ -119,14 +131,28 @@ export function FilesTab({ workbench, ops, visible }: { workbench: Workbench; op
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading files…
           </div>
         )}
-        <TreeLevel
-          nodes={tree}
-          depth={0}
-          openDirs={openDirs}
-          toggle={toggle}
-          selected={selected}
-          onSelect={setSelected}
-        />
+        <PagedFileList key={workbench.id} items={rows} label="Files" selectedIndex={rows.findIndex(({ node }) => node.path === selected)}>
+          {({ node, depth }) => {
+            const isDir = node.children !== null;
+            const open = isDir && openDirs.has(node.path);
+            return (
+              <li key={node.path}>
+                <button
+                  type="button"
+                  onClick={() => (isDir ? toggle(node.path) : setSelected(node.path))}
+                  className={cn('flex w-full items-center gap-1 py-0.5 pr-2 text-left text-xs', node.path === selected ? 'bg-secondary' : 'hover:bg-accent/60')}
+                  style={{ paddingLeft: `${8 + depth * 12}px` }}
+                  title={isDir ? node.path : `Open ${node.path}`}
+                  aria-expanded={isDir ? open : undefined}
+                >
+                  {isDir ? (open ? <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />) : <span className="w-3 shrink-0" />}
+                  <FileIcon name={node.name} folder={isDir} open={open} />
+                  <span className="truncate font-mono">{node.name}</span>
+                </button>
+              </li>
+            );
+          }}
+        </PagedFileList>
       </div>
       {selected && (
         <div className="min-h-0 flex-1">
@@ -134,67 +160,6 @@ export function FilesTab({ workbench, ops, visible }: { workbench: Workbench; op
         </div>
       )}
     </div>
-  );
-}
-
-function TreeLevel({
-  nodes,
-  depth,
-  openDirs,
-  toggle,
-  selected,
-  onSelect,
-}: {
-  nodes: FileTreeNode[];
-  depth: number;
-  openDirs: Set<string>;
-  toggle: (path: string) => void;
-  selected: string | null;
-  onSelect: (path: string) => void;
-}) {
-  return (
-    <ul>
-      {nodes.map((node) => {
-        const isDir = node.children !== null;
-        const open = isDir && openDirs.has(node.path);
-        return (
-          <li key={node.path}>
-            <button
-              type="button"
-              onClick={() => (isDir ? toggle(node.path) : onSelect(node.path))}
-              className={cn(
-                'flex w-full items-center gap-1 py-0.5 pr-2 text-left text-xs',
-                node.path === selected ? 'bg-secondary' : 'hover:bg-accent/60',
-              )}
-              style={{ paddingLeft: `${8 + depth * 12}px` }}
-              aria-expanded={isDir ? open : undefined}
-            >
-              {isDir ? (
-                open ? (
-                  <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                )
-              ) : (
-                <span className="w-3 shrink-0" />
-              )}
-              <FileIcon name={node.name} folder={isDir} open={open} />
-              <span className="truncate font-mono">{node.name}</span>
-            </button>
-            {open && node.children && (
-              <TreeLevel
-                nodes={node.children}
-                depth={depth + 1}
-                openDirs={openDirs}
-                toggle={toggle}
-                selected={selected}
-                onSelect={onSelect}
-              />
-            )}
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
