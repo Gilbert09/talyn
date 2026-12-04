@@ -83,10 +83,12 @@ function toFleetAccountView(account: FleetAccount, threshold: number): FleetAcco
     ? { fetchedAt: account.usage.fetchedAt, windows: account.usage.windows.map(({ key, label, usedPercent, resetsAt }) => ({ key, label, usedPercent, resetsAt })) }
     : account.usage;
   const needsReauth = Boolean(account.reauthRequiredAt);
+  const overUsage = account.agent !== 'antigravity' && account.usage && 'windows' in account.usage
+    && isOverThreshold(account.usage.windows, threshold);
   return {
     id: account.id, agent: account.agent, kind: account.kind, label: account.label,
     priority: account.priority, needsReauth, held, usage,
-    over: needsReauth || Boolean(held) || Boolean(account.usage && 'windows' in account.usage && isOverThreshold(account.usage.windows, threshold)),
+    over: needsReauth || Boolean(held) || Boolean(overUsage),
   };
 }
 
@@ -239,6 +241,9 @@ export function cloudProviderRoutes(): Router {
     const account = await accountForCaller(req, res);
     if (!account) return;
     if (!(await workspaceMayUseFleet(account.workspaceId))) return res.status(403).json({ success: false, error: fleetRefusalReason() });
+    if (account.agent === 'antigravity' && !(await workspaceHasFeature('antigravity', account.workspaceId)).enabled) {
+      return res.status(403).json({ success: false, error: 'Antigravity is not enabled for this workspace.' });
+    }
     const now = Date.now();
     if (now - (usageRefreshAt.get(account.id) ?? 0) < 30_000) {
       return res.status(429).json({ success: false, error: 'Try again in 30 seconds' });

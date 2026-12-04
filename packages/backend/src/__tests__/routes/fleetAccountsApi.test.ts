@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FleetAccountsResponse } from '@talyn/shared';
+import { ANTIGRAVITY_STATE_PATHS, type FleetAccountsResponse } from '@talyn/shared';
 import { createTestDb, seedUser, TEST_USER_ID } from '../helpers/testDb.js';
 import type { Database } from '../../db/client.js';
 import { workspaces } from '../../db/schema.js';
 import { cloudProviderReadRoutes, cloudProviderRoutes } from '../../routes/cloudProviders.js';
-import { addFleetAccount, getFleetAccountWithCredential, listFleetAccounts, setFleetAccountUsage } from '../../services/selfHosted/accounts.js';
+import { addFleetAccount, getFleetAccountWithCredential, listFleetAccounts, setFleetAccountUsage, updateFleetAccountCredential } from '../../services/selfHosted/accounts.js';
 import { patchSelfHostedConfig, readSelfHostedConfig } from '../../services/selfHosted/credentials.js';
 import { FleetClient } from '../../services/selfHosted/client.js';
 import { registerCloudProvider } from '../../services/cloudProviders/registry.js';
@@ -119,6 +119,72 @@ describe('fleet accounts API', () => {
     await setFleetAccountUsage(account.id, { fetchedAt: new Date(Date.now() - 61_000).toISOString(), windows: [] });
     await api(`/selfhosted/accounts?workspaceId=${WS}`);
     expect(vendor).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['report', 'malformed', 'reconnected'] as const)('checks Antigravity usage on demand: %s', async (scenario) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+    vi.stubEnv('FLEET_PINNED_ENDPOINT', 'https://fleet.test');
+    vi.stubEnv('FLEET_GATEWAY_TOKEN', 'fleet-test-token');
+    const googleState = { files: ANTIGRAVITY_STATE_PATHS.map((path) => ({ path, contentB64: Buffer.from(path).toString('base64') })) };
+    const credential = { stateEnc: encryptString(JSON.stringify(googleState)) };
+    const account = await addFleetAccount(WS, { kind: 'antigravity_login', credential });
+    const create = vi.spyOn(FleetClient.prototype, 'createSandbox').mockResolvedValue({ sandbox: {} as never });
+    const remove = vi.spyOn(FleetClient.prototype, 'deleteSandbox').mockResolvedValue(undefined);
+    vi.spyOn(FleetClient.prototype, 'readFile').mockImplementation(async (_box, path) => {
+      const content = `updated-${path}`;
+      return { supported: true, data: { path, content, size: Buffer.byteLength(content), binary: false, encoding: 'utf8' } };
+    });
+    const reset = '2026-12-05T05:30:00Z';
+    const report = { status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+      { name: 'Gemini Models', buckets: [
+        { id: 'five', window: '5h', remaining_fraction: 0.875, reset_time: reset },
+        { id: 'week', window: 'weekly', remaining_fraction: 0 },
+        { id: 'disabled', disabled: true, remaining_fraction: 0 },
+      ] },
+      { name: 'Claude and GPT models', buckets: [
+        { id: 'week', window: 'weekly', remaining_fraction: 1 },
+        { id: 'bad', remaining_fraction: 2 },
+        { id: 'unknown' },
+      ] },
+    ] } } };
+    const replacement = { stateEnc: encryptString('new login') };
+    const check = vi.spyOn(FleetClient.prototype, 'quietExec').mockImplementation(async () => {
+      if (scenario === 'reconnected') await updateFleetAccountCredential(account.id, replacement, { wakeResumes: false });
+      return { kind: 'quiet', result: { stdout: scenario === 'malformed' ? 'unknown output' : JSON.stringify(report), stderr: '', exitCode: 0 } };
+    });
+
+    await api(`/selfhosted/accounts?workspaceId=${WS}`);
+    expect(create).not.toHaveBeenCalled();
+    const response = await api(`/selfhosted/accounts/${account.id}/usage/refresh`, 'POST');
+    expect(response.status).toBe(200);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WS, provider: 'google', googleState }));
+    const box = create.mock.calls[0][0].id;
+    expect(check).toHaveBeenCalledWith(box, expect.objectContaining({ cmd: ['agy', '-p', '/usage', '--output-format', 'json', '--print-timeout', '15s'] }));
+    expect(remove).toHaveBeenCalledWith(box);
+    const snapshots = {
+      report: { fetchedAt: expect.any(String), windows: [
+        { key: 'Gemini Models:five', label: 'Gemini Models · 5-hour', usedPercent: 12.5, resetsAt: '2026-12-05T05:30:00.000Z' },
+        { key: 'Gemini Models:week', label: 'Gemini Models · Weekly', usedPercent: 100, resetsAt: null },
+        { key: 'Claude and GPT models:week', label: 'Claude and GPT models · Weekly', usedPercent: 0, resetsAt: null },
+      ] },
+      malformed: { fetchedAt: expect.any(String), error: 'Antigravity did not report quota' },
+      reconnected: null,
+    };
+    expect(await response.json()).toMatchObject({ data: snapshots[scenario] });
+    const payload = await (await api(`/selfhosted/accounts?workspaceId=${WS}`)).json() as { data: FleetAccountsResponse };
+    expect(payload.data.accounts[0]).toMatchObject({ usage: snapshots[scenario], over: false });
+    expect(payload.data.active.antigravity).toBe(account.id);
+    expect(create).toHaveBeenCalledTimes(1);
+    const stored = await getFleetAccountWithCredential(account.id);
+    expect(stored?.credential).toHaveProperty('stateEnc');
+    if (scenario === 'reconnected') {
+      expect(stored?.credential).toEqual(replacement);
+    } else {
+      const state = decryptString((stored?.credential as typeof credential).stateEnc);
+      expect(JSON.parse(state)).toEqual({ files: ANTIGRAVITY_STATE_PATHS.map((path) => ({
+        path, contentB64: Buffer.from(`updated-${path}`).toString('base64'),
+      })) });
+    }
   });
 
   it('allows the first key when the multi-account flag is off, then refuses the second', async () => {

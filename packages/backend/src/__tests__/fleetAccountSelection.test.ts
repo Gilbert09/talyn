@@ -178,7 +178,12 @@ describe('choosing a fleet account by usage', () => {
   }
 
   describe('accountOverVerdict', () => {
-    const base = { reauthRequiredAt: null, quotaExhausted: null } as const;
+    const base = { agent: 'claude', reauthRequiredAt: null, quotaExhausted: null } as const;
+
+    it('keeps Antigravity usable when a model group runs out', () => {
+      const account = { ...base, agent: 'antigravity', usage: fresh([win(100)]) } as const;
+      expect(selection.accountOverVerdict(account, 95).reason).toBeNull();
+    });
 
     it.each([
       [99, 100, null],

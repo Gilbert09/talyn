@@ -196,6 +196,38 @@ export function parseCodexUsage(body: unknown, now: number = Date.now()): UsageW
   return windows.length > 0 ? windows : null;
 }
 
+export function parseAntigravityUsage(stdout: string): UsageWindow[] | null {
+  let report: unknown;
+  try {
+    report = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!isRecord(report) || report.status !== 'SUCCESS' || !isRecord(report.command)) return null;
+  const { name, data } = report.command;
+  if (name !== 'usage' || !isRecord(data) || !Array.isArray(data.groups)) return null;
+
+  const windows = new Map<string, UsageWindow>();
+  for (const group of data.groups) {
+    if (!isRecord(group) || typeof group.name !== 'string' || !group.name.trim() || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket) || bucket.disabled === true) continue;
+      const remaining = bucket.remaining_fraction;
+      if (typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
+      const window = bucket.window === 'weekly' ? 'Weekly' : bucket.window === '5h' ? '5-hour'
+        : typeof bucket.name === 'string' && bucket.name.trim() ? bucket.name.replace(/ Remaining$/i, '').trim() : 'Limit';
+      const key = `${group.name}:${typeof bucket.id === 'string' && bucket.id ? bucket.id : window}`;
+      windows.set(key, {
+        key,
+        label: `${group.name} · ${window}`,
+        usedPercent: Math.round((1 - remaining) * 10_000) / 100,
+        resetsAt: isoOrNull(bucket.reset_time),
+      });
+    }
+  }
+  return windows.size ? [...windows.values()] : null;
+}
+
 // ---- Threshold and staleness ---------------------------------------------
 
 /**

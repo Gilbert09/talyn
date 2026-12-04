@@ -116,7 +116,7 @@ export function modelMatchText(model: string | undefined): string | undefined {
 
 /** Why an account is over for this run, or `reason: null` when it is usable. Pure. */
 export function accountOverVerdict(
-  account: Pick<FleetAccount, 'reauthRequiredAt' | 'quotaExhausted' | 'usage'>,
+  account: Pick<FleetAccount, 'agent' | 'reauthRequiredAt' | 'quotaExhausted' | 'usage'>,
   threshold: number,
   model?: string,
   now: Date = new Date(),
@@ -125,6 +125,8 @@ export function accountOverVerdict(
   if (account.quotaExhausted && isHeldBack(account.quotaExhausted, now)) {
     return account.quotaExhausted.kind === 'rate_limit' ? { reason: 'held', rateLimited: true } : { reason: 'held' };
   }
+  // Antigravity reports quota per model group. Account routing follows limits hit by turns.
+  if (account.agent === 'antigravity') return { reason: null };
   const usage = account.usage;
   if (!usage || !('windows' in usage)) return { reason: null };
   const text = modelMatchText(model);

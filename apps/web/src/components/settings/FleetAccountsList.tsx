@@ -161,6 +161,8 @@ export function FleetAccountRow({
   const [codexStep, setCodexStep] = useState(false);
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
+  const showUsage = account.kind !== 'gemini_key';
+  const canRefreshUsage = account.agent !== 'antigravity' || (showUsage && !account.needsReauth);
   const windows = account.usage && 'windows' in account.usage ? account.usage.windows : [];
   const summaryWindow = windows.find((window) => window.key === 'weekly_all')
     ?? windows.find((window) => window.label.toLowerCase() === 'weekly' && !window.key.includes('scoped') && !window.key.includes(':'))
@@ -266,7 +268,7 @@ export function FleetAccountRow({
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {account.needsReauth && (account.kind === 'claude_oauth' || account.kind === 'codex_oauth' || account.kind === 'antigravity_login') && <Button size="sm" variant="outline" className="h-6" disabled={busy} onClick={() => void reconnect()}>Reconnect</Button>}
-          {account.agent !== 'antigravity' && <Button size="icon" variant="ghost" className="h-6 w-6" title="Refresh usage" aria-label={`Refresh ${account.label} usage`} disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.refreshUsage(account.id))}><RefreshCw className="h-3.5 w-3.5" /></Button>}
+          {canRefreshUsage && <Button size="icon" variant="ghost" className="h-6 w-6" title="Refresh usage" aria-label={`Refresh ${account.label} usage`} disabled={busy} onClick={() => void run(() => api.cloudProviders.fleetAccounts.refreshUsage(account.id))}><RefreshCw className="h-3.5 w-3.5" /></Button>}
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move up" aria-label={`Move ${account.label} up`} disabled={busy || index === 0} onClick={() => move(-1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Move down" aria-label={`Move ${account.label} down`} disabled={busy || index === ids.length - 1} onClick={() => move(1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Remove" aria-label={`Remove ${account.label}`} disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 className="h-3.5 w-3.5" /></Button>
@@ -277,7 +279,7 @@ export function FleetAccountRow({
         <Button size="sm" className="h-6" disabled={busy || !label.trim()} onClick={saveLabel}>Save</Button>
         <Button size="sm" variant="ghost" className="h-6" disabled={busy} onClick={cancelRename}>{naming ? 'Skip' : 'Cancel'}</Button>
       </div>}
-      {account.agent !== 'antigravity' && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      {showUsage && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="min-w-0 truncate">
           {account.kind === 'anthropic_key' || account.kind === 'openai_key' ? 'No usage data for API keys'
             : summaryWindow ? `${summaryWindow.label} ${summaryWindow.usedPercent}%${summaryWindow.resetsAt ? ` · ${formatResetAt(summaryWindow.resetsAt)}` : ''}`
@@ -289,7 +291,7 @@ export function FleetAccountRow({
           Usage
         </Button>}
       </div>}
-      {account.agent !== 'antigravity' && usageExpanded && <div className="space-y-2 pt-1">{windows.map((window) => <UsageWindowRow key={window.key} window={window} switchAtPercent={switchAtPercent} />)}</div>}
+      {showUsage && usageExpanded && <div className="space-y-2 pt-1">{windows.map((window) => <UsageWindowRow key={window.key} window={window} switchAtPercent={account.kind === 'antigravity_login' ? 100 : switchAtPercent} />)}</div>}
       {codeStep && <div className="space-y-2">
         {blockedUrl && <SignInLink url={blockedUrl} />}
         <div className="flex gap-2">
