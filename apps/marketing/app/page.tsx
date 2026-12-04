@@ -7,6 +7,7 @@ import { PricingBand } from "@/components/sections/PricingBand";
 import { Faq } from "@/components/sections/Faq";
 import { FinalCta } from "@/components/sections/FinalCta";
 import { HomeSchema } from "@/components/seo/HomeSchema";
+import { heroFaq } from "@/lib/content";
 import type { Metadata } from "next";
 
 /** Moved off the root layout: see the note there on inherited canonicals. */
@@ -25,7 +26,7 @@ export default function Home() {
     <>
       <Nav />
       <main>
-        <Hero />
+        <Hero quickAnswers={heroFaq} />
         <Reasons />
         <Showcase />
         <PricingBand />

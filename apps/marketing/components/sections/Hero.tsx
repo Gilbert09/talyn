@@ -14,7 +14,11 @@ import { TypedRotator } from "@/components/ui/TypedRotator";
 import { hero } from "@/lib/content";
 import { cn } from "@/lib/utils";
 
-export function Hero() {
+export function Hero({
+  quickAnswers,
+}: {
+  quickAnswers: ReadonlyArray<{ id: string; q: string; a: string }>;
+}) {
   // Resolved after mount, like the download button's own label: the server has
   // no navigator, so deciding this during render would hydrate-mismatch.
   // Defaults to false, so the desktop order is what gets server-rendered.
@@ -94,18 +98,30 @@ export function Hero() {
             </WebAppButton>
           </div>
 
-          {/* ONE line under the buttons, not four.
-              It was the microtrust line, then PlatformNote, then a "See how it
-              works" link — three stacked greys competing with the thing they
-              sit under, plus the badge above the headline. The comparison that
-              made it obvious: t3.codes puts a single line here.
+          <ul className="mx-auto mt-5 grid max-w-4xl grid-cols-1 gap-3 border-y border-line py-3 text-left sm:grid-cols-3 sm:gap-5">
+            {quickAnswers.map((item) => (
+              <li key={item.id} className="min-w-0">
+                <a
+                  href={`#${item.id}`}
+                  onClick={() => {
+                    const button = document
+                      .getElementById(item.id)
+                      ?.querySelector("button");
+                    if (button?.getAttribute("aria-expanded") === "false") {
+                      button.click();
+                    }
+                  }}
+                  className="block rounded text-xs leading-relaxed text-ink-500 transition-colors hover:text-clay-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-clay"
+                >
+                  <span className="block font-medium text-ink-600 underline decoration-line-strong underline-offset-2">
+                    {item.q}
+                  </span>
+                  <span className="mt-1 block">{item.a}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
 
-              PlatformNote survives because it is the one that changes by
-              platform and carries real consequence (the SmartScreen warning on
-              Windows, the Intel Mac build). It renders nothing until the sniff
-              resolves, so the fold is quieter still on first paint. The "see
-              how it works" link goes: the section is two screens down and the
-              page scrolls. */}
           <p className="mt-3 font-mono text-xs text-ink-400">{hero.microtrust}</p>
           <PlatformNote className="mx-auto mt-1.5 max-w-md" />
         </motion.div>

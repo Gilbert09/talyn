@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface FaqItem {
+  id?: string;
   q: string;
   a: string;
 }
@@ -26,6 +27,18 @@ export function FaqAccordion({
 }) {
   const [open, setOpen] = useState<number | null>(0);
 
+  useEffect(() => {
+    const openLinkedAnswer = () => {
+      const index = items.findIndex(
+        (item) => item.id && window.location.hash === `#${item.id}`
+      );
+      if (index !== -1) setOpen(index);
+    };
+    openLinkedAnswer();
+    window.addEventListener("hashchange", openLinkedAnswer);
+    return () => window.removeEventListener("hashchange", openLinkedAnswer);
+  }, [items]);
+
   return (
     <div
       className={cn(
@@ -36,7 +49,7 @@ export function FaqAccordion({
       {items.map((item, i) => {
         const isOpen = open === i;
         return (
-          <div key={item.q}>
+          <div key={item.q} id={item.id} className={item.id ? "scroll-mt-24" : undefined}>
             <button
               onClick={() => setOpen(isOpen ? null : i)}
               className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left"

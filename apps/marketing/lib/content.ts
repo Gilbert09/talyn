@@ -161,6 +161,24 @@ export const homeFaqQuestions = [
   "Does it work with GitLab or Bitbucket?",
 ];
 
+export const heroFaq = [
+  {
+    id: "faq-cloud-sessions",
+    q: "How is a session different from Claude Code on my laptop?",
+    a: "The agent runs in a cloud sandbox, so you can close your laptop and open the session later.",
+  },
+  {
+    id: "faq-merge-permission",
+    q: "Will it merge something without me asking?",
+    a: "Talyn only merges pull requests you flag, with an optional default to flag each new pull request you open.",
+  },
+  {
+    id: "faq-git-providers",
+    q: "Does it work with GitLab or Bitbucket?",
+    a: "Talyn works only with GitHub, and that will not change soon.",
+  },
+];
+
 /** The /features hub's "why" grid. */
 export const why = {
   kicker: "Why Talyn",
@@ -398,6 +416,7 @@ export const faq = [
     a: "The Talyn GitHub App sees only the repositories you pick. Each session runs in its own microVM, and a proxy outside it adds your agent sign-in and MCP keys, so no credential is inside the machine. Stored tokens are encrypted, and Talyn deletes a sandbox when you archive its session. The source is public, so you can check all of this.",
   },
   {
+    id: "faq-cloud-sessions",
     q: "How is a session different from Claude Code on my laptop?",
     a: "The agent runs in a cloud sandbox, not on your machine. You can run several at once, close the laptop, and open the same session later in the browser. Each session has its own branch, so two agents never edit the same files. On the desktop app you can also run a session in a local git worktree, or move a Claude Code conversation from your computer into a sandbox and carry on.",
   },
@@ -410,10 +429,12 @@ export const faq = [
     a: "In a cloud sandbox on our own hardware: one Firecracker microVM per session. Your GitHub and agent credentials are added by a proxy outside the machine, so no token is ever inside it. A sandbox sleeps after 3 minutes without work. Talyn saves your unpushed work after every turn, so a lost sandbox can be restored.",
   },
   {
+    id: "faq-git-providers",
     q: "Does it work with GitLab or Bitbucket?",
     a: "No. Talyn is GitHub only, and that will not change soon. It installs as a GitHub App on the repositories you pick.",
   },
   {
+    id: "faq-merge-permission",
     q: "Will it merge something without me asking?",
     a: "Only pull requests you flagged. Keeping a pull request mergeable and adding it to the merge queue are both opt-in, one pull request at a time. The one setting that widens that is the workspace default that flags every new pull request you open. It is part of Pro and Max, and it is off unless you turn it on. Everything goes through GitHub's merge API, so your branch protection applies as you set it up.",
   },
