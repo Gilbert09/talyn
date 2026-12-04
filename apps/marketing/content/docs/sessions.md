@@ -93,6 +93,12 @@ The panel on the right has four tabs:
 
 The terminal dock below has a **Run** tab for your run scripts and a **Terminal** tab with a shell in the sandbox. Press ⌘J on a Mac to show or hide it.
 
+## Browse large file lists
+
+The Files tab shows up to 100 visible rows per page. Expanded folders share this limit. Use **Previous** and **Next** to change pages.
+
+The Changes tab shows up to 100 files per group on each page. The mobile app uses the same limit. File counts and change totals cover the full list. Talyn loads file content and diffs when you select a file.
+
 ## Comment on the changes
 
 You can leave comments on lines of the diff, as in a pull request review. The agent then makes the changes.

@@ -580,6 +580,47 @@ describe('Pull request tab', () => {
 });
 
 describe('Changes tab', () => {
+  it.each([false, true])('pages change groups independently (split: %s)', async (splitGroups) => {
+    const data = changes(Array.from({ length: 205 }, (_, i) => [`file-${i}.ts`, 1]));
+    if (splitGroups) { data.uncommitted = data.files; data.committed = data.files; }
+    const ops = makeOps({ changes: vi.fn(async () => data) });
+    render(<ChangesTab workbench={WB} chat={chat} ops={ops} visible turnsEnded={0} />);
+    const group = within(await screen.findByRole('region', { name: splitGroups ? 'Uncommitted' : 'Changes against base' }));
+    expect(group.getAllByRole('listitem')).toHaveLength(100);
+    expect(group.getByText('1–100 of 205')).toBeInTheDocument();
+    expect(ops.diff).not.toHaveBeenCalled();
+    fireEvent.click(within(group.getByRole('navigation')).getByRole('button', { name: 'Next page' }));
+    expect(group.queryByText('file-0.ts')).toBeNull();
+    expect(group.getByText('file-100.ts')).toBeInTheDocument();
+    if (splitGroups) {
+      const other = within(screen.getByRole('region', { name: 'Committed on this branch' }));
+      expect(other.getByText('file-0.ts')).toBeInTheDocument();
+      expect(other.getByText('1–100 of 205')).toBeInTheDocument();
+    }
+    fireEvent.click(group.getByText('file-100.ts'));
+    await screen.findByTestId('patch-diff');
+    expect(ops.diff).toHaveBeenCalledWith('file-100.ts', splitGroups ? 'uncommitted' : 'combined', undefined);
+  });
+
+  it('opens a draft from another page and reveals its file row', async () => {
+    const data = changes(Array.from({ length: 250 }, (_, i) => [`file-${i}.ts`, 1]));
+    useDiffCommentsStore.getState().set(WB.id, [{ id: 'later-page', path: 'file-220.ts', scope: 'combined', side: 'additions', startLine: 1, endLine: 1, text: 'Check this file' }]);
+    render(<ChangesTab workbench={WB} chat={chat} ops={makeOps({ changes: vi.fn(async () => data) })} visible turnsEnded={0} />);
+    await screen.findByText('file-0.ts');
+    const bar = within(screen.getByTestId('comment-bar'));
+    fireEvent.click(bar.getByRole('button', { name: /1 comment ready to send/ }));
+    fireEvent.click(bar.getByTitle('file-220.ts: Line 1'));
+    const list = within(screen.getByTestId('changes-file-list'));
+    expect(await list.findByText('201–250 of 250')).toBeInTheDocument();
+    expect(list.getByText('file-220.ts')).toBeInTheDocument();
+    expect(list.getAllByRole('listitem')).toHaveLength(50);
+    expect(list.queryByText('file-0.ts')).toBeNull();
+    fireEvent.click(within(list.getByRole('navigation')).getByRole('button', { name: 'Previous page' }));
+    expect(list.queryByText('file-220.ts')).toBeNull();
+    fireEvent.click(bar.getByTitle('file-220.ts: Line 1'));
+    expect(await list.findByText('file-220.ts')).toBeInTheDocument();
+  });
+
   it('shows separate counts and passes the scope for a file in both groups', async () => {
     const data = changes([['both.ts', 5]]);
     data.uncommitted = [{ ...data.files[0], added: 2, removed: 1 }];

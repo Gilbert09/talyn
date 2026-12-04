@@ -474,3 +474,38 @@ describe('line comments in the Changes view', () => {
     expect(await screen.findByRole('button', { name: /^Modified: src\/app\.ts/ })).toBeVisible();
   });
 });
+
+describe('large change lists', () => {
+  const manyFiles = Array.from({ length: 205 }, (_, i) => ({ ...appFile, path: `file-${i}.ts` }));
+
+  it('replaces pages and keeps the page after viewing a diff', async () => {
+    api().changes.mockResolvedValue({ ...combined, files: manyFiles });
+    await openChanges();
+    await screen.findByText('1–100 of 205');
+    expect(screen.getAllByRole('button', { name: /^Modified: file-/ })).toHaveLength(100);
+    expect(api().diff).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.queryByRole('button', { name: /^Modified: file-0\.ts/ })).toBeNull();
+    expect(screen.getByText('101–200 of 205')).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: /^Modified: file-100\.ts/ }));
+    await screen.findByLabelText('Added line 2: added line');
+    await fireEvent.press(screen.getByRole('button', { name: 'All changed files' }));
+    expect(screen.getByText('101–200 of 205')).toBeVisible();
+    await fireEvent.press(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getAllByRole('button', { name: /^Modified: file-/ })).toHaveLength(5);
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Previous page' }));
+    expect(screen.getByText('101–200 of 205')).toBeVisible();
+  });
+
+  it('pages split groups independently and shows full totals', async () => {
+    api().changes.mockResolvedValue({ ...combined, files: manyFiles, uncommitted: manyFiles, committed: manyFiles });
+    await openChanges();
+    await screen.findAllByText('1–100 of 205');
+    expect(screen.getAllByRole('button', { name: /^Modified: file-/ })).toHaveLength(200);
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Next page' })[0]);
+    expect(screen.getByText('101–200 of 205')).toBeVisible();
+    expect(screen.getByText('1–100 of 205')).toBeVisible();
+    expect(screen.getAllByText('205 files')).toHaveLength(2);
+  });
+});

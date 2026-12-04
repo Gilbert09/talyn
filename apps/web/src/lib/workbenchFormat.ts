@@ -397,6 +397,7 @@ export interface FileTreeNode {
 /** A sorted tree from flat paths: folders first, then files, each alphabetical. */
 export function buildFileTree(paths: string[]): FileTreeNode[] {
   const root: FileTreeNode = { name: '', path: '', children: [] };
+  const entries = new Map<string, FileTreeNode>();
   for (const full of paths) {
     const parts = full.split('/').filter(Boolean);
     let node = root;
@@ -404,10 +405,12 @@ export function buildFileTree(paths: string[]): FileTreeNode[] {
       const isFile = i === parts.length - 1;
       const path = parts.slice(0, i + 1).join('/');
       const children = node.children ?? (node.children = []);
-      let child = children.find((c) => c.name === part && (c.children === null) === isFile);
+      const key = `${isFile ? 'file' : 'dir'}:${path}`;
+      let child = entries.get(key);
       if (!child) {
         child = { name: part, path, children: isFile ? null : [] };
         children.push(child);
+        entries.set(key, child);
       }
       node = child;
     });

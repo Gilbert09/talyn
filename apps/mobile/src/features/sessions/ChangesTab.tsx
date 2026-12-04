@@ -17,6 +17,7 @@ import { changeGroups, type ChangeGroup, FILE_STATUS_LETTER, fileLabel, groupTot
 import { useChanges } from './data';
 import { diffComments, useDiffComments } from './diffComments';
 import { FileDiff } from './DiffView';
+import { FILE_PAGE_SIZE, PagedFileList } from './PagedFileList';
 import { changesUnavailable, sessionUnavailable } from './model';
 import { sendDiffComments } from './sessionPrActions';
 
@@ -133,10 +134,18 @@ export function ChangesTab({ item }: { item: Workbench }) {
   const state = useChanges(item, enabled);
   const [selection, setSelection] = useState<{ path: string; scope: WorkbenchDiffScope } | null>(null);
   const [collapsed, setCollapsed] = useState<Partial<Record<WorkbenchDiffScope, boolean>>>({});
-  useEffect(() => { setSelection(null); setCollapsed({}); setShowMerged(false); }, [item.id]);
+  const [pages, setPages] = useState<Partial<Record<WorkbenchDiffScope, number>>>({});
+  useEffect(() => { setSelection(null); setCollapsed({}); setPages({}); setShowMerged(false); }, [item.id]);
 
   const changes = state.data?.changes ?? null;
   const groups = useMemo(() => (changes ? changeGroups(changes) : []), [changes]);
+  const scopesByPath = useMemo(() => {
+    const result = new Map<string, WorkbenchDiffScope[]>();
+    for (const group of groups) {
+      for (const file of group.files) result.set(file.path, [...result.get(file.path) ?? [], group.scope]);
+    }
+    return result;
+  }, [groups]);
   const selected = selection ? groups.find((group) => group.scope === selection.scope)?.files.find((file) => file.path === selection.path) ?? null : null;
   const selectedPath = selection?.path;
   const selectedScopes = useMemo(() => (selectedPath ? scopesWith(groups, selectedPath) : []), [groups, selectedPath]);
@@ -172,6 +181,8 @@ export function ChangesTab({ item }: { item: Workbench }) {
     const scope = diffCommentOpenScope(comment, scopesWith(groups, comment.path));
     if (!scope) return;
     setCollapsed((current) => ({ ...current, [scope]: false }));
+    const index = groups.find((group) => group.scope === scope)?.files.findIndex((file) => file.path === comment.path) ?? -1;
+    if (index >= 0) setPages((current) => ({ ...current, [scope]: Math.floor(index / FILE_PAGE_SIZE) }));
     setSelection({ path: comment.path, scope });
   };
 
@@ -228,9 +239,12 @@ export function ChangesTab({ item }: { item: Workbench }) {
               onToggle={() => setCollapsed((current) => ({ ...current, [group.scope]: !current[group.scope] }))} />
             {open ? group.files.length === 0
               ? <AppText variant="meta" tone="muted" style={styles.empty}>{group.empty}</AppText>
-              : <View accessibilityRole="list">{group.files.map((file, index) => <FileRow key={file.path} file={file} divider={index < group.files.length - 1}
-                comments={commentsForFile(comments, file.path, group.scope, scopesWith(groups, file.path)).length}
-                onPress={() => setSelection({ path: file.path, scope: group.scope })} />)}</View> : null}
+              : <PagedFileList key={`${item.id}:${group.scope}`} items={group.files} label={group.label}
+                page={pages[group.scope] ?? 0} onPageChange={(page) => setPages((current) => ({ ...current, [group.scope]: page }))}>
+                {(file, index) => <FileRow key={file.path} file={file} divider={index < group.files.length - 1}
+                  comments={commentsForFile(comments, file.path, group.scope, scopesByPath.get(file.path) ?? []).length}
+                  onPress={() => setSelection({ path: file.path, scope: group.scope })} />}
+              </PagedFileList> : null}
           </View>;
         })}
     </View>;
