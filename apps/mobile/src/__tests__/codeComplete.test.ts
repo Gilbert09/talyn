@@ -36,7 +36,7 @@ describe('code complete', () => {
 });
 
 describe('end-of-chat review card', () => {
-  const base = { progress: null, sent: null, start: null, viewFindings: false, text: null, findings: null };
+  const base = { progress: null, sent: null, start: null, stop: null, stopFixTaskId: null, viewFindings: false, text: null, findings: null };
   it.each([
     ['no review', null, { ...base, state: 'none', title: 'Ready for review', text: 'The work is pushed and the pull request is open.',
       start: 'Run code review', tone: 'primary' }],
@@ -45,9 +45,9 @@ describe('end-of-chat review card', () => {
     ['findings for an older commit', review({ staleForHead: true }), { ...base, state: 'none', title: 'Ready for review',
       text: 'The work is pushed and the pull request is open.', start: 'Run code review', tone: 'primary' }],
     ['a running review', review({ phase: 'reviewing', runsDone: 1, runsTotal: 4 }), { ...base, state: 'running', title: 'Code review running',
-      text: 'Looking for problems (2 of 4)', progress: expect.any(Number), tone: 'information' }],
+      text: 'Looking for problems (2 of 4)', progress: expect.any(Number), tone: 'information', stop: 'Stop review' }],
     ['a review waiting for a runner', review({ phase: 'queued', runsDone: 0, deferredSince: '2026-11-08T10:00:00Z' }), { ...base, state: 'waiting',
-      title: 'Code review is waiting for a runner', text: 'The review starts when a runner is free.', tone: 'warning' }],
+      title: 'Code review is waiting for a runner', text: 'The review starts when a runner is free.', tone: 'warning', stop: 'Stop review' }],
     ['a failed review', review({ phase: 'failed', openCount: 0, failureReason: 'The runner stopped.' }), { ...base, state: 'failed',
       title: 'The code review did not finish.', text: 'The runner stopped.', start: 'Run again', viewFindings: true, tone: 'destructive' }],
     ['a done review with findings', review(), { ...base, state: 'done', title: 'Code review done', findings: 'Must fix 1 · Should fix 1',
@@ -65,6 +65,19 @@ describe('end-of-chat review card', () => {
       sessionReport: { workbenchId: 'session-one', sentAt: '2026-11-23T10:00:00Z', findingCount: 1 } }),
       { ...base, state: 'none', title: 'Ready for review', text: 'The work is pushed and the pull request is open.', start: 'Run code review', tone: 'primary' }],
   ] as const)('%s', (_name, codeReview, expected) => expect(reviewCard(facts({ row: pr({ codeReview }) }))).toEqual(expected));
+
+  it.each([
+    ['a running review', review({ phase: 'reviewing' }), 'Stop review', null],
+    ['a waiting review', review({ phase: 'queued', deferredSince: '2026-11-08T10:00:00Z' }), 'Stop review', null],
+    ['a fix', review({ phase: 'fixing', fixTaskId: 'fix-task' }), 'Stop the fix', 'fix-task'],
+    ['a fix with no task yet', review({ phase: 'fixing', fixTaskId: null }), 'Stop review', null],
+    ['a done review', review(), null, null],
+    ['a failed review', review({ phase: 'failed' }), null, null],
+  ] as const)('offers a stop button for %s', (_name, codeReview, stop, stopFixTaskId) => {
+    expect(reviewCard(facts({ row: pr({ codeReview }) }))).toMatchObject({ stop, stopFixTaskId });
+    // A review can be stopped also before the session is code complete.
+    expect(reviewCard(facts({ runningJobs: 2, row: pr({ codeReview }) }))).toMatchObject({ stop, stopFixTaskId });
+  });
 
   it.each([
     ['a turn runs', withItem({ chats: [chat({ status: 'running' })] })],
