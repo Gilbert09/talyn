@@ -1,5 +1,6 @@
+import { resumeNotifications, silenceNotifications } from '../renderer/lib/notificationSilence';
 import { pullRequestOutcomeEvent, type Features, type Workbench, type WorkbenchChat, type WorkbenchEvent } from '@talyn/shared';
-import { installWorkbenchNotifications, notificationSummary, notificationText, toastPullRequestFailures } from '../renderer/lib/workbenchNotify';
+import { showNativeNotification, installWorkbenchNotifications, notificationSummary, notificationText, toastPullRequestFailures } from '../renderer/lib/workbenchNotify';
 import { useWorkbenchStore } from '../renderer/stores/workbenches';
 
 import { useWorkspaceStore } from '../renderer/stores/workspace';
@@ -197,5 +198,57 @@ describe('space mutes for pull request failures', () => {
       useWorkspaceStore.setState({ features });
       error.mockRestore();
     }
+  });
+});
+
+
+describe('silenced native notifications', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Notification');
+  const notification = jest.fn();
+  const requestPermission = jest.fn();
+
+  beforeEach(() => {
+    notification.mockReset();
+    requestPermission.mockReset();
+    Object.defineProperty(notification, 'permission', { configurable: true, value: 'granted' });
+    Object.defineProperty(notification, 'requestPermission', { value: requestPermission, configurable: true });
+    Object.defineProperty(globalThis, 'Notification', { configurable: true, value: notification });
+    jest.spyOn(document, 'hasFocus').mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    resumeNotifications();
+    jest.restoreAllMocks();
+    if (descriptor) Object.defineProperty(globalThis, 'Notification', descriptor);
+    else Reflect.deleteProperty(globalThis, 'Notification');
+  });
+
+  it('suppresses native alerts until notifications resume', () => {
+    silenceNotifications(15);
+    showNativeNotification('Done', 'Task finished');
+    expect(notification).not.toHaveBeenCalled();
+    expect(requestPermission).not.toHaveBeenCalled();
+    resumeNotifications();
+    showNativeNotification('Done', 'Task finished');
+    expect(notification).toHaveBeenCalledWith('Done', { body: 'Task finished', silent: false });
+  });
+
+  it('does not request permission while notifications are silenced', () => {
+    Object.defineProperty(notification, 'permission', { value: 'default' });
+    silenceNotifications(15);
+    showNativeNotification('Done', 'Task finished');
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('rechecks silence after a pending permission request', async () => {
+    Object.defineProperty(notification, 'permission', { value: 'default' });
+    let grant!: (permission: NotificationPermission) => void;
+    requestPermission.mockReturnValue(new Promise<NotificationPermission>((resolve) => { grant = resolve; }));
+    showNativeNotification('Done', 'Task finished');
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    silenceNotifications(15);
+    grant('granted');
+    await Promise.resolve();
+    expect(notification).not.toHaveBeenCalled();
   });
 });

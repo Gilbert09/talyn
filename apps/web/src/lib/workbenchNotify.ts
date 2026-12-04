@@ -1,3 +1,4 @@
+import { areNotificationsSilenced } from './notificationSilence';
 import { notificationText, type Workbench, type WorkbenchChat, type WorkbenchEvent } from '@talyn/shared';
 import { isSpaceMuted } from '../stores/spaces';
 import { setChatFinishedListener, useWorkbenchStore } from '../stores/workbenches';
@@ -58,10 +59,11 @@ function notifyChatFinished(chat: WorkbenchChat, workbench: Workbench | undefine
   if (!readSessionDefaults().notifyOnFinish) return;
   if (isSpaceMuted(workbench?.spaceId)) return;
   if (typeof document !== 'undefined' && document.hasFocus()) return;
-  if (typeof Notification === 'undefined') return;
+  if (areNotificationsSilenced() || typeof Notification === 'undefined') return;
   const events = useWorkbenchStore.getState().chatEvents[chat.id]?.events ?? [];
   const { title, body } = notificationText(chat, workbench, events);
   const fire = () => {
+    if (areNotificationsSilenced()) return;
     try {
       const n = new Notification(title, { body, silent: false });
       n.onclick = () => {

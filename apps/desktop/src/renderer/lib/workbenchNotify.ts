@@ -1,3 +1,4 @@
+import { areNotificationsSilenced } from './notificationSilence';
 import { notificationText, type Workbench, type WorkbenchChat, type WorkbenchEvent } from '@talyn/shared';
 import { isSpaceMuted } from '../stores/spaces';
 import { setChatFinishedListener, useWorkbenchStore } from '../stores/workbenches';
@@ -57,8 +58,9 @@ export function openFromNotification(chat: Pick<WorkbenchChat, 'id' | 'workbench
 /** Fires an OS notification, asking for permission once. Skipped while the window has focus. */
 export function showNativeNotification(title: string, body: string, onClick?: () => void): void {
   if (typeof document !== 'undefined' && document.hasFocus()) return;
-  if (typeof Notification === 'undefined') return;
+  if (areNotificationsSilenced() || typeof Notification === 'undefined') return;
   const fire = () => {
+    if (areNotificationsSilenced()) return;
     try {
       const n = new Notification(title, { body, silent: false });
       n.onclick = () => {

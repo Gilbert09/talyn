@@ -1,3 +1,4 @@
+import { resumeNotifications, silenceNotifications } from '../renderer/lib/notificationSilence';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -181,5 +182,29 @@ describe('merge queue UI follow-ups', () => {
     action?.onClick();
     expect(openExternal).toHaveBeenCalledWith(event.url);
     expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('silenced review reminders', () => {
+  it('keeps the in-app reminder and suppresses the OS alert until resumed', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Notification');
+    const notification = jest.fn();
+    Object.defineProperty(notification, 'permission', { value: 'granted' });
+    Object.defineProperty(globalThis, 'Notification', { configurable: true, value: notification });
+    const event = { number: 7, url: 'https://github.com/acme/app/pull/7' } as MergeQueueReviewWaitEvent;
+    try {
+      silenceNotifications(30);
+      notifyMergeQueueReviewWait(event, true);
+      expect(toast.info).toHaveBeenCalledWith('#7 is still waiting for a review', undefined, expect.any(Object));
+      expect(notification).not.toHaveBeenCalled();
+      resumeNotifications();
+      notifyMergeQueueReviewWait(event, true);
+      expect(notification).toHaveBeenCalledTimes(1);
+    } finally {
+      resumeNotifications();
+      if (descriptor) Object.defineProperty(globalThis, 'Notification', descriptor);
+      else Reflect.deleteProperty(globalThis, 'Notification');
+    }
   });
 });
