@@ -5,14 +5,22 @@ import { sessionAppUrl } from '@talyn/shared';
 const APP_OPEN_TIMEOUT_MS = 1_500;
 const openDesktopApp = (url: string) => window.location.assign(url);
 
-export function OpenSession({ openApp = openDesktopApp }: { openApp?: (url: string) => void }) {
+export function OpenSession({
+  openApp = openDesktopApp,
+  onBrowserFallback,
+}: {
+  openApp?: (url: string) => void;
+  /** Replaces the jump to `/s/:id`, for a visitor not signed in to the browser. */
+  onBrowserFallback?: () => void;
+}) {
   const { id } = useParams();
   const navigate = useNavigate();
 
   useEffect(() => {
     if (!id) return;
     const browserPath = `/s/${encodeURIComponent(id)}`;
-    const timer = window.setTimeout(() => navigate(browserPath, { replace: true }), APP_OPEN_TIMEOUT_MS);
+    const fallback = onBrowserFallback ?? (() => navigate(browserPath, { replace: true }));
+    const timer = window.setTimeout(fallback, APP_OPEN_TIMEOUT_MS);
     const stopFallback = () => {
       if (document.hidden) window.clearTimeout(timer);
     };
@@ -21,13 +29,13 @@ export function OpenSession({ openApp = openDesktopApp }: { openApp?: (url: stri
       openApp(sessionAppUrl(id));
     } catch {
       window.clearTimeout(timer);
-      navigate(browserPath, { replace: true });
+      fallback();
     }
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', stopFallback);
     };
-  }, [id, navigate, openApp]);
+  }, [id, navigate, openApp, onBrowserFallback]);
 
   if (!id) return <Navigate to="/" replace />;
   const browserPath = `/s/${encodeURIComponent(id)}`;

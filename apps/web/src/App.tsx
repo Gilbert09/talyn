@@ -16,6 +16,7 @@ import { AcceptInvite } from './routes/AcceptInvite';
 import { MobileCallback } from './components/auth/MobileCallback';
 import { OpenSession } from './routes/OpenSession';
 import { OpenTask } from './routes/OpenTask';
+import { OpenLink } from './routes/OpenLink';
 
 export default function App() {
   // Before anything else: if this window is the GitHub-connect popup coming
@@ -29,7 +30,6 @@ export default function App() {
       <Routes>
         <Route path="/callback" element={<MobileCallback />} />
         <Route path="/mcp/callback" element={<McpCallback />} />
-        <Route path="/open/session/:id" element={<OpenSession />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/*" element={<SessionRoutes />} />
       </Routes>
@@ -43,7 +43,8 @@ function SessionRoutes() {
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/auth/callback" element={<AuthCallback />} />
-        <Route path="/open/task/:id" element={<OpenTask />} />
+        <Route path="/open/session/:id" element={<OpenLink kind="session"><OpenSession /></OpenLink>} />
+        <Route path="/open/task/:id" element={<OpenLink kind="task"><OpenTask /></OpenLink>} />
         <Route path="/*" element={<RequireAuth />} />
       </Routes>
       <Toaster />

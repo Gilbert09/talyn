@@ -5,6 +5,14 @@ description: A session is one task on one branch, with its own agent, chat, diff
 
 A session is one task. It has its own branch, its own agent and its own cloud sandbox. You chat with the agent, read its changes, run your app, and open the pull request, all from one screen. You can run many sessions at the same time, and they never touch each other's files.
 
+## Open a link from a pull request
+
+Talyn adds a session link to pull requests that it opens.
+If you are signed out, the web app explains Talyn and offers GitHub sign-in.
+It also links to the Talyn website.
+Session and task links keep their destination through sign-in.
+The page shows no session, task, repository or pull request data before you sign in.
+
 ## Start a session
 
 1. Select **New session** in the sidebar.

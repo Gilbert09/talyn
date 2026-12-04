@@ -2,6 +2,22 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Landing panel for links from pull requests (2026-12-04)
+
+The web app checks sign-in before handling `/open/session/:id` and `/open/task/:id`.
+Signed-out visitors see a short Talyn introduction, GitHub sign-in and a link to the website.
+The panel uses the login card and theme tokens. It requests no private data.
+The existing OAuth flow saves the open link and restores it after sign-in.
+Signed-in visitors continue through the existing session or task handler.
+A session link still tries the desktop app first for everyone. A desktop user is often not signed in to the browser, so the landing replaces only the browser fallback.
+
+The existing analytics helper records each landing view, website click and sign-in source.
+Tests cover both link kinds, auth loading, signed-in visitors, analytics and the OAuth return path.
+
+Desktop still uses `fastowl://session/:id` and its plain login screen.
+Mobile handles `/sessions/:id`, `/threads/:id` and `/attention/:id`, but neither `/open/...` path.
+Neither client needs this: the panel is for people without Talyn.
+
 ## Antigravity conversations survive a new sandbox (2026-12-02)
 
 A restart, a resize or a lost box put an Antigravity chat on a new box without its `agy` conversation.
