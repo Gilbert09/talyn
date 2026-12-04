@@ -3,6 +3,7 @@ import {
   DEFAULT_FLEET_SWITCH_AT_PERCENT,
   FLEET_MODELS,
   normaliseFleetSwitchAtPercent,
+  resolveFleetAgentOrder,
   type FleetAgent,
 } from '@talyn/shared';
 import { getDbClient, getPoolDbClient, isRealPostgres } from '../../db/client.js';
@@ -76,6 +77,7 @@ export interface FleetSwitchSettings {
   /** The effective threshold. This is 100 during a full-quota extension. */
   threshold: number;
   useFullQuotaWhenAllOver: boolean;
+  agentOrder: FleetAgent[];
 }
 
 /** The workspace's account-switch settings, with safe defaults for invalid stored values. */
@@ -84,6 +86,7 @@ export async function fleetSwitchSettings(workspaceId: string): Promise<FleetSwi
     .select({
       threshold: sql<unknown>`${workspacesTable.settings} -> 'fleetSwitchAtPercent'`,
       useFullQuotaWhenAllOver: sql<unknown>`${workspacesTable.settings} -> 'fleetUseFullQuotaWhenAllOver'`,
+      agentOrder: sql<unknown>`${workspacesTable.settings} -> 'fleetAgentOrder'`,
     })
     .from(workspacesTable)
     .where(eq(workspacesTable.id, workspaceId))
@@ -92,6 +95,7 @@ export async function fleetSwitchSettings(workspaceId: string): Promise<FleetSwi
   return {
     threshold: parsed.ok ? parsed.value : DEFAULT_FLEET_SWITCH_AT_PERCENT,
     useFullQuotaWhenAllOver: row?.useFullQuotaWhenAllOver === true,
+    agentOrder: resolveFleetAgentOrder(row?.agentOrder),
   };
 }
 

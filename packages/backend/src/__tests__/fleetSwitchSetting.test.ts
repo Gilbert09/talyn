@@ -4,6 +4,8 @@ import {
   FEATURE_FLAGS,
   MIN_FLEET_SWITCH_AT_PERCENT,
   normaliseFleetSwitchAtPercent,
+  normaliseFleetAgentOrder,
+  resolveFleetAgentOrder,
   readFlagOverride,
 } from '@talyn/shared';
 
@@ -39,5 +41,27 @@ describe('normaliseFleetSwitchAtPercent', () => {
     const r = normaliseFleetSwitchAtPercent(v);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain('50 to 100');
+  });
+});
+
+describe('fleet agent order', () => {
+  it.each([
+    ['claude', 'codex', 'antigravity'],
+    ['claude', 'antigravity', 'codex'],
+    ['codex', 'claude', 'antigravity'],
+    ['codex', 'antigravity', 'claude'],
+    ['antigravity', 'claude', 'codex'],
+    ['antigravity', 'codex', 'claude'],
+  ])('accepts %s, %s, %s', (...order) => {
+    expect(normaliseFleetAgentOrder(order)).toEqual({ ok: true, value: order });
+    expect(resolveFleetAgentOrder(order)).toEqual(order);
+  });
+
+  it.each([undefined, null, 'claude', {}, [], ['claude'], ['claude', 'codex'],
+    ['claude', 'claude', 'antigravity'], ['claude', 'codex', 'unknown'],
+    ['claude', 'codex', 'antigravity', 'codex'], [1, 2, 3], [null, 'codex', 'claude'],
+  ].map((value) => [value]))('rejects invalid order %j and reads it as the default', (value) => {
+    expect(normaliseFleetAgentOrder(value).ok).toBe(false);
+    expect(resolveFleetAgentOrder(value)).toEqual(['claude', 'codex', 'antigravity']);
   });
 });

@@ -24,7 +24,13 @@ To fix it for Codex, sign in to ChatGPT again: select **Sign in with ChatGPT** i
 Your Claude or ChatGPT subscription has its own usage limits. When a run hits one, or the vendor rate-limits your account, Talyn does not just fail the run. It moves the run to another agent you have connected:
 
 1. First, another account on the same agent, if you connected more than one.
-2. Then your other agent. For example, a Claude run moves to Codex.
+2. Then another agent, in your saved fallback order. For example, a Claude run moves to Codex.
+
+The default fallback order is Claude, Codex, then Antigravity. Talyn skips unavailable agents.
+To change the order, open **Settings → Agents → Fleet switching** in the desktop app.
+On the web, open **Settings → Integrations → Fleet switching**.
+On mobile, open **Agents → Agent fallback order**. Select an agent, then select **Move up** or **Move down**.
+The setting applies to your workspace. Account order within each agent stays the same.
 
 The run's details show a note that says why it moved and where to. Your default agent does not change. Talyn also remembers that the subscription ran out, so the next run goes straight to the other agent instead of starting a sandbox to find out again.
 

@@ -843,6 +843,26 @@ export function isStoredFleetModelId(value: unknown): value is StoredFleetModelI
 export const DEFAULT_FLEET_SWITCH_AT_PERCENT = 100;
 export const MIN_FLEET_SWITCH_AT_PERCENT = 50;
 
+export const DEFAULT_FLEET_AGENT_ORDER: readonly FleetAgent[] = ['claude', 'codex', 'antigravity'];
+
+/** Require each agent once. Account priorities apply within each agent. */
+export function normaliseFleetAgentOrder(
+  value: unknown,
+): { ok: true; value: FleetAgent[] } | { ok: false; error: string } {
+  if (!Array.isArray(value) || value.length !== DEFAULT_FLEET_AGENT_ORDER.length
+    || new Set(value).size !== value.length
+    || !value.every((agent) => DEFAULT_FLEET_AGENT_ORDER.includes(agent))) {
+    return { ok: false, error: 'settings.fleetAgentOrder must contain claude, codex and antigravity exactly once' };
+  }
+  return { ok: true, value: [...value] };
+}
+
+/** Use the default order when the stored value is absent or invalid. */
+export function resolveFleetAgentOrder(value: unknown): FleetAgent[] {
+  const parsed = normaliseFleetAgentOrder(value);
+  return parsed.ok ? parsed.value : [...DEFAULT_FLEET_AGENT_ORDER];
+}
+
 /**
  * Check a `fleetSwitchAtPercent` value from a client. Whole numbers from
  * MIN_FLEET_SWITCH_AT_PERCENT to 100 only.
@@ -914,6 +934,8 @@ export interface WorkspaceSettings {
    * agent while an account remains below 100%. Unset means false.
    */
   fleetUseFullQuotaWhenAllOver?: boolean;
+  /** Agent fallback order. Unset means Claude, Codex, then Antigravity. */
+  fleetAgentOrder?: FleetAgent[];
   /**
    * Which model Talyn Fleet runs use.
    *
