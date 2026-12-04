@@ -534,15 +534,15 @@ export function Composer({
             onChange={(v) => void patchChat({ effort: v })}
             disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable)}
           />
+          <TodoChip todos={todos} />
+          {!creating && owner && chat && <WakeLaterPopover workbenchId={workbench.id} chatId={chat.id} />}
+          <div className="flex-1" />
+          <ContextMeter usage={contextUsage} />
           <PlanToggle
             on={planMode}
             onToggle={() => void patchChat({ planMode: !planMode })}
             disabled={creating || savingChat || !owner || !chat || Boolean(ops.unavailable)}
           />
-          <TodoChip todos={todos} />
-          {!creating && owner && chat && <WakeLaterPopover workbenchId={workbench.id} chatId={chat.id} />}
-          <div className="flex-1" />
-          <ContextMeter usage={contextUsage} />
           {running && owner ? (
             <button
               type="button"
