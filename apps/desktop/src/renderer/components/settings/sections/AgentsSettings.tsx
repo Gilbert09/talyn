@@ -8,6 +8,7 @@ import { LocalAgentStatus } from '../../onboarding/steps/LocalAgentStatus';
 import { SettingRow, SettingToggle, SettingsPage, SettingsSection } from '../../ui/settings';
 import { SettingsGroup } from '../SettingsGroup';
 import { FleetAgentOrder } from '../FleetAgentOrder';
+import { AgentModelDefaults } from '../AgentModelDefaults';
 import { ProviderConnectCards } from '../providerCards';
 
 export function FleetSwitchThresholdRow() {
@@ -111,6 +112,7 @@ export function AgentsSettings() {
         <p className="text-xs text-muted-foreground">Run tasks and open PRs in the cloud. Connect one or more.</p>
         <div className="space-y-3"><ProviderConnectCards /></div>
       </section>
+      <AgentModelDefaults />
       <SettingsSection title="Pull requests">
         <SettingToggle
           label="Open a PR when the agent is done"

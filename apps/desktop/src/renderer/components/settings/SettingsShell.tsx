@@ -65,7 +65,7 @@ interface NavEntry {
 
 const SETTINGS_SEARCH_TERMS: Record<SettingsSection, string> = {
   sessions: 'defaults runtime agent model reasoning effort plan mode internet access archive idle branch prefix sidebar order usage limits',
-  agents: 'Claude Codex subscriptions accounts providers API keys models usage rate limits',
+  agents: 'Claude Codex Antigravity subscriptions accounts providers API keys default models usage rate limits',
   repositories: 'GitHub watched repositories local checkouts scan setup run command preview',
   sandboxSetup: 'dotfiles setup steps install commands branch repository',
   shortcuts: 'keyboard hotkeys keys navigation',

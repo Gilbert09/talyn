@@ -131,7 +131,7 @@ export function SettingsSelect({
     <div className={cn('relative shrink-0', className)}>
       <select
         {...props}
-        className="h-7 w-full appearance-none rounded-md border border-input bg-background bg-none pl-2.5 pr-7 text-xs disabled:opacity-60"
+        className="h-7 w-full appearance-none rounded-md border border-input bg-background bg-none py-0 pl-2.5 pr-7 text-xs disabled:opacity-60"
       />
       <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
     </div>

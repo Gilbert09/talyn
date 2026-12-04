@@ -68,7 +68,7 @@ export function SettingsScreen() {
             chevron href="/integrations/github"
             trailing={github === 'unknown' ? undefined : <AppText variant="meta" tone={github === 'connected' ? 'success' : 'warning'}>{githubStateLabel(github)}</AppText>}
             accessibilityLabel={`GitHub. ${githubStateLabel(github) || 'Status unknown'}.`} />
-          <Row title="Agents" subtitle="Connect Claude or Codex" chevron href="/agents" divider={false} />
+          <Row title="Agents" subtitle="Connect agents and choose default models" chevron href="/agents" divider={false} />
         </> : null}
       </Group>
       <Group title="Plan and billing">

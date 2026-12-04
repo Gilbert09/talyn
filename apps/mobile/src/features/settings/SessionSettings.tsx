@@ -1,31 +1,19 @@
 import { workspaces } from '@talyn/client/native';
-import {
-  defaultFleetModelForAgent, fleetAgentForModel, storedFleetModelForAgent,
-  type Workspace, type WorkspaceSettings, type WorkbenchAgent,
-} from '@talyn/shared';
+import type { Workspace, WorkspaceSettings } from '@talyn/shared';
 import { useState } from 'react';
 import { Alert } from 'react-native';
 
 import { AppText, Group, Row, Toggle, type SheetRequest } from '../../components/UI';
 import { errorMessage } from '../../lib/errors';
-import { useFleetModelCatalog } from '../../lib/fleetModelCatalog';
-import { modelLabel } from '../../lib/models';
 import { Fact } from '../more/Page';
 import { branchPrefixLine, idleDayChoices, idleDaysLabel, sessionSettingsOf } from './model';
 
-const AGENTS: ReadonlyArray<{ agent: WorkbenchAgent; label: string }> = [{ agent: 'claude', label: 'Claude' }, { agent: 'codex', label: 'Codex' }];
-
-/**
- * The workspace's session settings, through the same `workspaces.update` web
- * uses. Models, auto-archive and limit resume can change here. Branch prefix
- * and co-author show read-only. Mirrors web Settings → Sessions.
- */
+/** These controls change archive rules and usage limits for the workspace. */
 export function SessionSettings({ workspace, refresh, offline, openSheet }: {
   workspace: Workspace; refresh(): Promise<void>; offline: boolean; openSheet(request: SheetRequest): void;
 }) {
   const [pending, setPending] = useState<Partial<WorkspaceSettings>>({});
   const [saving, setSaving] = useState(false);
-  const { models: fleetModels } = useFleetModelCatalog();
   const settings = { ...workspace.settings, ...pending } as WorkspaceSettings;
   const view = sessionSettingsOf(settings);
   const disabled = saving || offline;
@@ -44,15 +32,6 @@ export function SessionSettings({ workspace, refresh, offline, openSheet }: {
     }
   };
 
-  const pickModel = (agent: WorkbenchAgent, label: string) => {
-    const current = storedFleetModelForAgent(settings, agent) ?? defaultFleetModelForAgent(agent);
-    openSheet({ title: `${label} model`, message: `The ${label} model new sessions start with.`,
-      actions: fleetModels.filter((model) => fleetAgentForModel(model.id) === agent).map((model) => ({
-        label: model.label, selected: model.id === current,
-        onPress: () => { void save({ fleetModels: { ...(settings.fleetModels ?? {}), [agent]: model.id } } as Partial<WorkspaceSettings>, 'Could not save the model'); },
-      })) });
-  };
-
   const pickIdleDays = () => openSheet({ title: 'Archive idle sessions',
     message: 'A session with no messages, terminal input or scripts for this long is archived. Its work is saved first.',
     actions: idleDayChoices(view.idleDays).map((days) => ({ label: idleDaysLabel(days), selected: days === view.idleDays,
@@ -60,10 +39,6 @@ export function SessionSettings({ workspace, refresh, offline, openSheet }: {
 
   return <>
     <Group title="Sessions" footer="Sessions in this workspace use these settings.">
-      {AGENTS.map(({ agent, label }) => <Row key={agent} title={`${label} model`} chevron disabled={disabled}
-        accessibilityLabel={`${label} model. ${modelLabel(storedFleetModelForAgent(settings, agent), agent)}.`}
-        trailing={<AppText variant="meta" tone="muted">{modelLabel(storedFleetModelForAgent(settings, agent), agent)}</AppText>}
-        onPress={() => pickModel(agent, label)} />)}
       <Row title="Continue when an agent hits its limit" titleLines={3}
         subtitle={<AppText variant="meta" tone="muted">Move the chat to your other agent, or wait for the limit to reset and continue. When the model API fails, suspend the box and try again later.</AppText>}
         trailing={<Toggle accessibilityLabel="Continue when an agent hits its limit" value={view.continueOnLimit} disabled={disabled}

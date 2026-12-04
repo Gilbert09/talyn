@@ -2,10 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   DEFAULT_AUTO_ARCHIVE_IDLE_DAYS,
   WORKBENCH_EFFORTS,
-  defaultFleetModelForAgent,
-  fleetAgentForModel,
   normaliseBranchPrefix,
-  storedFleetModelForAgent,
   type Workspace,
   type WorkbenchAgent,
   type WorkbenchEffort,
@@ -13,10 +10,8 @@ import {
 import { api } from '../../../lib/api';
 import { toast } from '../../../stores/toast';
 import { useWorkspaceStore, type SidebarOrder } from '../../../stores/workspace';
-import { useFleetModelCatalog } from '../../../lib/fleetModelCatalog';
 import { useSessionDefaults, writeSessionDefaults } from '../../../lib/sessionDefaults';
-import { useActiveSpace } from '../../../lib/spaces';
-import type { SpaceRef } from '../../../stores/spaces';
+import { SpaceSettingsNote, useSettingsWorkspaceId } from '../SessionSettingsWorkspace';
 import { SettingRow, SettingToggle, SettingsPage, SettingsSection, SettingsSelect } from '../../ui/settings';
 
 const EFFORT_LABEL: Record<WorkbenchEffort, string> = {
@@ -28,40 +23,6 @@ const EFFORT_LABEL: Record<WorkbenchEffort, string> = {
 };
 
 const IDLE_DAY_OPTIONS = [0, 1, 3, 7, 14, 30];
-
-/**
- * The workspace whose session settings this page edits. A space session runs
- * in my home workspace for the team, so in a space that is the one, when it
- * is mine. Else the current workspace.
- */
-export function sessionSettingsWorkspaceId(
-  space: Pick<SpaceRef, 'team'> | null,
-  workspaces: Pick<Workspace, 'id'>[],
-  currentWorkspaceId: string | null,
-): string | null {
-  const home = space?.team.homeWorkspaceId;
-  return home && workspaces.some((w) => w.id === home) ? home : currentWorkspaceId;
-}
-
-function useSettingsWorkspaceId(): string | null {
-  const space = useActiveSpace();
-  const workspaces = useWorkspaceStore((s) => s.workspaces);
-  const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  return sessionSettingsWorkspaceId(space, workspaces, currentWorkspaceId);
-}
-
-/** In a space: one line that names the workspace these settings belong to. */
-function SpaceSettingsNote() {
-  const space = useActiveSpace();
-  const workspaces = useWorkspaceStore((s) => s.workspaces);
-  const workspace = space ? workspaces.find((w) => w.id === space.team.homeWorkspaceId) : undefined;
-  if (!space || !workspace) return null;
-  return (
-    <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground" data-attr="sessions-settings-space-note">
-      Sessions you start in {space.space.name} use the settings of {workspace.name}.
-    </p>
-  );
-}
 
 function LimitResumeSection() {
   const id = useSettingsWorkspaceId();
@@ -272,61 +233,6 @@ function ClaudeCoAuthorshipSection() {
   );
 }
 
-/**
- * The model for the default agent, so the list holds only that agent's models.
- * A workspace setting, filed under the agent in `fleetModels`: the new-session
- * page reads it back through `storedFleetModelForAgent`.
- */
-function ModelRow({ agent }: { agent: WorkbenchAgent }) {
-  const currentWorkspaceId = useSettingsWorkspaceId();
-  const workspaces = useWorkspaceStore((s) => s.workspaces);
-  const setWorkspaces = useWorkspaceStore((s) => s.setWorkspaces);
-  const [saving, setSaving] = useState(false);
-  const workspace = workspaces.find((w) => w.id === currentWorkspaceId);
-  const models = useFleetModelCatalog().models.filter((m) => fleetAgentForModel(m.id) === agent);
-  const current = storedFleetModelForAgent(workspace?.settings, agent) ?? defaultFleetModelForAgent(agent);
-  const agentLabel = agent === 'codex' ? 'Codex' : 'Claude';
-
-  const onChange = async (value: string) => {
-    if (!currentWorkspaceId) return;
-    const settings = {
-      fleetModels: { ...(workspace?.settings?.fleetModels ?? {}), [agent]: value },
-    } as Workspace['settings'];
-    setSaving(true);
-    try {
-      await api.workspaces.update(currentWorkspaceId, { settings });
-      setWorkspaces(
-        workspaces.map((w) =>
-          w.id === currentWorkspaceId
-            ? { ...w, settings: { ...w.settings, ...settings } as Workspace['settings'] }
-            : w,
-        ),
-      );
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not save the model');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <SettingRow label="Model" description={`The ${agentLabel} model new sessions start with.`}>
-      <SettingsSelect
-        value={current}
-        disabled={saving}
-        onChange={(e) => void onChange(e.target.value)}
-        aria-label="Default model"
-      >
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </SettingsSelect>
-    </SettingRow>
-  );
-}
-
 export function SessionsSettings() {
   const defaults = useSessionDefaults();
   const sidebarOrder = useWorkspaceStore((s) => s.sidebarOrder);
@@ -361,7 +267,10 @@ export function SessionsSettings() {
             <option value="codex">Codex</option>
           </SettingsSelect>
         </SettingRow>
-        <ModelRow agent={defaults.agent} />
+        <SettingRow label="Default models" description="Choose a model for each provider in Agents.">
+          <button type="button" className="text-xs text-primary hover:underline"
+            onClick={() => useWorkspaceStore.getState().setSettingsSection('integrations')}>Open Agents</button>
+        </SettingRow>
         <SettingRow label="Reasoning effort">
           <SettingsSelect
             value={defaults.effort}

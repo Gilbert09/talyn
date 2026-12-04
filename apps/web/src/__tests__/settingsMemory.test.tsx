@@ -44,7 +44,7 @@ it('finds every settings section that matches a search term', () => {
   });
 
   expect(within(nav).getAllByRole('button').map((button) => button.textContent)).toEqual([
-    'Integrations',
+    'Agents',
     'API tokens',
   ]);
 });
