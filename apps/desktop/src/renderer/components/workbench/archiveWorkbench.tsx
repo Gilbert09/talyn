@@ -330,6 +330,7 @@ export function ArchiveWorkbenchDialog({
         </>
       }
       confirmLabel={dirty ? 'Archive and lose changes' : 'Archive'}
+      initialFocus="confirm"
       busy={busy}
       confirmDisabled={check.state === 'checking'}
       onConfirm={() => onConfirm({ discardChanges: dirty })}
