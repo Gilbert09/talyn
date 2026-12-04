@@ -15,6 +15,7 @@ import {
   accountIdsFromHops,
   chooseFleetAccount,
   fleetAccountHop,
+  fleetSwitchSettings,
 } from '../selfHosted/accountSelection.js';
 import {
   agentLabel,
@@ -359,10 +360,12 @@ export async function nextHop(
   // would buy one more refusal.
   const held = await heldBackAgents(workspaceId).catch(() => ({}) as Record<string, unknown>);
   const triedAccounts = accountIdsFromHops(tried);
+  const settings = await fleetSwitchSettings(workspaceId);
+  const connected = settings.agentOrder.filter((agent) => connectedAgents.includes(agent));
   const order =
     opts.sameAgent && connectedAgents.includes(opts.sameAgent)
-      ? [opts.sameAgent, ...connectedAgents.filter((a) => a !== opts.sameAgent)]
-      : connectedAgents;
+      ? [opts.sameAgent, ...connected.filter((a) => a !== opts.sameAgent)]
+      : connected;
   for (const agent of order) {
     if (agent === 'antigravity' && (!opts.sessions || !(await workspaceHasFeature('antigravity', workspaceId)).enabled)) continue;
     if (tried.has(FLEET_HOP(agent))) continue;

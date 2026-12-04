@@ -93,6 +93,22 @@ describe('quota failover', () => {
     expect(next).toEqual(sessions ? { kind: 'fleet', agent: 'antigravity', accountId: 'google', accountLabel: 'Gemini' } : null);
   });
 
+  it.each([
+    [['claude', 'codex', 'antigravity'], 'codex'],
+    [['antigravity', 'codex', 'claude'], 'antigravity'],
+  ] as const)('uses the saved order %j for fleet fallback', async (order, expected) => {
+    vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+    await db.update(workspacesTable).set({ settings: { fleetAgentOrder: [...order] } }).where(eq(workspacesTable.id, 'ws1'));
+    await db.insert(fleetAccounts).values([
+      { id: 'codex', workspaceId: 'ws1', agent: 'codex', kind: 'openai_key', label: 'Codex', priority: 1, credential: { keyEnc: 'opaque' } },
+      { id: 'google', workspaceId: 'ws1', agent: 'antigravity', kind: 'gemini_key', label: 'Gemini', priority: 0, credential: { keyEnc: 'opaque' } },
+    ]);
+    const next = await nextHop('ws1', new Set(['fleet:claude']), { fleetOnly: true, sessions: true });
+    expect(next).toMatchObject({ kind: 'fleet', agent: expected });
+    const sameAgent = await nextHop('ws1', new Set(), { fleetOnly: true, sessions: true, sameAgent: 'codex' });
+    expect(sameAgent).toMatchObject({ kind: 'fleet', agent: 'codex' });
+  });
+
   /** What the vendor says when `noteExhaustedAgent` checks the claim. */
   function vendorAnswers(kind: 'confirms' | 'serves'): void {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

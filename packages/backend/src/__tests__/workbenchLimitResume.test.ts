@@ -31,9 +31,9 @@ vi.mock('../services/workbenches/emit.js', () => ({ emitWorkbenchChat: vi.fn(), 
 const reason = "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.";
 let testDb: Awaited<ReturnType<typeof createTestDb>>;
 const chat = async () => (await getChat('chat'))!;
-async function account(agent: 'claude' | 'codex') {
+async function account(agent: 'claude' | 'codex' | 'antigravity') {
   await testDb.db.insert(fleetAccounts).values({
-    id: agent, workspaceId: 'ws', agent, kind: agent === 'claude' ? 'anthropic_key' : 'openai_key',
+    id: agent, workspaceId: 'ws', agent, kind: agent === 'antigravity' ? 'gemini_key' : agent === 'claude' ? 'anthropic_key' : 'openai_key',
     label: agent, priority: 1, credential: { keyEnc: 'unused' },
   });
 }
@@ -70,6 +70,32 @@ it('moves the chat to Codex and sends the resume message', async () => {
   const saved = await testDb.pglite.query<{ recap_pending: boolean }>("select recap_pending from workbench_chats where id = 'chat'");
   expect(saved.rows[0].recap_pending).toBe(true);
   expect((await heldBackAgents('ws')).claude?.kind).toBe('rate_limit');
+});
+it.each([
+  [undefined, 'codex'],
+  [['claude', 'antigravity', 'codex'], 'antigravity'],
+  [['codex', 'claude', 'antigravity'], 'codex'],
+  [['antigravity', 'antigravity', 'claude'], 'codex'],
+])('uses agent order %j instead of account list order', async (order, expected) => {
+  vi.stubEnv('ANTIGRAVITY_ENABLED', 'true');
+  await account('codex');
+  await account('antigravity');
+  await testDb.db.update(workspaces).set({ settings: { fleetAgentOrder: order } as never }).where(eq(workspaces.id, 'ws'));
+  await testDb.db.update(workbenches).set({ settings: { sandboxAgents: { box: ['claude', 'codex', 'antigravity'] } } }).where(eq(workbenches.id, 'wb'));
+  await handleChatLimit(await chat(), reason);
+  expect((await chat()).agent).toBe(expected);
+  expect(sendMessage).toHaveBeenCalledOnce();
+});
+it.each(['held', 'reauth', 'not in box', 'disconnected', 'disabled'] as const)('skips the preferred agent when it is %s', async (condition) => {
+  vi.stubEnv('ANTIGRAVITY_ENABLED', condition === 'disabled' ? 'false' : 'true');
+  await account('codex');
+  if (condition !== 'disconnected') await account('antigravity');
+  await testDb.db.update(workspaces).set({ settings: { fleetAgentOrder: ['antigravity', 'codex', 'claude'] } }).where(eq(workspaces.id, 'ws'));
+  if (condition !== 'not in box') await testDb.db.update(workbenches).set({ settings: { sandboxAgents: { box: ['claude', 'codex', 'antigravity'] } } }).where(eq(workbenches.id, 'wb'));
+  if (condition === 'held') await testDb.db.update(fleetAccounts).set({ quotaExhausted: { at: new Date().toISOString(), kind: 'rate_limit' } }).where(eq(fleetAccounts.id, 'antigravity'));
+  if (condition === 'reauth') await testDb.db.update(fleetAccounts).set({ reauthRequiredAt: new Date() }).where(eq(fleetAccounts.id, 'antigravity'));
+  await handleChatLimit(await chat(), reason);
+  expect((await chat()).agent).toBe('codex');
 });
 it.each(['disconnected', 'reauth', 'old box', 'held'] as const)('waits when Codex is %s', async (condition) => {
   if (condition !== 'disconnected') await account('codex');
@@ -227,4 +253,23 @@ it.each(['owner', 'other'])('scopes resume cancellation to the owner: %s', async
 it('recovers a claimed resume if a process stops after switching agents', async () => {
   await updateChat('chat', { agent: 'codex', resumeReason: reason, limitCount: 1, resumeAt: null });
   expect(await backfillChatLimits()).toBe(1);
+});
+
+it.each([
+  [['codex', 'antigravity', 'claude'], true],
+  [[], false], [null, false], ['codex', false],
+  [['claude', 'codex', 'codex'], false],
+  [['claude', 'codex', 'unknown'], false],
+])('validates the agent order %j', async (value, valid) => {
+  const router = workspaceRoutes() as unknown as { stack: Array<{
+    route?: { path: string; methods: { patch?: boolean }; stack: Array<{ handle: (req: Request, res: Response) => Promise<unknown> }> };
+  }> };
+  const handler = router.stack.find((layer) => layer.route?.path === '/:id' && layer.route.methods.patch)!.route!.stack[0].handle;
+  const req = { params: { id: 'ws' }, body: { settings: { fleetAgentOrder: value } }, user: { id: 'owner' } } as unknown as Request;
+  let status = 200;
+  const res = { status(code: number) { status = code; return this; }, json() { return this; } } as unknown as Response;
+  await handler(req, res);
+  expect(status).toBe(valid ? 200 : 400);
+  const [row] = await testDb.db.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, 'ws'));
+  expect(row.settings?.fleetAgentOrder).toEqual(valid ? value : undefined);
 });

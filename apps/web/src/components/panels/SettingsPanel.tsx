@@ -45,7 +45,8 @@ import { InstructionsSettings } from './InstructionsSettings';
 import { RepositoryInstructionsSection } from '../settings/RepositoryInstructionsSection';
 import { MemorySection } from '../settings/MemorySection';
 import { SandboxSetupSettings } from '../settings/sections/SandboxSetupSettings';
-import { SettingsPage } from '../ui/settings';
+import { SettingsPage, SettingsSection as SettingsSectionCard } from '../ui/settings';
+import { FleetAgentOrder } from '../settings/FleetAgentOrder';
 import { ApiTokensSettings } from '../settings/sections/ApiTokensSettings';
 import { DeveloperInternals } from './DeveloperInternals';
 import { TeamSettings } from './TeamBilling';
@@ -1056,6 +1057,9 @@ function IntegrationsSettings() {
         <SelfHostedFleetCard />
 
         <CloudProviderDefaultSelector />
+        <SettingsSectionCard title="Fleet switching">
+          <FleetAgentOrder />
+        </SettingsSectionCard>
       </div>
     </div>
   );

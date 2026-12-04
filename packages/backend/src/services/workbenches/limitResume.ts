@@ -97,12 +97,12 @@ export async function handleChatLimit(chat: ChatRow, text: string, retry = false
     listFleetAccounts(workspaceId), fleetSwitchSettings(workspaceId),
   ]);
   const googleEnabled = (await workspaceHasFeature('antigravity', workspaceId)).enabled;
-  const supported = wb.kind === 'thread' || payer ? sandboxAgents(wb)
-    : [...new Set(listed.map((account) => account.agent))].filter((candidate) => candidate !== 'antigravity' || googleEnabled);
+  const supported = (wb.kind === 'thread' || payer ? sandboxAgents(wb)
+    : [...new Set(listed.map((account) => account.agent))]).filter((candidate) => candidate !== 'antigravity' || googleEnabled);
   const threshold = settings.useFullQuotaWhenAllOver ? 100 : settings.threshold;
   const model = chat.model ?? (agent === wb.agent ? wb.model : null) ?? defaultFleetModelForAgent(agent);
   const modelFor = (candidate: FleetAgent) => candidate === agent ? model : fleetModelForAgentSwitch(model, candidate);
-  const others = [...new Set(listed.map((account) => account.agent))].filter((candidate) => candidate !== agent);
+  const others = settings.agentOrder.filter((candidate) => candidate !== agent);
   const candidates: FleetAgent[] = credentialReason === 'reauth' ? (retry ? [agent] : []) : retry ? [agent, ...others] : others;
   const staleUsage = (a: FleetAccount) => (a.kind === 'claude_oauth' || a.kind === 'codex_oauth')
     && usageIsStale(a.usage, USAGE_MAX_AGE_MS);

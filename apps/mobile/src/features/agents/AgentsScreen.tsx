@@ -1,5 +1,5 @@
 import { cloudProviders, workspaces as workspaceApi, type CloudProviderInfo } from '@talyn/client/native';
-import type { FleetAccountsResponse, FleetAccountView, FleetAgent, Workspace } from '@talyn/shared';
+import { resolveFleetAgentOrder, type FleetAccountsResponse, type FleetAccountView, type FleetAgent, type Workspace } from '@talyn/shared';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
@@ -87,6 +87,19 @@ export function AgentsScreen() {
       });
     } })) });
   const fleetModel = defaultFleetModel(workspace.data?.settings);
+  const agentOrder = resolveFleetAgentOrder(workspace.data?.settings?.fleetAgentOrder);
+  const visibleAgents = agentOrder.filter((agent) => agent !== 'antigravity' || features?.antigravity === true);
+  const moveAgent = (agent: FleetAgent, adjacent: FleetAgent) => {
+    if (!workspaceId) return;
+    const next = [...agentOrder];
+    const from = next.indexOf(agent);
+    const to = next.indexOf(adjacent);
+    [next[from], next[to]] = [next[to], next[from]];
+    void run('agent-order', 'Could not save the agent order', async () => {
+      await workspaceApi.update(workspaceId, { settings: { fleetAgentOrder: next } });
+      await workflow.load('workspace');
+    });
+  };
 
   return <View style={{ flex: 1 }}>
     <Page refreshing={(providers.refreshing || accounts.refreshing) && loaded} onRefresh={refresh}>
@@ -99,6 +112,16 @@ export function AgentsScreen() {
       </Group> : null}
       {fleet ? <FleetAccounts accounts={accounts.data} status={accounts.status} fleet={fleet} busy={busy} offline={offline}
         retry={() => { void accounts.refresh(); }} onConnect={setConnect} onAccount={accountMenu} /> : null}
+      {fleet && workspace.data ? <Group title="Agent fallback order"
+        footer="When an agent reaches its usage limit, Talyn tries other agents in this order. Unavailable agents are skipped.">
+        {visibleAgents.map((agent, index) => <Row key={agent} title={`${index + 1}. ${agentLabel(agent)}`}
+          divider={index < visibleAgents.length - 1} chevron disabled={busy !== null || offline}
+          accessibilityLabel={`${agentLabel(agent)}, fallback position ${index + 1}`}
+          onPress={() => menu.open({ title: agentLabel(agent), actions: [
+            ...(index > 0 ? [{ label: 'Move up', onPress: () => moveAgent(agent, visibleAgents[index - 1]) }] : []),
+            ...(index < visibleAgents.length - 1 ? [{ label: 'Move down', onPress: () => moveAgent(agent, visibleAgents[index + 1]) }] : []),
+          ] })} />)}
+      </Group> : null}
       {loaded && rows.length ? <Group title="Defaults">
         <Row title="New work goes to" divider={Boolean(fleetModel)} onPress={chooseDefault} disabled={busy === 'default' || offline}
           accessibilityLabel={`New work goes to: ${currentLabel}`}

@@ -51,6 +51,7 @@ import {
   MEMORY_REVIEW_CADENCES,
   normaliseAutoArchiveIdleDays,
   normaliseFleetSwitchAtPercent,
+  normaliseFleetAgentOrder,
   resolveCodeReviewSettings,
   type CodeReviewSettings,
   type PromptTemplateSettings,
@@ -570,6 +571,11 @@ export function workspaceRoutes(): Router {
       if (body.settings.fleetSwitchAtPercent !== undefined) {
         const switchAt = normaliseFleetSwitchAtPercent(body.settings.fleetSwitchAtPercent);
         if (!switchAt.ok) return res.status(400).json({ success: false, error: switchAt.error });
+      }
+      if (body.settings.fleetAgentOrder !== undefined) {
+        const order = normaliseFleetAgentOrder(body.settings.fleetAgentOrder);
+        if (!order.ok) return res.status(400).json({ success: false, error: order.error });
+        body.settings.fleetAgentOrder = order.value;
       }
       if (
         body.settings.fleetUseFullQuotaWhenAllOver !== undefined &&

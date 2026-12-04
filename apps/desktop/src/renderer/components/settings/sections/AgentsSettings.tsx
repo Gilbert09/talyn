@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '../../../stores/workspace';
 import { LocalAgentStatus } from '../../onboarding/steps/LocalAgentStatus';
 import { SettingRow, SettingToggle, SettingsPage, SettingsSection } from '../../ui/settings';
 import { SettingsGroup } from '../SettingsGroup';
+import { FleetAgentOrder } from '../FleetAgentOrder';
 import { ProviderConnectCards } from '../providerCards';
 
 export function FleetSwitchThresholdRow() {
@@ -121,6 +122,7 @@ export function AgentsSettings() {
       <SettingsSection title="Fleet switching">
         <FleetSwitchThresholdRow />
         <FleetFullQuotaRow />
+        <FleetAgentOrder />
       </SettingsSection>
       {getWorkbenchBridge() && (
         <SettingsGroup title="On this computer">
