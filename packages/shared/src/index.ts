@@ -380,6 +380,8 @@ export type FleetProvider = 'anthropic' | 'openai' | 'google';
  */
 export type FleetModelTier = 'flagship' | 'strong' | 'fast' | 'economy';
 
+const FLEET_MODEL_TIERS: readonly string[] = ['flagship', 'strong', 'fast', 'economy'];
+
 /**
  * One model in the catalogue. `tier` is a plain string on the wire so that a
  * newer backend can add a tier that an older app does not know: the app then
@@ -748,13 +750,32 @@ export function defaultFleetModelForAgent(agent: FleetAgent): FleetModelId {
   return fleetModelDefaults[agent];
 }
 
-/** Keep the model's capability tier when a chat moves to the other agent. */
+/** Use the nearest capability tier when a chat changes agents. Prefer the stronger tier for a tie. */
 export function fleetModelForAgentSwitch(modelId: string, agent: FleetAgent): FleetModelId {
   const current = FLEET_MODELS.find((model) => model.id === resolveFleetModel(modelId));
   if (!current) return defaultFleetModelForAgent(agent);
   const provider = FLEET_AGENT_PROVIDER[agent];
-  return FLEET_MODELS.find((model) => model.provider === provider && model.tier === current.tier)?.id
-    ?? defaultFleetModelForAgent(agent);
+  if (current.provider === provider) return current.id;
+  const candidates = FLEET_MODELS.filter((model) => model.provider === provider);
+  const exact = candidates.find((model) => model.tier === current.tier);
+  if (exact) return exact.id;
+
+  const rank = FLEET_MODEL_TIERS.indexOf(current.tier);
+  if (rank < 0) return defaultFleetModelForAgent(agent);
+  let closest: FleetModel | undefined;
+  let closestRank = Infinity;
+  let distance = Infinity;
+  for (const candidate of candidates) {
+    const candidateRank = FLEET_MODEL_TIERS.indexOf(candidate.tier);
+    if (candidateRank < 0) continue;
+    const candidateDistance = Math.abs(candidateRank - rank);
+    if (candidateDistance < distance || (candidateDistance === distance && candidateRank < closestRank)) {
+      closest = candidate;
+      closestRank = candidateRank;
+      distance = candidateDistance;
+    }
+  }
+  return closest?.id ?? defaultFleetModelForAgent(agent);
 }
 
 /**

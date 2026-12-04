@@ -118,16 +118,19 @@ On mobile, open the session menu and select **Switch to** for the target agent.
 If the sandbox does not support that vendor, Talyn transfers the session to a new sandbox.
 A switch stops any running turn. The next agent receives a recap of the conversation.
 
-Talyn selects an equivalent model when you switch:
+Talyn selects a model with the same capability tier when you switch:
 
-| Claude model | Codex model |
-| --- | --- |
-| Opus 5.5 | GPT-6.2 Sol |
-| Fable 5.2 | GPT-6 Astra |
-| Sonnet 5.5 | GPT-6.1 Terra |
-| Sonnet 4.6 | GPT-6 Luna |
+| Claude model | Codex model | Antigravity model |
+| --- | --- | --- |
+| Fable 5.2 | GPT-6 Astra | Gemini 4 Neon |
+| Opus 5.5 | GPT-6.2 Sol | Gemini 4 Neon (nearest tier) |
+| Sonnet 5.5 | GPT-6.1 Terra | Gemini 4 Hydrogen |
+| Sonnet 4.6 | GPT-6 Luna | Gemini 4 Hydrogen (nearest tier) |
 
-These pairs work in both directions. Older Opus and Fable models also switch to Sol and Astra, respectively.
+If the target agent has no matching tier, Talyn selects the nearest tier.
+When two tiers are equally close, Talyn selects the stronger one.
+Neon and Carbon switch to Fable or Astra. Hydrogen switches to Sonnet 5.5 or Terra.
+Older Opus and Fable models also switch to Sol and Astra, respectively.
 The selected version comes from Talyn's current model list.
 If the chat has no model override, the switch uses the session model when both use the same agent.
 You can select another model after the switch.

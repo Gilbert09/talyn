@@ -127,12 +127,34 @@ describe('fleet model choice', () => {
     ['gpt-5.6-sol', 'claude', 'claude-opus-5-5'],
     ['gpt-6.1-terra', 'claude', 'claude-sonnet-5-5'],
     ['gpt-6-luna', 'claude', 'claude-sonnet-4-6'],
+    ['claude-fable-5-2', 'antigravity', 'gemini-4-neon'],
+    ['claude-opus-5-5', 'antigravity', 'gemini-4-neon'],
+    ['claude-sonnet-5-5', 'antigravity', 'gemini-4-hydrogen'],
+    ['claude-sonnet-4-6', 'antigravity', 'gemini-4-hydrogen'],
+    ['gpt-6-astra', 'antigravity', 'gemini-4-neon'],
+    ['gpt-6.2-sol', 'antigravity', 'gemini-4-neon'],
+    ['gpt-6.1-terra', 'antigravity', 'gemini-4-hydrogen'],
+    ['gpt-6-luna', 'antigravity', 'gemini-4-hydrogen'],
+    ['gemini-4-hydrogen', 'claude', 'claude-sonnet-5-5'],
+    ['gemini-4-hydrogen', 'codex', 'gpt-6.1-terra'],
+    ['gemini-4-neon', 'claude', 'claude-fable-5-2'],
+    ['gemini-4-neon', 'codex', 'gpt-6-astra'],
+    ['gemini-4-carbon', 'claude', 'claude-fable-5-2'],
+    ['gemini-4-carbon', 'codex', 'gpt-6-astra'],
+    ['gemini-4-hydrogen-high', 'claude', 'claude-sonnet-5-5'],
+    ['gemini-4-neon-xhigh', 'codex', 'gpt-6-astra'],
+    ['gemini-4-carbon-xhigh', 'codex', 'gpt-6-astra'],
+    ['gpt-5.6-sol', 'antigravity', 'gemini-4-neon'],
   ] as const)('maps %s to the matching %s tier', (model, agent, expected) => {
     expect(fleetModelForAgentSwitch(model, agent)).toBe(expected);
   });
 
   it('uses the target agent default when the current model is unknown', () => {
     expect(fleetModelForAgentSwitch('future-model', 'codex')).toBe(DEFAULT_FLEET_CODEX_MODEL_ID);
+  });
+
+  it.each(FLEET_MODELS)('keeps $id when the agent stays the same', (model) => {
+    expect(fleetModelForAgentSwitch(model.id, fleetAgentForModel(model.id))).toBe(model.id);
   });
 });
 
