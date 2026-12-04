@@ -57,7 +57,9 @@ You must connect Claude or Codex to start sessions in a sandbox. **Next** stays 
 
 This option is rolling out to some accounts. In the desktop app, select **Claude Code or Codex on this computer**. Talyn then uses the `claude` or `codex` CLI that you installed on your computer, so you do not sign in here. Talyn shows the CLIs that it found. It uses your default agent if you installed it. If not, it uses the other CLI. In step 6, select **Choose folder…** and pick your checkout of the repository, if Talyn does not know it yet. The session runs in a git worktree on your computer and uses no box-hours. [Local sessions](/docs/sessions#local-sessions) has the details. The web app cannot run sessions on your computer, so it shows a link to the desktop app.
 
-If you do not have a subscription now, select **Skip for now**. Talyn skips the first session and opens the home page. Talyn shows your pull requests, but you cannot start a session until you connect an agent. A banner at the top of the app stays until you connect one. Select **Connect an agent** in the banner to connect one.
+If you do not have a subscription now, select **Skip for now**. Talyn skips the first session and opens your pull requests. Without an agent, you can still track your pull requests and the ones that wait for your review, read a pull request, review it on GitHub, merge it and use the merge queue. A banner at the top of the app stays until you connect an agent. Select **Connect an agent** in the banner to connect one.
+
+The actions that need an agent stay in the app: starting a session, **Fix**, a code review and a schedule. When you select one with no agent connected, Talyn opens **Connect an agent** and tells you why. In the web and desktop apps, a **Fix** that you started runs at once after you connect an agent. For a session, select the send button again.
 
 ## 6. Start your first session
 

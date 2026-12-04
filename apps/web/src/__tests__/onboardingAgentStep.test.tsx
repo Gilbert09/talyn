@@ -152,7 +152,7 @@ describe('skip at the agent step', () => {
   it.each([
     ['fleet offered', [{ type: 'selfhosted', connected: false, connectedAgents: [] }]],
     ['no fleet', [{ type: 'posthog_code', connected: false }]],
-  ])('%s: skipping tracks the event, goes home and finishes onboarding', async (_name, providers) => {
+  ])('%s: skipping tracks the event, opens the pull requests and finishes onboarding', async (_name, providers) => {
     const { trackEvent } = await import('../lib/analytics');
     const { useWorkspaceStore } = await import('../stores/workspace');
     const { useNavigationStore } = await import('../stores/navigation');
@@ -162,6 +162,7 @@ describe('skip at the agent step', () => {
     await setup({ providers });
     await walkToAgentStep();
     await waitFor(() => expect(screen.queryByText('Checking your agents...')).toBeNull());
+    expect(screen.getByText('You can still track and merge pull requests.')).toBeTruthy();
 
     fireEvent.click(skipButton()!);
 
@@ -171,7 +172,7 @@ describe('skip at the agent step', () => {
       expect.objectContaining({ agent_skipped: true, agent_connected: false, agent_mode: 'none' })
     );
     expect(trackEvent).not.toHaveBeenCalledWith('onboarding_step_completed', { step: 'agent' });
-    expect(navigate).toHaveBeenCalledWith({ view: 'home' }, { replace: true });
+    expect(navigate).toHaveBeenCalledWith({ view: 'prs', tab: 'my_prs' }, { replace: true });
     expect(useWorkspaceStore.getState().onboardingComplete).toBe(true);
     expect(useWorkspaceStore.getState().justOnboarded).toBe(true);
     useNavigationStore.setState({ navigate: originalNavigate });

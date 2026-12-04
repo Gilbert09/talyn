@@ -7,6 +7,7 @@ import type { Choice } from '../../../lib/readiness';
 import { cn } from '../../../lib/utils';
 import { OPEN_REPOSITORY_PICKER_EVENT, formatKeys } from '../../../lib/shortcuts';
 import { FleetAgentMark } from '../../../lib/providerMeta';
+import { agentRequiredMessage } from '../../../lib/agentRequired';
 import type { WatchedRepo } from '../../../stores/workspace';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '../../ui/command';
@@ -563,6 +564,35 @@ export function unconnectedAgents(
     const fix = agent === current ? undefined : choiceFor(agent).connect;
     return fix ? [{ agent, fix }] : [];
   });
+}
+
+/** What works with no agent connected. */
+export const WORKS_WITHOUT_AGENT = 'You can still track and merge pull requests.';
+
+/**
+ * Under a new-session composer when no agent is connected. The send button
+ * stays live and opens the connect modal, so this says why and points to the
+ * pull requests, which work with only GitHub.
+ */
+export function NoAgentNotice({
+  onConnect,
+  onOpenPullRequests,
+}: {
+  onConnect: () => void;
+  onOpenPullRequests: () => void;
+}) {
+  return (
+    <p className="text-muted-foreground" data-attr="new-workbench-no-agent">
+      {agentRequiredMessage('start_session')} {WORKS_WITHOUT_AGENT}{' '}
+      <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={onConnect}>
+        Connect an agent
+      </button>
+      {' · '}
+      <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={onOpenPullRequests}>
+        Open pull requests
+      </button>
+    </p>
+  );
 }
 
 /**

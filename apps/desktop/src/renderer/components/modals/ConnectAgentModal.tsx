@@ -11,6 +11,8 @@ import { ProviderConnectCards } from '../panels/SettingsPanel';
 import { useGitHubActions } from '../panels/github/useGitHubActions';
 import { useWorkspaceStore } from '../../stores/workspace';
 import { trackEvent } from '../../lib/analytics';
+import { agentRequiredMessage } from '../../lib/agentRequired';
+import { usePostHogCodeOffered } from '../widgets/PostHogCodeRetirement';
 
 /**
  * "Connect an agent to run this." Task buttons render even with no cloud
@@ -27,6 +29,10 @@ export function ConnectAgentModal() {
   const pending = useWorkspaceStore((s) => s.pendingCloudTask);
   const closeConnectAgent = useWorkspaceStore((s) => s.closeConnectAgent);
   const source = useWorkspaceStore((s) => s.connectAgentSource);
+  const action = useWorkspaceStore((s) => s.connectAgentAction);
+  const fleetOffered = useWorkspaceStore((s) => Boolean(s.cloudProviders?.some((p) => p.type === 'selfhosted')));
+  const posthogOffered = usePostHogCodeOffered();
+  const reason = action ? agentRequiredMessage(action, !fleetOffered && posthogOffered) : null;
   const { createPostHogTask, runSkillTask, providerReady } = useGitHubActions();
   // Guard against the async fire running twice while it's in flight.
   const firing = useRef(false);
@@ -52,7 +58,10 @@ export function ConnectAgentModal() {
       // Recorded rather than filtered, so it cannot quietly pad the funnel.
       provider_ready: providerReady,
     });
-  }, [open, source, pending, providerReady]);
+    // An action somebody tried, not a plain "connect" click: the prompt that
+    // replaces a failure, a hidden button or an empty state.
+    if (action) trackEvent('agent_required_prompt_viewed', { action, source: source ?? 'unknown' });
+  }, [open, source, pending, providerReady, action]);
 
   useEffect(() => {
     if (!open || !pending || !providerReady || firing.current) return;
@@ -102,6 +111,7 @@ export function ConnectAgentModal() {
             {pending ? 'Connect an agent to run this' : 'Connect an agent'}
           </DialogTitle>
           <DialogDescription>
+            {reason && <span className="block font-medium text-foreground">{reason}</span>}
             {pending
               ? 'Talyn hands the actual work to a cloud coding agent. Connect one below and your task starts the moment it’s ready. You only do this once.'
               : 'Talyn hands the work to a cloud coding agent. Connect one below to start sessions. You only do this once.'}

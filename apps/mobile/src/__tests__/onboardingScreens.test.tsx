@@ -72,6 +72,7 @@ import GithubStep from '../../app/onboarding/github';
 import ReposStep from '../../app/onboarding/repos';
 import AgentStep from '../../app/onboarding/agent';
 import NotificationsStep from '../../app/onboarding/notifications';
+import PullsRoute from '../../app/pulls';
 import { trackEvent } from '../lib/analytics';
 import { onboardingProgress, progressKey } from '../features/onboarding/progress';
 import { RepositoriesPanel } from '../features/repositories/RepositoriesScreen';
@@ -81,6 +82,7 @@ const routes = {
   _layout: RootLayout, index: Index, '(drawer)/_layout': DrawerLayout, '(drawer)/home': HomeRoute,
   'onboarding/_layout': OnboardingLayout, 'onboarding/index': OnboardingIndex, 'onboarding/github': GithubStep,
   'onboarding/repos': ReposStep, 'onboarding/agent': AgentStep, 'onboarding/notifications': NotificationsStep,
+  'pulls/index': PullsRoute,
 };
 const insets = { frame: { x: 0, y: 0, width: 400, height: 900 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const key = progressKey('alice', 'one');
@@ -147,21 +149,21 @@ describe('onboarding gate', () => {
     expect(await routerScreen.findByLabelText('Claude Code: Connect Claude.')).toBeVisible();
     expect(routerScreen.getByRole('button', { name: 'Next' })).toBeDisabled();
     expect(routerScreen.getByText('You need a connected agent to start sessions. You can connect one later.')).toBeVisible();
+    expect(routerScreen.getByText('Skip for now. You can still track and merge pull requests.')).toBeVisible();
     expect(routerScreen.getByRole('button', { name: 'Skip for now' })).toBeVisible();
   });
 
-  it('lets a person skip the agent step, which ends setup and opens home with the notice', async () => {
+  it('lets a person skip the agent step, which ends setup and opens their pull requests', async () => {
     onboardingProgress.start(key);
     mockWorkflow.api.workspaces.get.mockResolvedValue(githubWorkspace as never);
     mockWorkflow.api.workbenches.readiness.mockResolvedValue(noAgent as never);
     await renderRouter(routes, { initialUrl: '/home' });
     await waitFor(() => expect(routerScreen).toHavePathname('/onboarding/agent'));
     await act(async () => { fireEvent.press(await routerScreen.findByRole('button', { name: 'Skip for now' })); });
-    await waitFor(() => expect(routerScreen).toHavePathname('/home'));
+    await waitFor(() => expect(routerScreen).toHavePathname('/pulls'));
     expect(onboardingProgress.read(key)).toBe(false);
     expect(trackEvent).toHaveBeenCalledWith('onboarding_agent_skipped', expect.objectContaining({ github_connected: true }));
     expect(trackEvent).not.toHaveBeenCalledWith('onboarding_completed', expect.anything());
-    expect(await routerScreen.findByText('Connect an agent to start sessions')).toBeVisible();
   });
 
   it('lets a person skip the agent step when the sandbox is unavailable', async () => {
@@ -172,7 +174,7 @@ describe('onboarding gate', () => {
     await renderRouter(routes, { initialUrl: '/home' });
     await waitFor(() => expect(routerScreen).toHavePathname('/onboarding/agent'));
     await act(async () => { fireEvent.press(await routerScreen.findByRole('button', { name: 'Skip for now' })); });
-    await waitFor(() => expect(routerScreen).toHavePathname('/home'));
+    await waitFor(() => expect(routerScreen).toHavePathname('/pulls'));
     expect(onboardingProgress.read(key)).toBe(false);
     expect(trackEvent).toHaveBeenCalledWith('onboarding_agent_skipped', expect.anything());
     expect(trackEvent).not.toHaveBeenCalledWith('onboarding_completed', expect.anything());
@@ -194,6 +196,15 @@ describe('connect agent notice on home', () => {
     await act(async () => { fireEvent.press(routerScreen.getByRole('button', { name: 'Connect an agent' })); });
     expect(trackEvent).toHaveBeenCalledWith('connect_agent_banner_clicked');
     expect(routerScreen.getByText('Connect sheet open')).toBeVisible();
+  });
+
+  it('says what works without an agent and opens the pull requests', async () => {
+    returning();
+    mockWorkflow.api.workbenches.readiness.mockResolvedValue(noAgent as never);
+    await renderRouter(routes, { initialUrl: '/home' });
+    expect(await routerScreen.findByText('Connect an agent to start sessions')).toBeVisible();
+    await act(async () => { fireEvent.press(routerScreen.getByRole('button', { name: 'Open pull requests' })); });
+    await waitFor(() => expect(routerScreen).toHavePathname('/pulls'));
   });
 
   it('is hidden when an agent is ready', async () => {

@@ -20,7 +20,7 @@ import { newWorkRoute, sessionRoute } from '../../navigation/routes';
 import { sans, useTheme, withAlpha, type Theme } from '../../theme/tokens';
 import { useResource } from '../../workflow/hooks';
 import { stackLabel } from '../../workflow/model';
-import { WEB_APP_URL } from '../settings/about';
+import { agentConnected, AgentRequiredSheet, type AgentRequiredAction } from '../agents/agentRequired';
 import { AutomationToggles } from './AutomationToggles';
 import { fixAgentChoices, linkedTaskState, prActions, startPrFix, type FixOutcome } from './actions';
 import { CodeReviewSection, CodeReviewSelectionBar, CodeReviewStartSheet, useCodeReview } from './CodeReviewSection';
@@ -121,7 +121,8 @@ export function PullRequestDetailScreen() {
   const files = useResource<PRFile[]>('prFiles', id, Boolean(row) && seen.has('files'));
   const reviews = useResource<PRReviewDetail>('prReviews', id, Boolean(row) && seen.has('reviews'));
   const writable = Boolean(row && canWorkOnPr(row) && row.state === 'open');
-  const providers = useResource<CloudProviderInfo[]>('providers', '', writable);
+  // Every open PR: a code review needs an agent on somebody else's PR too.
+  const providers = useResource<CloudProviderInfo[]>('providers', '', Boolean(row));
   // Also read for the code review's reporting bar, so it is needed on every PR.
   const workspace = useResource<Workspace>('workspace', '', Boolean(row));
   const environments = useResource<Environment[]>('environments', '', writable);
@@ -132,6 +133,7 @@ export function PullRequestDetailScreen() {
   const links = usePrLinkMenu();
   const [busy, setBusy] = useState<Busy>(null);
   const [reviewSheet, setReviewSheet] = useState(false);
+  const [agentPrompt, setAgentPrompt] = useState<AgentRequiredAction | null>(null);
   const sessionsOffered = featureOffered(useFeatures(), 'workbenches');
   const [reviewPrompt, setReviewPrompt] = useState<PRReviewEvent | null>(null);
   const toast = useToast();
@@ -220,15 +222,18 @@ export function PullRequestDetailScreen() {
       const outcome: FixOutcome = await startPrFix(workflow, row, { providers: providers.data ?? [], environments: environments.data ?? [],
         workspace: workspace.data, choice });
       if (outcome.kind === 'blocked') Alert.alert('Nothing to hand to an agent', fixBlockedMessage(outcome.reason));
-      else if (outcome.kind === 'no_agent') Alert.alert('Connect an agent', 'Connect your Claude or ChatGPT subscription in Talyn on the web, in Settings, Integrations.', [
-        { text: 'Close', style: 'cancel' }, { text: 'Open Talyn on the web', onPress: () => openExternal(WEB_APP_URL) },
-      ]);
+      else if (outcome.kind === 'no_agent') setAgentPrompt('fix_pr');
       else if (outcome.kind === 'session') setNotice({ message: `Sent to the session ${outcome.name}.`, session: outcome });
       else {
         trackEvent('pr_fix_task_started', { pr_number: row.number, blocking_reason: row.summary.blockingReason });
         setNotice({ message: 'An agent is working on this pull request.' });
       }
     });
+  };
+  // A review runs on an agent: with none connected, ask for one instead of starting a review that fails.
+  const openReview = () => {
+    if (agentConnected(providers.data) === false) setAgentPrompt('code_review');
+    else setReviewSheet(true);
   };
   const pickAgent = () => {
     const choices = fixAgentChoices(providers.data ?? [], workspace.data);
@@ -285,7 +290,7 @@ export function PullRequestDetailScreen() {
       case 'resubmit': resubmit(); break;
       case 'requeue': requeue(); break;
       case 'session': if (step?.session) router.push(sessionRoute(step.session.id)); break;
-      case 'review': setReviewSheet(true); break;
+      case 'review': openReview(); break;
       case 'findings': selectTab('findings'); break;
       case 'open': if (url) openExternal(url); break;
       case 'approve': setReviewPrompt('approve'); break;
@@ -303,7 +308,7 @@ export function PullRequestDetailScreen() {
     // Like web's "Open in session": a new session on this pull request's branch. A PR with a session has "View session" instead.
     if (sessionsOffered && row.state === 'open' && !row.session) items.push({ label: 'Open in session',
       icon: { ios: 'terminal', android: 'terminal' }, onPress: () => router.push(newWorkRoute('session', { pullRequest: row.id })) });
-    if (row.state === 'open' && kind !== 'review') items.push({ label: 'Review with Talyn', icon: PRIMARY_ICON.review, onPress: () => setReviewSheet(true) });
+    if (row.state === 'open' && kind !== 'review') items.push({ label: 'Review with Talyn', icon: PRIMARY_ICON.review, onPress: openReview });
     if (actions.queue) items.push({ label: row.mergeQueued ? 'Leave merge queue' : 'Add to merge queue', icon: PRIMARY_ICON.queue,
       disabled: queueBusy, onPress: () => toggleQueue(!row.mergeQueued) });
     if (actions.resubmit && kind !== 'resubmit') items.push({ label: 'Re-submit to Trunk', icon: PRIMARY_ICON.resubmit, disabled: busyAny, onPress: resubmit });
@@ -386,7 +391,7 @@ export function PullRequestDetailScreen() {
         {shownTab === 'files' ? <FilesTab files={files} offline={offline} url={url} /> : null}
         {shownTab === 'reviews' ? <ReviewsTab reviews={reviews} offline={offline} url={url} now={now} /> : null}
         {shownTab === 'findings' ? <CodeReviewSection review={codeReview} open={row.state === 'open'} openSheet={sheet.open}
-          onReviewRequest={() => setReviewSheet(true)} /> : null}
+          onReviewRequest={openReview} /> : null}
       </> : state.status === 'deleted' || state.status === 'unauthorized'
         ? <Row title="Back to pull requests" href={pullsRoute('mine')} chevron divider={false} /> : null}
     </ScrollView>
@@ -412,6 +417,7 @@ export function PullRequestDetailScreen() {
       optional={reviewPrompt !== 'request_changes'} submitLabel={reviewPrompt === 'request_changes' ? 'Request changes' : 'Approve'}
       onCancel={() => setReviewPrompt(null)} onSubmit={(value) => { if (reviewPrompt) submitReview(reviewPrompt, value); }} />
     <CodeReviewStartSheet review={codeReview} visible={reviewSheet} onClose={() => setReviewSheet(false)} onStarted={() => selectTab('findings')} />
+    <AgentRequiredSheet action={agentPrompt} onClose={() => setAgentPrompt(null)} />
     {links.toast}
     {toast.element}
     {sheet.sheet}

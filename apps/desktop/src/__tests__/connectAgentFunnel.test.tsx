@@ -21,6 +21,7 @@ type Harness = {
   open: boolean;
   pending: unknown;
   source: string | null;
+  action: string | null;
   providerReady: boolean;
   createPostHogTask: jest.Mock;
   runSkillTask: jest.Mock;
@@ -34,6 +35,7 @@ const h = (): Harness =>
     open: false,
     pending: null,
     source: null,
+    action: null,
     providerReady: false,
     createPostHogTask: jest.fn(async () => true),
     runSkillTask: jest.fn(async () => true),
@@ -52,6 +54,7 @@ jest.mock('../renderer/components/panels/github/useGitHubActions', () => ({
     };
   },
 }));
+jest.mock('../renderer/components/widgets/PostHogCodeRetirement', () => ({ usePostHogCodeOffered: () => false }));
 jest.mock('../renderer/stores/workspace', () => ({
   useWorkspaceStore: (sel: (s: unknown) => unknown) => {
     const s = (globalThis as unknown as { __talynConnect: Harness }).__talynConnect;
@@ -59,6 +62,8 @@ jest.mock('../renderer/stores/workspace', () => ({
       connectAgentOpen: s.open,
       pendingCloudTask: s.pending,
       connectAgentSource: s.source,
+      connectAgentAction: s.action,
+      cloudProviders: null,
       closeConnectAgent: s.closeConnectAgent,
     });
   },
@@ -76,6 +81,7 @@ beforeEach(() => {
   s.open = false;
   s.pending = null;
   s.source = null;
+  s.action = null;
   s.providerReady = false;
   s.createPostHogTask = jest.fn(async () => true);
   s.runSkillTask = jest.fn(async () => true);
@@ -184,5 +190,34 @@ describe('connect_agent_dispatched — the ask paying off', () => {
     await waitFor(() => expect(calls('connect_agent_opened')).toHaveLength(1));
     expect(calls('connect_agent_dispatched')).toHaveLength(0);
     expect(h().createPostHogTask).not.toHaveBeenCalled();
+  });
+});
+
+describe('agent_required_prompt_viewed: an action that needs an agent', () => {
+  it.each([
+    ['start_session', 'Connect Claude or ChatGPT so Talyn can run this session.'],
+    ['fix_pr', 'Connect Claude or ChatGPT so Talyn can fix this pull request.'],
+    ['code_review', 'Connect Claude or ChatGPT so Talyn can review this pull request.'],
+    ['loop', 'Connect Claude or ChatGPT so Talyn can run this scheduled rule.'],
+  ])('%s: says why in one sentence and records the action', (action, sentence) => {
+    Object.assign(h(), { open: true, source: 'agent_required', action });
+    render(<ConnectAgentModal />);
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(calls('agent_required_prompt_viewed')).toEqual([
+      ['agent_required_prompt_viewed', { action, source: 'agent_required' }],
+    ]);
+  });
+
+  it('records one prompt per open', () => {
+    Object.assign(h(), { open: true, source: 'agent_required', action: 'code_review' });
+    const { rerender } = render(<ConnectAgentModal />);
+    rerender(<ConnectAgentModal />);
+    expect(calls('agent_required_prompt_viewed')).toHaveLength(1);
+  });
+
+  it('says nothing extra for a plain connect click', () => {
+    Object.assign(h(), { open: true, source: 'banner' });
+    render(<ConnectAgentModal />);
+    expect(calls('agent_required_prompt_viewed')).toHaveLength(0);
   });
 });

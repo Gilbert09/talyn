@@ -28,6 +28,10 @@ jest.mock('../auth/AuthProvider', () => ({
 }));
 jest.mock('../lib/analytics', () => ({ trackEvent: jest.fn() }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
+jest.mock('../features/agents/connect/ConnectAgentSheet', () => {
+  const { Text } = jest.requireActual('react-native');
+  return { ConnectAgentSheet: ({ visible, title }: { visible: boolean; title?: string }) => visible ? <Text>{title ?? 'Connect an agent'}</Text> : null };
+});
 beforeEach(() => { (trackEvent as jest.Mock).mockClear(); mockActive.store.dispose(); mockActive = fixture(); mockRouter.push.mockClear(); });
 afterEach(() => { mockActive.store.dispose(); jest.restoreAllMocks(); });
 
@@ -480,5 +484,35 @@ describe('PR detail analytics', () => {
     await fireEvent.press(await screen.findByRole('tab', { name: 'Deep' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Start review' }));
     await waitFor(() => expect(events('code_review_started')).toEqual([{ preset: expect.any(String), depth: expect.any(String) }]));
+  });
+});
+
+describe('PR detail with no agent connected', () => {
+  const noAgent = () => mockActive.api.cloudProviders.list.mockResolvedValue(
+    [{ type: 'selfhosted', displayName: 'Talyn Fleet', connected: false, connectedAgents: [] }] as never);
+  const prompts = () => (trackEvent as jest.Mock).mock.calls.filter(([name]) => name === 'agent_required_prompt_viewed').map(([, props]) => props);
+
+  it('Fix with agent opens the connect sheet with the reason', async () => {
+    noAgent();
+    const row = mine({}, { blockingReason: 'checks_failed', ciStatus: 'failing_required', checks: { total: 1, passed: 0, failed: 1, inProgress: 0, skipped: 0 } });
+    serve(row, { checkContexts: [check('lint', 'failure')] });
+    await render(<PullRequestDetailScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Fix with agent' }));
+    expect(await screen.findByText('Connect Claude or ChatGPT so Talyn can fix this pull request.')).toBeVisible();
+    expect(mockActive.api.tasks.create).not.toHaveBeenCalled();
+    expect(prompts()).toEqual([{ action: 'fix_pr' }]);
+  });
+
+  it('Review with Talyn opens the connect sheet instead of the review sheet', async () => {
+    noAgent();
+    serve(mine());
+    await render(<PullRequestDetailScreen />);
+    await waitFor(() => expect(mockActive.api.cloudProviders.list).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    await openMenu();
+    await fireEvent.press(screen.getByRole('button', { name: 'Review with Talyn' }));
+    expect(await screen.findByText('Connect Claude or ChatGPT so Talyn can review this pull request.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Start review' })).toBeNull();
+    expect(prompts()).toEqual([{ action: 'code_review' }]);
   });
 });

@@ -25,6 +25,7 @@ import {
   AgentPicker,
   ANY_REPOSITORY,
   ConnectAgentNotice,
+  NoAgentNotice,
   BaseBranchField,
   ControlChip,
   CreateFromPopover,
@@ -54,6 +55,8 @@ export function NewWorkbenchPage() {
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId) ?? null);
   const repositories = useWorkspaceStore((s) => s.repositories);
   const openSettings = useWorkspaceStore((s) => s.openSettings);
+  const openConnectAgent = useWorkspaceStore((s) => s.openConnectAgent);
+  const navigate = useNavigationStore((s) => s.navigate);
   const prRows = usePullRequestStore((s) => s.rows);
   const request = useWorkbenchStore((s) => s.newWorkbench);
   const workbenches = useWorkspaceWorkbenches();
@@ -217,17 +220,24 @@ export function NewWorkbenchPage() {
     });
   };
 
+  // No agent is connected (the sandbox itself is fine): the send button stays
+  // live and asks to connect one, rather than sitting disabled with no way forward.
+  const agentMissing = readinessKnown && !agentOk.available && agentOk.connect !== undefined;
   const blockedReason = mode === 'session' && !repo
     ? 'Choose a repository.'
-    : !sandbox.available
+    : !sandbox.available && !agentMissing
       ? sandbox.reason
-      : !agentOk.available
+      : !agentOk.available && !agentMissing
         ? agentOk.reason
         : null;
   const canCreate = Boolean(workspaceId && (mode === 'thread' || repo)) && !blockedReason && !busy && images.pendingUploads === 0;
 
   const submit = async (text: string) => {
     if (!canCreate || !workspaceId || (mode === 'session' && !repo)) return;
+    if (agentMissing) {
+      openConnectAgent(null, 'agent_required', 'start_session');
+      return;
+    }
     const wb = await create({
       workspaceId,
       ...(mode === 'thread' ? { kind: 'thread' as const } : { repositoryId: repo!.id, repoFullName: repo!.fullName }),
@@ -292,7 +302,7 @@ export function NewWorkbenchPage() {
   };
 
   const error = createError;
-  const unavailable = readinessKnown && !sandbox.available;
+  const unavailable = readinessKnown && !sandbox.available && !agentMissing;
   // Only when a session can start at all: otherwise "Sandbox unavailable" already says why.
   const missingAgents = readinessKnown && sandbox.available ? unconnectedAgents(agent, choiceFor) : [];
   const connectAgent = () => openSettings('integrations');
@@ -418,7 +428,7 @@ export function NewWorkbenchPage() {
               <EffortPicker model={model} value={effort} onChange={setEffort} />
             </div>
 
-            {(error || unavailable || agentOk.warning || missingAgents.length > 0) && (
+            {(error || unavailable || agentOk.warning || missingAgents.length > 0 || agentMissing) && (
               <div className="space-y-0.5 px-2 text-xs" aria-live="polite">
                 {error && (
                   <p role="alert" className="text-destructive">
@@ -453,6 +463,12 @@ export function NewWorkbenchPage() {
                 )}
                 {agentOk.available && agentOk.warning && <p className="text-muted-foreground">{agentOk.warning}</p>}
                 <ConnectAgentNotice agents={missingAgents} onConnect={connectAgent} />
+                {agentMissing && (
+                  <NoAgentNotice
+                    onConnect={() => openConnectAgent(null, 'agent_required', 'start_session')}
+                    onOpenPullRequests={() => navigate({ view: 'prs', tab: 'my_prs' })}
+                  />
+                )}
               </div>
             )}
           </div>

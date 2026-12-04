@@ -28,6 +28,7 @@ import {
   ANY_REPOSITORY,
   BaseBranchField,
   ConnectAgentNotice,
+  NoAgentNotice,
   ControlChip,
   CreateFromPopover,
   NEW_BRANCH,
@@ -72,6 +73,8 @@ export function NewWorkbenchPage() {
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId) ?? null);
   const repositories = useWorkspaceStore((s) => s.repositories);
   const openSettings = useWorkspaceStore((s) => s.openSettings);
+  const openConnectAgent = useWorkspaceStore((s) => s.openConnectAgent);
+  const navigate = useNavigationStore((s) => s.navigate);
   const sessionsOffered = useWorkspaceStore((s) => workbenchesOffered(s.features));
   const prRows = usePullRequestStore((s) => s.rows);
   const request = useWorkbenchStore((s) => s.newWorkbench);
@@ -267,11 +270,15 @@ export function NewWorkbenchPage() {
     });
   };
 
+  // No cloud agent is connected (the sandbox itself is fine): the send button
+  // stays live and asks to connect one, rather than sitting disabled with no way forward.
+  const agentMissing =
+    readinessKnown && effectiveRuntime === 'sandbox' && !agentOk.available && agentOk.connect !== undefined;
   const blockedReason = mode === 'session' && !repo
     ? 'Choose a repository.'
-    : !runtimes[effectiveRuntime].available
+    : !runtimes[effectiveRuntime].available && !agentMissing
       ? runtimes[effectiveRuntime].reason
-      : !agentOk.available
+      : !agentOk.available && !agentMissing
         ? agentOk.reason
         : mode === 'session' && runtime === 'local' && repo && !repoPath
           ? `Choose the folder of your ${repo.fullName} checkout.`
@@ -280,6 +287,10 @@ export function NewWorkbenchPage() {
 
   const submit = async (text: string) => {
     if (!canCreate || !workspaceId || (mode === 'session' && !repo)) return;
+    if (agentMissing) {
+      openConnectAgent(null, 'agent_required', 'start_session');
+      return;
+    }
     setPathError(null);
     const wb = await create({
       workspaceId,
@@ -368,7 +379,9 @@ export function NewWorkbenchPage() {
 
   const error = createError ?? (mode === 'session' ? pathError : null);
   const unavailable = readinessKnown
-    ? (mode === 'thread' ? ['sandbox'] as const : ['sandbox', 'local'] as const).filter((r) => !runtimes[r].available)
+    ? (mode === 'thread' ? ['sandbox'] as const : ['sandbox', 'local'] as const).filter(
+        (r) => !runtimes[r].available && !(r === 'sandbox' && agentMissing)
+      )
     : [];
   // Only when a sandbox session can start at all: otherwise "Sandbox unavailable" already says why.
   const missingAgents =
@@ -525,7 +538,7 @@ export function NewWorkbenchPage() {
               )}
             </div>
 
-            {(error || unavailable.length > 0 || agentOk.warning || missingAgents.length > 0) && (
+            {(error || unavailable.length > 0 || agentOk.warning || missingAgents.length > 0 || agentMissing) && (
               <div className="space-y-0.5 px-2 text-xs" aria-live="polite">
                 {error && (
                   <p role="alert" className="text-destructive">
@@ -563,6 +576,12 @@ export function NewWorkbenchPage() {
                 ))}
                 {agentOk.available && agentOk.warning && <p className="text-muted-foreground">{agentOk.warning}</p>}
                 <ConnectAgentNotice agents={missingAgents} onConnect={connectAgent} />
+                {agentMissing && (
+                  <NoAgentNotice
+                    onConnect={() => openConnectAgent(null, 'agent_required', 'start_session')}
+                    onOpenPullRequests={() => navigate({ view: 'prs', tab: 'my_prs' })}
+                  />
+                )}
               </div>
             )}
 

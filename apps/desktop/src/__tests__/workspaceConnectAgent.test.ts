@@ -75,4 +75,23 @@ describe('workspace store — connect-agent modal state', () => {
     expect(s.connectAgentOpen).toBe(true);
     expect(s.pendingCloudTask).toBeNull();
   });
+
+  // The action picks the modal's one-sentence reason and is the `action` on
+  // `agent_required_prompt_viewed`. A stashed task carries its own.
+  it.each([
+    [{ kind: 'fix', row }, undefined, 'fix_pr'],
+    [{ kind: 'skill', row, skill }, undefined, 'run_skill'],
+    [null, 'start_session', 'start_session'],
+    [null, 'code_review', 'code_review'],
+    [null, undefined, null],
+  ] as const)('records the action that needs an agent (%#)', (pending, action, expected) => {
+    useWorkspaceStore.getState().openConnectAgent(pending as never, 'agent_required', action);
+    expect(useWorkspaceStore.getState().connectAgentAction).toBe(expected);
+  });
+
+  it('closeConnectAgent clears the action, so the next open cannot inherit it', () => {
+    useWorkspaceStore.getState().openConnectAgent(null, 'agent_required', 'loop');
+    useWorkspaceStore.getState().closeConnectAgent();
+    expect(useWorkspaceStore.getState().connectAgentAction).toBeNull();
+  });
 });

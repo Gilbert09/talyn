@@ -2,6 +2,18 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## Useful without an agent (2026-12-04)
+
+PostHog showed the onboarding agent step as the main leak: 27 people reached it, 5 connected an agent and 17 skipped. A skip landed on the session composer, which could not run anything, so the app looked broken.
+
+- A skip now lands on My PRs, and the step says "You can still track and merge pull requests."
+- The actions that need an agent stay visible. With no agent, they open the existing connect modal (web, desktop) or sheet (mobile) with one sentence that says why. The actions are: start a session, Fix, a code review, fixing review findings, and new or run-now schedules.
+- The gate is `useAgentRequired()` in `lib/agentRequired.ts` (web, desktop) and `features/agents/agentRequired.tsx` (mobile). It lets an action through while the provider list loads, so a slow load never blocks somebody who has an agent.
+- `openConnectAgent` takes an optional `action`. A stashed fix or skill fills it in. `agent_required_prompt_viewed { action, source }` fires once per open.
+- Mobile home's connect card has an "Open pull requests" button. With a repository and no agent, home shows the composer under that card, not the welcome screen.
+
+Not done: `SpaceHomePage` (spaces flag) keeps the old disabled send button on web and desktop. A mobile Fix does not run by itself after you connect an agent, as it does on web.
+
 ## Landing panel for links from pull requests (2026-12-04)
 
 The web app checks sign-in before handling `/open/session/:id` and `/open/task/:id`.

@@ -4,12 +4,15 @@ import { toast } from '../../stores/toast';
 import { captureAnalyticsException, trackEvent } from '../../lib/analytics';
 import { maybeHandleBillingLimit } from '../../stores/billing';
 import { usePullRequestStore } from '../../stores/pullRequests';
+import { useAgentRequired } from '../../lib/agentRequired';
 
 /** Starts a code review of the pull request, with the toasts and analytics of the PR tab. */
 export function useStartCodeReview(pr: Pick<PRRow, 'id'> | null): { busy: boolean; start: () => Promise<void> } {
   const [busy, setBusy] = useState(false);
+  const { requireAgent } = useAgentRequired();
   const start = async () => {
     if (!pr || busy) return;
+    if (!requireAgent('code_review')) return;
     setBusy(true);
     try {
       const next = await api.pullRequests.startCodeReview(pr.id);

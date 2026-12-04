@@ -93,6 +93,17 @@ const CODEX_ONLY: WorkbenchReadiness = {
   },
 };
 
+const NO_AGENT: WorkbenchReadiness = {
+  sandbox: {
+    ok: true,
+    reasons: [],
+    agents: {
+      claude: { ok: false, reason: { code: 'agent_not_connected', message: 'Connect Claude to Talyn Fleet.' } },
+      codex: { ok: false, reason: { code: 'agent_not_connected', message: 'Connect Codex to Talyn Fleet.' } },
+    },
+  },
+};
+
 const CLAUDE_EXPIRED: WorkbenchReadiness = {
   sandbox: {
     ok: true,
@@ -530,6 +541,38 @@ describe('NewWorkbenchPage', () => {
       expect(screen.queryByText(/is not connected to this workspace/)).toBeNull();
       expect(modelOption('GPT-6.1 Terra')).toBeUndefined();
       expect(screen.getByRole('combobox', { name: 'Model' }).querySelector('optgroup')).toBeNull();
+    });
+
+    it('with no agent at all, keeps send live and asks to connect one instead of creating', async () => {
+      useWorkspaceStore.getState().closeConnectAgent();
+      mockReadiness.mockResolvedValue(NO_AGENT);
+      await renderPage();
+      expect(
+        await screen.findByText(/Connect Claude or ChatGPT so Talyn can run this session\. You can still track and merge pull requests\./)
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Sandbox unavailable:/)).toBeNull();
+      fireEvent.change(textarea(), { target: { value: 'Read the code' } });
+      const send = screen.getByRole('button', { name: 'Create and start' });
+      expect(send).not.toBeDisabled();
+      fireEvent.click(send);
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(useWorkspaceStore.getState()).toMatchObject({
+        connectAgentOpen: true,
+        connectAgentSource: 'agent_required',
+        connectAgentAction: 'start_session',
+      });
+      useWorkspaceStore.getState().closeConnectAgent();
+    });
+
+    it('with no agent at all, links to the pull requests', async () => {
+      const navigate = vi.fn();
+      const realNavigate = useNavigationStore.getState().navigate;
+      mockReadiness.mockResolvedValue(NO_AGENT);
+      await renderPage();
+      useNavigationStore.setState({ navigate } as never);
+      fireEvent.click(await screen.findByRole('button', { name: 'Open pull requests' }));
+      expect(navigate).toHaveBeenCalledWith({ view: 'prs', tab: 'my_prs' });
+      useNavigationStore.setState({ navigate: realNavigate });
     });
 
     it('leaves it to "Sandbox unavailable" when no agent can run', async () => {

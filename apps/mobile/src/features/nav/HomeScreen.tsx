@@ -16,6 +16,7 @@ import { NewWorkScreen } from '../create/NewWorkScreen';
 import { nothingConnected } from '../onboarding/readiness';
 import { FleetReconnectNotice } from '../agents/FleetReconnectNotice';
 import { ConnectAgentSheet } from '../agents/connect/ConnectAgentSheet';
+import { pullsRoute } from '../prs/lists';
 import { ConnectAgentModal, ReadinessChecklist } from '../onboarding/ReadinessChecklist';
 import { PullRequestsScreen } from '../prs/PullRequestsScreen';
 import { useActiveContext } from '../spaces/context';
@@ -59,6 +60,7 @@ export function agentNoticeVisible(status: string, readiness: WorkbenchReadiness
 /** A permanent card, shown until an agent is connected. */
 export function ConnectAgentNotice() {
   const c = useTheme();
+  const router = useRouter();
   const { workflow } = useMobileRuntime();
   const [connecting, setConnecting] = useState(false);
   const viewed = useRef(false);
@@ -74,6 +76,7 @@ export function ConnectAgentNotice() {
     </AppText>
     <View style={styles.noticeAction}>
       <Button size="sm" title="Connect an agent" onPress={() => { trackEvent('connect_agent_banner_clicked'); setConnecting(true); }} />
+      <Button size="sm" variant="quiet" title="Open pull requests" onPress={() => router.push(pullsRoute('mine'))} />
     </View>
     <ConnectAgentSheet visible={connecting} onClose={() => setConnecting(false)}
       onConnected={() => { workflow.refresh('readiness'); workflow.refresh('providers'); }} />
@@ -116,7 +119,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   notice: { gap: 8, margin: 12, padding: 14, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
   noticeTitle: { fontSize: 15, lineHeight: 20, ...sans(600) },
-  noticeAction: { alignSelf: 'flex-start' },
+  noticeAction: { alignSelf: 'flex-start', flexDirection: 'row', gap: 8 },
   headerTitle: { fontSize: 16, lineHeight: 22, ...sans(600) },
   page: { flexGrow: 1, justifyContent: 'center', gap: 20, paddingHorizontal: 20, paddingVertical: 32, width: '100%', maxWidth: 480, alignSelf: 'center' },
   hero: { alignItems: 'center', gap: 8 },

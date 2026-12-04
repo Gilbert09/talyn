@@ -18,6 +18,7 @@ import { useWorkspaceStore } from '../../../stores/workspace';
 import { maybeHandleBillingLimit, useBillingStore } from '../../../stores/billing';
 import { captureAnalyticsException, trackEvent } from '../../../lib/analytics';
 import { cn } from '../../../lib/utils';
+import { useAgentRequired } from '../../../lib/agentRequired';
 import { takeAutomationTarget, useAutomationFocus } from '../../../lib/automationFocus';
 import { FeedbackButton } from '../workflows/FeedbackButton';
 import { useLoops } from './useLoops';
@@ -197,6 +198,7 @@ export function LoopsPanel() {
   const [deleting, setDeleting] = useState(false);
   const [starting, setStarting] = useState<ReadonlySet<string>>(() => new Set());
   const navigate = useNavigationStore((s) => s.navigate);
+  const { requireAgent } = useAgentRequired();
   const selectTask = useWorkspaceStore((s) => s.selectTask);
   const setActivePanel = useWorkspaceStore((s) => s.setActivePanel);
 
@@ -232,6 +234,7 @@ export function LoopsPanel() {
    * off); both mean "no reason to refuse" and fall through to the editor.
    */
   const openNew = () => {
+    if (!requireAgent('loop')) return;
     const status = useBillingStore.getState().status;
     if (status && status.loopLimit != null && status.loops >= status.loopLimit) {
       trackEvent('paywall_shown', {
@@ -343,6 +346,7 @@ export function LoopsPanel() {
    */
   const doRunNow = async (loop: LoopWithStats) => {
     if (starting.has(loop.id)) return;
+    if (!requireAgent('loop')) return;
     setStarting((prev) => new Set(prev).add(loop.id));
     setExpandedId(loop.id);
     try {

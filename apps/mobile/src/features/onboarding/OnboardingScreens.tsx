@@ -10,7 +10,9 @@ import { agentReady, agentStepSkippable, type OnboardingStep } from '../../navig
 import { HOME } from '../../navigation/routes';
 import { useOnboardingGate } from '../../navigation/useOnboardingGate';
 import { workspaceGate } from '../../navigation/workspaceGate';
+import { WORKS_WITHOUT_AGENT } from '../agents/agentRequired';
 import { ConnectAgentPanel } from '../agents/connect/ConnectAgentSheet';
+import { pullsRoute } from '../prs/lists';
 import { RepositoriesPanel } from '../repositories/RepositoriesScreen';
 import { ConnectGitHubStep } from './ConnectGitHubStep';
 import { useGithubConnection } from './githubFlow';
@@ -94,11 +96,13 @@ export function AgentStepScreen() {
   const ready = agentReady(readiness.data);
   const fleetDown = agentStepSkippable(readiness.data);
   const next = () => { completed('agent'); router.push(stepRoute('notifications')); };
-  // Skipping ends onboarding on this device and goes home, where a notice asks for an agent.
+  // Skipping ends onboarding on this device and opens the pull requests, which
+  // work with only GitHub connected. Home sits under them with the connect notice.
   const skip = () => {
     trackEvent('onboarding_agent_skipped', { github_connected: true, repos_watched: repositories.data?.length ?? 0, fleet_usable: !fleetDown });
     finish();
     router.replace(HOME);
+    router.push(pullsRoute('mine'));
   };
   return <OnboardingShell step="agent" footer={<Footer step="agent" canAdvance={ready} next={next} skip={ready ? undefined : skip} />}>
     <AppText variant="meta" tone="muted">Use your Claude or ChatGPT subscription. Sessions run on your own plan.</AppText>
@@ -106,6 +110,7 @@ export function AgentStepScreen() {
       onConnected={() => { workflow.refresh('readiness'); workflow.refresh('providers'); }} />
     <ReadinessChecklist readiness={readiness.data} />
     {ready ? null : <AppText variant="meta" tone="muted">You need a connected agent to start sessions. You can connect one later.</AppText>}
+    {ready ? null : <AppText variant="meta" tone="muted">Skip for now. {WORKS_WITHOUT_AGENT}</AppText>}
   </OnboardingShell>;
 }
 

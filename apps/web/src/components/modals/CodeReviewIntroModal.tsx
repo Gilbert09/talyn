@@ -5,6 +5,7 @@ import { usePullRequestStore } from '../../stores/pullRequests';
 import { useWorkspaceStore } from '../../stores/workspace';
 import { useBillingStore, maybeHandleBillingLimit } from '../../stores/billing';
 import { captureAnalyticsException, trackEvent } from '../../lib/analytics';
+import { useAgentRequired } from '../../lib/agentRequired';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 
@@ -38,6 +39,7 @@ export function CodeReviewIntroModal({
   const rows = usePullRequestStore((s) => s.rows);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const status = useBillingStore((s) => s.status);
+  const { requireAgent } = useAgentRequired();
   const [busy, setBusy] = useState(false);
 
   const example = rows.find((r) => r.id === examplePrId);
@@ -48,6 +50,10 @@ export function CodeReviewIntroModal({
 
   const reviewIt = async () => {
     if (!example) return;
+    if (!requireAgent('code_review')) {
+      onClose();
+      return;
+    }
     setBusy(true);
     try {
       const review = await api.pullRequests.startCodeReview(example.id);

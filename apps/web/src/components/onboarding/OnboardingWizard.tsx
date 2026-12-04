@@ -18,6 +18,9 @@ import { usePostHogCodeOffered } from '../widgets/PostHogCodeRetirement';
 
 const GITHUB_POLL_MS = 4000;
 
+/** Under "Skip for now": what still works with no agent connected. */
+const SKIP_AGENT_NOTE = 'You can still track and merge pull requests.';
+
 const STEPS = [
   { key: 'github', title: 'Connect GitHub' },
   { key: 'repos', title: 'Choose where your agent will work.' },
@@ -132,10 +135,12 @@ export function OnboardingWizard() {
     finishOnboarding();
   }
 
-  // The first-session step needs an agent, so a skip here ends onboarding.
+  // The first-session step needs an agent, so a skip here ends onboarding. It
+  // lands on the pull requests, which work with only GitHub connected: home is
+  // a session composer that cannot run anything yet.
   function handleSkipAgent() {
     trackEvent('onboarding_agent_skipped');
-    navigate({ view: 'home' }, { replace: true });
+    navigate({ view: 'prs', tab: 'my_prs' }, { replace: true });
     finishOnboarding({ agentSkipped: true });
   }
 
@@ -214,6 +219,7 @@ export function OnboardingWizard() {
             >
               Skip for now
             </button>
+            <p className="mt-1 text-[13px] text-muted-foreground">{SKIP_AGENT_NOTE}</p>
           </div>
         )}
 

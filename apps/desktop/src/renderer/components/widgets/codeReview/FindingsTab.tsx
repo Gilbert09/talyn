@@ -43,6 +43,7 @@ import { ConfirmDialog } from '../../ui/confirm-dialog';
 import { Progress } from '../../ui/progress';
 import { cn } from '../../../lib/utils';
 import { Markdown } from '../../../lib/markdown';
+import { useAgentRequired } from '../../../lib/agentRequired';
 import { PatchDiff } from '@pierre/diffs/react';
 import type { PRFile } from '../../../lib/api';
 
@@ -99,6 +100,7 @@ export function FindingsTab({
   const [showDropped, setShowDropped] = useState(false);
   const [showFixed, setShowFixed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { requireAgent } = useAgentRequired();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Which pull request this is, in words, for the confirmation before a post.
@@ -256,6 +258,7 @@ export function FindingsTab({
   }, [findings]);
 
   async function startReview(opts: { reset?: boolean } = {}) {
+    if (!requireAgent('code_review')) return;
     setBusy(true);
     setError(null);
     try {
@@ -288,6 +291,7 @@ export function FindingsTab({
    */
   async function fixFindings(ids: string[]) {
     if (!ids.length) return;
+    if (!requireAgent('fix_pr')) return;
     setBusy(true);
     setError(null);
     setNotice(null);

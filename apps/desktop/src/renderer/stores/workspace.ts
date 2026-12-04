@@ -71,7 +71,13 @@ import type {
  * rather than a free string: these values are read as a breakdown in the
  * connect funnel, and a typo there is a silently separate bucket.
  */
-export type ConnectAgentSource = 'task_button' | 'pr_detail_banner' | 'banner' | 'unknown';
+export type ConnectAgentSource = 'task_button' | 'pr_detail_banner' | 'banner' | 'agent_required' | 'unknown';
+
+/**
+ * The action somebody tried that needs an agent. Picks the one sentence the
+ * connect modal shows and is the `action` on `agent_required_prompt_viewed`.
+ */
+export type AgentRequiredAction = 'start_session' | 'fix_pr' | 'run_skill' | 'code_review' | 'loop';
 
 export type PendingCloudTask =
   | { kind: 'fix'; row: PRRow; providerType?: string; model?: string }
@@ -397,6 +403,8 @@ interface WorkspaceState {
    * answerable question if the asking is attributed to a surface.
    */
   connectAgentSource: ConnectAgentSource | null;
+  /** The action that needs an agent, when an action opened the modal. Null for a plain "connect" click. */
+  connectAgentAction: AgentRequiredAction | null;
   // "What's new" modal — the release highlights since the version this client
   // last showed. `whatsNewChecked` lives here rather than in the component
   // because MainLayout remounts on every navigation in the web fork, and a
@@ -429,7 +437,11 @@ interface WorkspaceState {
   setFeatures: (features: Features | null) => void;
   /** Open the "connect an agent" modal, optionally stashing a task to auto-run
    *  the instant a provider connects. */
-  openConnectAgent: (pending?: PendingCloudTask | null, source?: ConnectAgentSource) => void;
+  openConnectAgent: (
+    pending?: PendingCloudTask | null,
+    source?: ConnectAgentSource,
+    action?: AgentRequiredAction | null
+  ) => void;
   /** Close the modal and drop any stashed task. */
   closeConnectAgent: () => void;
   /** Drop just the stashed task (after it has fired). */
@@ -506,6 +518,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   connectAgentOpen: false,
   pendingCloudTask: null,
   connectAgentSource: null,
+  connectAgentAction: null,
   whatsNewOpen: false,
   whatsNewEntries: [],
   whatsNewChecked: false,
@@ -565,10 +578,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
 
   setFeatures: (features) => set({ features }),
 
-  openConnectAgent: (pending = null, source = 'unknown') =>
-    set({ connectAgentOpen: true, pendingCloudTask: pending, connectAgentSource: source }),
+  openConnectAgent: (pending = null, source = 'unknown', action = null) =>
+    set({
+      connectAgentOpen: true,
+      pendingCloudTask: pending,
+      connectAgentSource: source,
+      // A stashed task says what it needs the agent for, so its callers need not.
+      connectAgentAction: action ?? (pending ? (pending.kind === 'fix' ? 'fix_pr' : 'run_skill') : null),
+    }),
   closeConnectAgent: () =>
-    set({ connectAgentOpen: false, pendingCloudTask: null, connectAgentSource: null }),
+    set({ connectAgentOpen: false, pendingCloudTask: null, connectAgentSource: null, connectAgentAction: null }),
   clearPendingCloudTask: () => set({ pendingCloudTask: null }),
 
   openWhatsNew: (whatsNewEntries) => set({ whatsNewOpen: true, whatsNewEntries }),
