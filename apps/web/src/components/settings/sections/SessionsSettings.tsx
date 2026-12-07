@@ -235,6 +235,7 @@ function ClaudeCoAuthorshipSection() {
 
 export function SessionsSettings() {
   const defaults = useSessionDefaults();
+  const antigravity = useWorkspaceStore((s) => s.features?.antigravity === true);
   const sidebarOrder = useWorkspaceStore((s) => s.sidebarOrder);
   const setSidebarOrder = useWorkspaceStore((s) => s.setSidebarOrder);
 
@@ -265,6 +266,7 @@ export function SessionsSettings() {
           >
             <option value="claude">Claude</option>
             <option value="codex">Codex</option>
+            {(antigravity || defaults.agent === 'antigravity') && <option value="antigravity">Antigravity</option>}
           </SettingsSelect>
         </SettingRow>
         <SettingRow label="Default models" description="Choose a model for each provider in Agents.">

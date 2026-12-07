@@ -56,6 +56,7 @@ describe('session defaults', () => {
 
   it.each([
     [{ agent: 'codex' as const }],
+    [{ agent: 'antigravity' as const }],
     [{ effort: 'high' as const }],
     [{ effort: 'low' as const }],
     [{ planMode: true }],

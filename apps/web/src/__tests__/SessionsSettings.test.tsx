@@ -13,6 +13,7 @@ const { update, setWorkspaces, setSidebarOrder, state } = vi.hoisted(() => ({
   setSidebarOrder: vi.fn(),
   state: {
     workspaces: [] as Workspace[],
+    features: { spaces: true } as Record<string, boolean>,
     context: { kind: 'personal', workspaceId: 'ws1' } as { kind: 'personal'; workspaceId: string } | { kind: 'space'; spaceId: string },
   },
 }));
@@ -27,7 +28,7 @@ vi.mock('../stores/workspace', () => ({
       setWorkspaces,
       sidebarOrder: 'active_first',
       setSidebarOrder,
-      features: { spaces: true },
+      features: state.features,
       currentContext: state.context,
     }),
 }));
@@ -44,6 +45,7 @@ const team = (homeWorkspaceId: string | null): SpacesTeam => ({
 beforeEach(() => {
   state.workspaces = [{ id: 'ws1', name: 'WS', settings: {} } as Workspace];
   state.context = { kind: 'personal', workspaceId: 'ws1' };
+  state.features = { spaces: true };
   useSpacesStore.setState({ teams: [team('ws2')] });
   update.mockResolvedValue({});
 });
@@ -116,6 +118,33 @@ describe('SessionsSettings', () => {
   it('says the session order applies in spaces too', () => {
     render(<SessionsSettings />);
     expect(screen.getByText(/This device uses this order in Personal and in every space/)).toBeTruthy();
+  });
+});
+
+describe('SessionsSettings default agent', () => {
+  const options = () => Array.from((screen.getByLabelText('Default agent') as HTMLSelectElement).options).map((o) => o.value);
+
+  it.each([
+    ['off', { spaces: true }, ['claude', 'codex']],
+    ['on', { spaces: true, antigravity: true }, ['claude', 'codex', 'antigravity']],
+  ])('with the Antigravity flag %s, lists %#', (_name, flags, expected) => {
+    state.features = flags;
+    render(<SessionsSettings />);
+    expect(options()).toEqual(expected);
+  });
+
+  it('saves Antigravity as the default agent', () => {
+    state.features = { spaces: true, antigravity: true };
+    render(<SessionsSettings />);
+    fireEvent.change(screen.getByLabelText('Default agent'), { target: { value: 'antigravity' } });
+    expect(JSON.parse(localStorage.getItem(SESSION_DEFAULTS_KEY) ?? '{}')).toMatchObject({ agent: 'antigravity' });
+    expect((screen.getByLabelText('Default agent') as HTMLSelectElement).value).toBe('antigravity');
+  });
+
+  it('keeps a stored Antigravity default visible when the flag is off', () => {
+    localStorage.setItem(SESSION_DEFAULTS_KEY, JSON.stringify({ agent: 'antigravity' }));
+    render(<SessionsSettings />);
+    expect((screen.getByLabelText('Default agent') as HTMLSelectElement).value).toBe('antigravity');
   });
 });
 
