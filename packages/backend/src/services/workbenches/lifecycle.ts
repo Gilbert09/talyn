@@ -1060,8 +1060,9 @@ export async function retryWorkbench(workbenchId: string): Promise<WorkbenchRow>
     statusMessage: 'Creating the sandbox',
     startProgress: null,
     sandboxId: oldBox ? nextSandboxId({ ...row, sandboxId: oldBox }) : sandboxIdFor(row.id),
-    // A stuck recovery of a lost box stays one, so the new box gets the checkpoint back.
-    sandboxState: stuck && row.sandboxState === 'lost' ? 'lost' : 'creating',
+    // A recovery of a lost box stays one, so the new box gets the checkpoint back.
+    // A failed recovery keeps `memoryRestorePending: 'lost'`: only a ready start clears it.
+    sandboxState: (stuck && row.sandboxState === 'lost') || row.memoryRestorePending === 'lost' ? 'lost' : 'creating',
     sandboxGeneration: null,
     fleetHost: null,
     settings: settingsWithoutFleetSandboxId(row),

@@ -22,7 +22,7 @@ The fix is in `services/workbenches/baseBranch.ts`. `provisionClaimed` calls `re
 
 `cloneScript` also names the cause now. When the fetch fails and `ls-remote` answers status 2 for the base, the last error line is "The base branch X no longer exists on GitHub." The fetch's exit status does not change.
 
-Retry goes through `provisionClaimed`, so a failed session gets the new base on Retry. One gap stays: Retry of a failed lost-box recovery sets `sandboxState: 'creating'`. `memoryRestorePending` stays `'lost'`, but `provisionClaimed` restores the work checkpoint only when `sandboxState` is `'lost'`. So that Retry does not restore the checkpoint. A failed restore from an archive keeps `memoryRestorePending: 'archive'`, so its Retry restores the archive.
+Retry goes through `provisionClaimed`, so a failed session gets the new base on Retry. Retry of a failed lost-box recovery used to set `sandboxState: 'creating'`, so the new box did not get the work checkpoint back. Retry now keeps `sandboxState: 'lost'` when `memoryRestorePending` is `'lost'`. Only a ready start clears that value, so it marks a recovery that did not finish. A failed restore from an archive keeps `memoryRestorePending: 'archive'`, so its Retry restores the archive.
 
 ## New users connect an agent (2026-12-04)
 

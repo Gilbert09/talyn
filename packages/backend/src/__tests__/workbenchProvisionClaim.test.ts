@@ -331,6 +331,17 @@ describe('one provision per session across instances', () => {
       expect(row).toMatchObject({ sandboxId: NEW_BOX, sandboxState: 'lost', memoryRestorePending: 'lost' });
     });
 
+    it.each([
+      ['a failed recovery of a lost box', 'lost', 'lost'],
+      ['a failed start of a new box', null, 'creating'],
+      ['a failed restore from the archive', 'archive', 'creating'],
+    ] as const)('a Retry of %s keeps the right sandbox state', async (_name, pending, state) => {
+      await updateWorkbench(WB, { status: 'error', sandboxId: OLD_BOX, sandboxState: 'error', memoryRestorePending: pending, statusMessage: 'boom' });
+      await holdClaim(2);
+      const row = await retryWorkbench(WB);
+      expect(row).toMatchObject({ status: 'provisioning', sandboxId: NEW_BOX, sandboxState: state, memoryRestorePending: pending });
+    });
+
     it('goes on when the sick host cannot delete the old box', async () => {
       await updateWorkbench(WB, { sandboxId: OLD_BOX, sandboxState: 'running' });
       await holdClaim(2);
