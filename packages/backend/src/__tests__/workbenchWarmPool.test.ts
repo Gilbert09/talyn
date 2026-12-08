@@ -164,9 +164,10 @@ describe('the warm pool', () => {
     it('checks out the base detached and probes no session branch', () => {
       const script = runtime.cloneScript({ repoFullName: 'o/r', branch: 'main', baseBranch: 'main' }, { warm: true });
       expect(script).toMatch(/git checkout --detach '?origin\/main'?$/m);
-      expect(script).not.toContain('ls-remote');
+      // The only ls-remote left is the deleted-base check after a failed fetch.
+      expect(script).not.toMatch(/ls-remote --exit-code --heads origin '?main'? >\/dev\/null;/);
       expect(script).not.toContain('checkout -b');
-      expect(runtime.cloneScript({ repoFullName: 'o/r', branch: 'feat', baseBranch: 'main' })).toContain('ls-remote');
+      expect(runtime.cloneScript({ repoFullName: 'o/r', branch: 'feat', baseBranch: 'main' })).toMatch(/ls-remote --exit-code --heads origin '?feat'? >\/dev\/null;/);
     });
   });
 

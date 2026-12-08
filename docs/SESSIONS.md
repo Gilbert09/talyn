@@ -2,6 +2,28 @@
 
 Chronological notes from development sessions. Most recent first. See [`CLAUDE.md`](../CLAUDE.md) for the project context and [`ROADMAP.md`](./ROADMAP.md) for the phased TODO.
 
+## A deleted base branch no longer fails a session (2026-12-08)
+
+Many sessions failed with "Could not clone PostHog/posthog and check out tom/add-worker-server-skeleton: fatal: couldn't find remote ref refs/heads/tom/add-connector-gateway-contract".
+The session was on a stacked PR. Its base was the branch of the PR below it.
+That PR merged, and GitHub deleted its branch and retargeted the child PR.
+Talyn wrote `workbenches.base_branch` only when the session started. The stored base stayed on the deleted branch.
+The next box (a wake, a restore or a lost box) ran `cloneScript`, which always fetches `origin/<base>`. The fetch failed and the session failed.
+The saved work comes back only after the clone, so the work was also stranded.
+
+The fix is in `services/workbenches/baseBranch.ts`. `provisionClaimed` calls `reconcileBaseBranch` before the clone. The rules:
+
+- An open linked PR's current base wins. A `pull_request` `edited` event with a base change does a full refresh, so `last_summary.baseBranch` follows the retarget. The read uses a SQL accessor, not the summary blob.
+- Otherwise Talyn asks GitHub for the stored base (`branchExists`). Only a definite 404 moves it, and only when GitHub still shows the repository. Then the base becomes the repository's default branch.
+- A 5xx, a 403, a rate limit or a network error keeps the stored base. The clone then runs as before.
+- The write is a compare-and-set on the old base. A lost race keeps the other write.
+- Each change goes to the Debug bus (`base_branch_changed`) and to each open chat as a session note.
+- Threads and warm-pool boxes are not changed. A warm box was matched on its base.
+
+`cloneScript` also names the cause now. When the fetch fails and `ls-remote` answers status 2 for the base, the last error line is "The base branch X no longer exists on GitHub." The fetch's exit status does not change.
+
+Retry goes through `provisionClaimed`, so a failed session gets the new base on Retry. One gap stays: Retry of a failed lost-box recovery sets `sandboxState: 'creating'`. `memoryRestorePending` stays `'lost'`, but `provisionClaimed` restores the work checkpoint only when `sandboxState` is `'lost'`. So that Retry does not restore the checkpoint. A failed restore from an archive keeps `memoryRestorePending: 'archive'`, so its Retry restores the archive.
+
 ## New users connect an agent (2026-12-04)
 
 Of 46 external users who signed up from 2026-11-06, 5 connected an agent. All 5 then created a session.

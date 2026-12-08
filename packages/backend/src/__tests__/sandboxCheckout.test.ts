@@ -302,6 +302,34 @@ describe.skipIf(process.platform === 'win32')('checkout from an older image', ()
     });
   });
 
+  it.each([
+    { name: 'a new allocated branch', input: { ...row, baseBranch: 'tom/gone-base' }, progress: false },
+    { name: 'an existing remote branch', input: { ...row, branch: 'existing', allocatedBranch: false, baseBranch: 'tom/gone-base' }, progress: false },
+    { name: 'an existing remote branch, with progress', input: { ...row, branch: 'existing', allocatedBranch: false, baseBranch: 'tom/gone-base' }, progress: true },
+  ])('names a deleted base branch for $name and keeps the fetch status', ({ name, input, progress }) => {
+    const f = fixture();
+    try {
+      const result = f.run(`deleted base: ${name}`, input, { ...f.opts, progress });
+      expect(result.status).toBe(128);
+      expect(result.stderr.trim().split('\n').pop()).toBe('The base branch tom/gone-base no longer exists on GitHub.');
+      expect(result.commands.some(([command]) => command === 'checkout')).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it('adds no note when the fetch fails and the base still exists', () => {
+    const f = fixture();
+    try {
+      const result = f.run('failed fetch, base present', row, f.opts,
+        'git() { if [ "$1" = fetch ]; then echo "fatal: the remote hung up" >&2; return 128; fi; command git "$@"; }');
+      expect(result.status).toBe(128);
+      expect(result.stderr).not.toContain('no longer exists');
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('stops when the branch probe fails, even if the base could be fetched', () => {
     const f = fixture();
     try {

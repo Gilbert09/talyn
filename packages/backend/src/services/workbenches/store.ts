@@ -310,6 +310,19 @@ export async function updateWorkbench(
 }
 
 /**
+ * Move the session's base branch, only while it is still `from`. Null when
+ * another write changed it first: that write wins.
+ */
+export async function compareAndSetBaseBranch(id: string, from: string, to: string): Promise<WorkbenchRow | null> {
+  const [row] = await db()
+    .update(workbenchesTable)
+    .set({ baseBranch: to, updatedAt: new Date() })
+    .where(and(eq(workbenchesTable.id, id), eq(workbenchesTable.baseBranch, from)))
+    .returning(WORKBENCH_COLUMNS);
+  return row ?? null;
+}
+
+/**
  * Record a stored work checkpoint, only while the row still names the box it
  * was taken on: a late answer from a lost box must not overwrite a newer one.
  * `updated_at` is left alone, because nothing a person sees changed.

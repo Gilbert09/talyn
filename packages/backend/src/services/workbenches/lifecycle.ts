@@ -32,6 +32,7 @@ import {
   withGithubReadAllRepos,
 } from '../selfHosted/sandboxRun.js';
 import { refreshDiffStat } from './changes.js';
+import { reconcileBaseBranch } from './baseBranch.js';
 import { recordSandboxAgents } from './credentialPolicy.js';
 import { resolveBoxCredentials } from './boxCredentials.js';
 import { captureChanges } from './changesCapture.js';
@@ -729,6 +730,8 @@ async function provisionClaimed(workbenchId: string, opts: { restore?: boolean }
     await writeBoxStart(row.id, boxStartRecord(sandboxId, startFacts)).catch((err: unknown) =>
       console.warn(`[workbench] keeping the start of ${sandboxId} failed:`, err));
     // 2. The repository and the branch: a checkout when the image holds the repository.
+    // A stacked PR's base can be deleted after the session starts. A warm box was matched on its base: keep it.
+    if (!warm) row = await reconcileBaseBranch(row);
     const checkoutStartedAt = Date.now();
     const cloned = await runCloneWithProgress(
       row,

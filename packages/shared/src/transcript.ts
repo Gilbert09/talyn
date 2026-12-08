@@ -161,6 +161,7 @@ export const SESSION_NOTE_SUBTYPES: ReadonlySet<string> = new Set([
   'sandbox_capacity_wait',
   'agent_session_reset',
   'subagents_stopped',
+  'base_branch_changed',
 ]);
 
 /** A subagent's current step: the verb and a short subject, e.g. "read contracts.py". */

@@ -893,6 +893,7 @@ export function cloneScript(
   const remoteBase = shellQuote(`origin/${row.baseBranch}`);
   const localRef = shellQuote(`refs/heads/${row.branch}`);
   const baseSpec = shellQuote(`+refs/heads/${row.baseBranch}:refs/remotes/origin/${row.baseBranch}`);
+  const baseRef = shellQuote(`refs/heads/${row.baseBranch}`);
   const branchSpec = shellQuote(`+refs/heads/${row.branch}:refs/remotes/origin/${row.branch}`);
   const run = opts.progress ? 'git_progress ' : '';
   const progress = opts.progress ? ' --progress' : '';
@@ -957,15 +958,26 @@ export function cloneScript(
     ]),
     'shallow=',
     'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then shallow=1; fi',
-    'if [ -n "$shallow" ]; then',
+    // Its status is the last fetch's: no command runs after it in any branch.
+    'fetch_refs() {',
+    '  if [ -n "$shallow" ]; then',
     // A rewritten base can predate the image. Retry without the date limit.
-    '  if [ -n "$shallow_since" ]; then',
-    `    ${fetch} --shallow-since="$shallow_since" origin "$@" || ${fetch} --depth=${depth} origin "$@"`,
+    '    if [ -n "$shallow_since" ]; then',
+    `      ${fetch} --shallow-since="$shallow_since" origin "$@" || ${fetch} --depth=${depth} origin "$@"`,
+    '    else',
+    `      ${fetch} --depth=${depth} origin "$@"`,
+    '    fi',
     '  else',
-    `    ${fetch} --depth=${depth} origin "$@"`,
+    `    ${fetch} origin "$@"`,
     '  fi',
-    'else',
-    `  ${fetch} origin "$@"`,
+    '}',
+    // A failed fetch keeps its status. Name a deleted base (ls-remote status 2) instead of git's raw refspec error.
+    'if fetch_refs "$@"; then :; else',
+    '  fetch_status=$?',
+    `  if git ls-remote --exit-code --heads origin ${baseRef} >/dev/null 2>&1; then :; else`,
+    `    if [ "$?" -eq 2 ]; then echo ${shellQuote(`The base branch ${row.baseBranch} no longer exists on GitHub.`)} >&2; fi`,
+    '  fi',
+    '  exit "$fetch_status"',
     'fi',
     ...(opts.warm ? [`git checkout --detach ${remoteBase}`] : [
       `if git show-ref --verify --quiet ${localRef}; then`,
