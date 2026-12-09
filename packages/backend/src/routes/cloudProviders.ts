@@ -112,6 +112,7 @@ import { clearExhaustedAgent } from '../services/selfHosted/exhaustedQuota.js';
 import { clearExhaustedAccount, isHeldBack, probeAfter } from '../services/selfHosted/exhaustedQuota.js';
 import { addFleetAccount, getFleetAccount, listFleetAccounts, removeFleetAccount, reorderFleetAccounts, updateFleetAccountCredential, updateFleetAccountLabel, FleetAccountError, type FleetAccount } from '../services/selfHosted/accounts.js';
 import { refreshFleetAccountUsage } from '../services/selfHosted/accountUsage.js';
+import { refreshFleetAccountModels } from '../services/selfHosted/accountModels.js';
 import { isOverThreshold } from '../services/selfHosted/usage.js';
 import { workspaceHasFeature } from '../services/featureFlags.js';
 import {
@@ -207,10 +208,11 @@ export function cloudProviderReadRoutes(): Router {
     const threshold = row?.threshold ?? DEFAULT_FLEET_SWITCH_AT_PERCENT;
     const googleEnabled = (await workspaceHasFeature('antigravity', workspaceId)).enabled;
     const accounts = (await listFleetAccounts(workspaceId)).filter((account) => account.agent !== 'antigravity' || googleEnabled);
-    const refreshed = await Promise.all(accounts.map(async (account) => ({
-      ...account,
-      usage: await refreshFleetAccountUsage(account).catch(() => account.usage),
-    })));
+    const refreshed = await Promise.all(accounts.map(async (account) => {
+      // Not waited for. `GET /models` reads the list when it offers a gated model.
+      void refreshFleetAccountModels(account);
+      return { ...account, usage: await refreshFleetAccountUsage(account).catch(() => account.usage) };
+    }));
     const views = refreshed.map((account) => toFleetAccountView(account, threshold));
     const active: FleetAccountsResponse['active'] = { claude: null, codex: null, antigravity: null };
     for (const account of views) {
