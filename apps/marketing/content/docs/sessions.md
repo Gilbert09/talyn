@@ -146,7 +146,7 @@ Talyn selects a model with the same capability tier when you switch:
 If the target agent has no matching tier, Talyn selects the nearest tier.
 When two tiers are equally close, Talyn selects the stronger one.
 Neon and Carbon switch to Fable or Astra. Hydrogen switches to Sonnet 5.5 or Terra.
-Older Opus and Fable models also switch to Sol and Astra, respectively.
+Older Opus and Fable models also switch to Sol and Astra, respectively. Mythos models switch to Astra or Neon.
 The selected version comes from Talyn's current model list.
 If the chat has no model override, the switch uses the session model when both use the same agent.
 You can select another model after the switch.

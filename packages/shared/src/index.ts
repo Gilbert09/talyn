@@ -399,6 +399,12 @@ export interface FleetModel {
    * nearest one (see `effortForFleetModel`).
    */
   efforts?: readonly WorkbenchEffort[];
+  /**
+   * `account`: only some accounts of the vendor can run the model (see
+   * `ACCOUNT_GATED_FLEET_MODELS`). `GET /models` lists it only for a caller
+   * with such an account, and a run uses only such an account.
+   */
+  access?: 'account';
 }
 
 /**
@@ -437,6 +443,81 @@ export const BUNDLED_FLEET_MODELS = [
   { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', provider: 'openai', tier: 'fast', blurb: 'Fast and efficient: the Codex default.' },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', provider: 'openai', tier: 'economy', blurb: 'Cheapest, for focused high-volume work.' },
 ] as const satisfies readonly FleetModel[];
+
+/**
+ * Models that only some Claude accounts can run. Anthropic offers Mythos only
+ * to organisations in one of its verification programs.
+ *
+ * They are not in the bundled catalogue, so an app shows them only after
+ * `GET /models` adds them: the backend does that for a caller who has a
+ * connected account whose model list (`GET /v1/models`, read with that
+ * account's credential) holds the id. A run on one of them goes only to such
+ * an account (`accountCanRunFleetModel`).
+ *
+ * `withAccountGatedModels` puts them after the first model of their vendor, so
+ * `topFleetModelForModel` still answers the bundled top model.
+ */
+export const ACCOUNT_GATED_FLEET_MODELS = [
+  { id: 'claude-mythos-5-2', label: 'Mythos 5.2', provider: 'anthropic', tier: 'flagship', blurb: 'Fable 5.2 for verified organisations. Only on accounts that have it.', access: 'account' },
+  { id: 'claude-mythos-5-1', label: 'Mythos 5.1', provider: 'anthropic', tier: 'flagship', blurb: 'The previous Mythos. Only on accounts that have it.', access: 'account' },
+  { id: 'claude-mythos-5', label: 'Mythos 5', provider: 'anthropic', tier: 'flagship', blurb: 'An older Mythos. Only on accounts that have it.', access: 'account' },
+] as const satisfies readonly FleetModel[];
+
+/** The account-gated model with this id, or undefined. */
+export function accountGatedFleetModel(modelId: string | null | undefined): FleetModel | undefined {
+  if (!modelId) return undefined;
+  return (ACCOUNT_GATED_FLEET_MODELS as readonly FleetModel[]).find((model) => model.id === modelId);
+}
+
+/** Whether only some accounts can run this model. */
+export function isAccountGatedFleetModel(modelId: string | null | undefined): boolean {
+  return accountGatedFleetModel(modelId) !== undefined;
+}
+
+/**
+ * A model id as the vendor lists it, without a date suffix:
+ * `claude-haiku-4-5-20251001` is `claude-haiku-4-5`.
+ */
+export function vendorModelAlias(modelId: string): string {
+  return modelId.replace(/-\d{8}$/, '');
+}
+
+/**
+ * Whether an account with this model list can run `modelId`. A model that is
+ * not account-gated needs no listing. A gated model needs the id in the list,
+ * and an unknown list (null) cannot show it.
+ */
+export function accountCanRunFleetModel(
+  accountModelIds: readonly string[] | null | undefined,
+  modelId: string | null | undefined,
+): boolean {
+  if (!isAccountGatedFleetModel(modelId)) return true;
+  return (accountModelIds ?? []).some((id) => vendorModelAlias(id) === modelId);
+}
+
+/**
+ * `catalog` with the gated models that `modelIds` holds. Each goes after the
+ * first model of its vendor, in `ACCOUNT_GATED_FLEET_MODELS` order.
+ */
+export function withAccountGatedModels(catalog: FleetModelCatalog, modelIds: Iterable<string>): FleetModelCatalog {
+  const listed = new Set([...modelIds].map(vendorModelAlias));
+  const present = new Set(catalog.models.map((model) => model.id));
+  const gated = (ACCOUNT_GATED_FLEET_MODELS as readonly FleetModel[])
+    .filter((model) => listed.has(model.id) && !present.has(model.id));
+  if (gated.length === 0) return catalog;
+  const models = [...catalog.models];
+  for (const provider of new Set(gated.map((model) => model.provider))) {
+    const first = models.findIndex((model) => model.provider === provider);
+    models.splice(first + 1, 0, ...gated.filter((model) => model.provider === provider).map((model) => ({ ...model })));
+  }
+  return { ...catalog, models };
+}
+
+/** A model from the live catalogue, else an account-gated model, else undefined. */
+export function findFleetModel(modelId: string | null | undefined): FleetModel | undefined {
+  if (!modelId) return undefined;
+  return FLEET_MODELS.find((model) => model.id === modelId) ?? accountGatedFleetModel(modelId);
+}
 
 /** An id from the bundled catalogue. Use it for constants that the compiler must check. */
 export type BundledFleetModelId = (typeof BUNDLED_FLEET_MODELS)[number]['id'];
@@ -559,7 +640,7 @@ export function parseFleetModelCatalog(value: unknown): FleetModelCatalog | null
   const seen = new Set<string>();
   for (const entry of raw.models) {
     if (!entry || typeof entry !== 'object') continue;
-    const { id, label, provider, tier, blurb, efforts } = entry as Record<string, unknown>;
+    const { id, label, provider, tier, blurb, efforts, access } = entry as Record<string, unknown>;
     if (!nonEmptyString(id) || !nonEmptyString(label) || !nonEmptyString(tier)) continue;
     if (!FLEET_PROVIDERS.includes(provider as FleetProvider) || seen.has(id)) continue;
     seen.add(id);
@@ -567,6 +648,7 @@ export function parseFleetModelCatalog(value: unknown): FleetModelCatalog | null
     // An effort this build does not know is dropped. With none left, the model takes every effort.
     const known = Array.isArray(efforts) ? WORKBENCH_EFFORTS.filter((effort) => efforts.includes(effort)) : [];
     if (known.length > 0) model.efforts = known;
+    if (access === 'account') model.access = 'account';
     models.push(model);
   }
   if (models.length === 0) return null;
@@ -661,6 +743,7 @@ const FLEET_MODEL_PROVIDERS: Record<string, FleetProvider> = {};
 function rebuildFleetModelProviders(): void {
   for (const id of Object.keys(FLEET_MODEL_PROVIDERS)) delete FLEET_MODEL_PROVIDERS[id];
   for (const model of FLEET_MODELS) FLEET_MODEL_PROVIDERS[model.id] = model.provider;
+  for (const model of ACCOUNT_GATED_FLEET_MODELS) FLEET_MODEL_PROVIDERS[model.id] ??= model.provider;
   // A retired id keeps answering its replacement's vendor. The fallback below
   // is 'anthropic', so a workspace still pinned to gpt-5.1-codex would
   // otherwise have its Codex run routed at Anthropic — refused for a Claude
@@ -721,7 +804,7 @@ export function topFleetModelForModel(modelId: string | undefined): string {
 /** The efforts a fleet model accepts, lowest first. An unknown model accepts every effort. */
 export function fleetModelEfforts(modelId: string | null | undefined): readonly WorkbenchEffort[] {
   const id = resolveFleetModel(modelId ?? undefined);
-  const efforts = FLEET_MODELS.find((model) => model.id === id)?.efforts;
+  const efforts = findFleetModel(id)?.efforts;
   return efforts && efforts.length > 0 ? efforts : WORKBENCH_EFFORTS;
 }
 
@@ -752,7 +835,7 @@ export function defaultFleetModelForAgent(agent: FleetAgent): FleetModelId {
 
 /** Use the nearest capability tier when a chat changes agents. Prefer the stronger tier for a tie. */
 export function fleetModelForAgentSwitch(modelId: string, agent: FleetAgent): FleetModelId {
-  const current = FLEET_MODELS.find((model) => model.id === resolveFleetModel(modelId));
+  const current = findFleetModel(resolveFleetModel(modelId));
   if (!current) return defaultFleetModelForAgent(agent);
   const provider = FLEET_AGENT_PROVIDER[agent];
   if (current.provider === provider) return current.id;
@@ -852,6 +935,8 @@ export type StoredFleetModelId = FleetModelId | LegacyPostHogCodeModelId | Retir
 export function isStoredFleetModelId(value: unknown): value is StoredFleetModelId {
   return (
     (typeof value === 'string' && FLEET_MODELS.some((m) => m.id === value)) ||
+    // Listed only for some callers, so the backend's own catalogue lacks it.
+    isAccountGatedFleetModel(typeof value === 'string' ? value : undefined) ||
     // A retired id still VALIDATES so the stored setting is read rather than
     // discarded — `resolveFleetModel` then moves it to a model that can run.
     // Rejecting it here would drop it to the next source in the ladder, which

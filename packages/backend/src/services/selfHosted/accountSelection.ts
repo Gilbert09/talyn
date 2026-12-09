@@ -1,7 +1,9 @@
 import { eq, sql } from 'drizzle-orm';
 import {
   DEFAULT_FLEET_SWITCH_AT_PERCENT,
-  FLEET_MODELS,
+  accountCanRunFleetModel,
+  findFleetModel,
+  isAccountGatedFleetModel,
   normaliseFleetSwitchAtPercent,
   resolveFleetAgentOrder,
   type FleetAgent,
@@ -29,6 +31,7 @@ import {
   getSelfHostedCredentials,
   type SelfHostedCredentialOptions,
 } from './credentials.js';
+import { withModelsForRun } from './accountModels.js';
 import { isHeldBack } from './exhaustedQuota.js';
 import {
   fetchClaudeUsage,
@@ -48,6 +51,10 @@ import {
  * over is the one to use. Unknown usage is not over: a vendor endpoint that
  * changed shape must never park a working account.
  *
+ * A run on an account-gated model (Mythos) can use only an account whose model
+ * list holds it. Any other account is over with reason `model`, and no
+ * fallback picks it, because the vendor would refuse the model.
+ *
  * When the full-quota option is on and every account crosses the switch point,
  * selection runs again at 100%. Without that option, the caller runs the usual
  * cross-vendor rules. An account at 100%, held, or in need of reauth stays over.
@@ -63,7 +70,7 @@ export function setUsageFetchForTests(fn: FetchImpl | undefined): void {
   usageFetch = fn;
 }
 
-export type FleetAccountOverReason = 'usage' | 'held' | 'reauth';
+export type FleetAccountOverReason = 'usage' | 'held' | 'reauth' | 'model';
 
 export interface FleetAccountVerdict {
   reason: FleetAccountOverReason | null;
@@ -110,17 +117,18 @@ export async function fleetSwitchThreshold(workspaceId: string): Promise<number>
  */
 export function modelMatchText(model: string | undefined): string | undefined {
   if (!model) return undefined;
-  const label = FLEET_MODELS.find((m) => m.id === model)?.label;
+  const label = findFleetModel(model)?.label;
   return label ? `${model} ${label}` : model;
 }
 
 /** Why an account is over for this run, or `reason: null` when it is usable. Pure. */
 export function accountOverVerdict(
-  account: Pick<FleetAccount, 'agent' | 'reauthRequiredAt' | 'quotaExhausted' | 'usage'>,
+  account: Pick<FleetAccount, 'agent' | 'reauthRequiredAt' | 'quotaExhausted' | 'usage'> & { models?: FleetAccount['models'] },
   threshold: number,
   model?: string,
   now: Date = new Date(),
 ): FleetAccountVerdict {
+  if (!accountCanRunFleetModel(account.models?.ids, model)) return { reason: 'model' };
   if (account.reauthRequiredAt) return { reason: 'reauth' };
   if (account.quotaExhausted && isHeldBack(account.quotaExhausted, now)) {
     return account.quotaExhausted.kind === 'rate_limit' ? { reason: 'held', rateLimited: true } : { reason: 'held' };
@@ -332,7 +340,7 @@ export async function selectFleetAccount(
 ): Promise<FleetAccountSelection> {
   const settings = await fleetSwitchSettings(workspaceId);
   let threshold = settings.threshold;
-  const listed = await listFleetAccounts(workspaceId, agent);
+  const listed = await withModelsForRun(await listFleetAccounts(workspaceId, agent), opts.model);
   const ordered = orderFleetAccounts(listed, { preferId: opts.preferAccountId });
   const avoid = new Set(opts.avoidAccountIds ?? []);
   const verdicts = new Map<string, FleetAccountVerdict>();
@@ -449,10 +457,15 @@ export async function resolveRunCredential(
   opts: { recordedAccountId?: string | null; model?: string; switchWhenOver?: boolean; avoidAccountIds?: readonly string[] } = {},
 ): Promise<AgentCredential | null> {
   const recorded = opts.recordedAccountId ? await getFleetAccount(opts.recordedAccountId) : null;
-  const recordedLive =
+  const recordedOwn =
     recorded && recorded.workspaceId === workspaceId && recorded.agent === agent && !recorded.reauthRequiredAt
       ? recorded
       : null;
+  // A chat can move to an account-gated model while it holds an account that
+  // cannot run it. That account is then not the run's to keep.
+  const [recordedLive = null] = recordedOwn
+    ? (await withModelsForRun([recordedOwn], opts.model)).filter((a) => accountCanRunFleetModel(a.models?.ids, opts.model))
+    : [];
 
   if (recordedLive && !opts.switchWhenOver && !opts.avoidAccountIds?.includes(recordedLive.id)) {
     const own = agentCredentialFrom(
@@ -483,11 +496,17 @@ export async function resolveRunCredential(
     if (picked) return picked;
   }
   // Nothing chosen could give a token: any account at all, the old behaviour.
-  return opts.avoidAccountIds?.length
-    ? null
-    : agentCredentialFrom(agent, agent === 'antigravity'
-      ? await getSelfHostedCredentials(workspaceId, { agent })
-      : await getSelfHostedCredentials(workspaceId));
+  // For an account-gated model, only an account that can run it.
+  if (opts.avoidAccountIds?.length) return null;
+  if (isAccountGatedFleetModel(opts.model)) {
+    return agentCredentialFrom(agent, await getSelfHostedCredentials(workspaceId, {
+      agent,
+      accountFilter: (a) => a.agent !== agent || accountCanRunFleetModel(a.models?.ids, opts.model),
+    }));
+  }
+  return agentCredentialFrom(agent, agent === 'antigravity'
+    ? await getSelfHostedCredentials(workspaceId, { agent })
+    : await getSelfHostedCredentials(workspaceId));
 }
 
 /** "the 5-hour limit", "the weekly (Opus) limit" — a window label inside a sentence. */
@@ -507,6 +526,7 @@ export function switchReasonText(
   }
   if (verdict.reason === 'held') return verdict.rateLimited ? `${from.label} hit its rate limit` : `${from.label} is out of usage`;
   if (verdict.reason === 'reauth') return `${from.label} needs to be signed in again`;
+  if (verdict.reason === 'model') return `${from.label} cannot run this model`;
   return `${from.label} is not available`;
 }
 

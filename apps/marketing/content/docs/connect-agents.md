@@ -65,6 +65,14 @@ You pick the agent and model when you start a session. The agent picker shows **
 
 To set the defaults for new sessions, open **Settings > Sessions**. You can set the agent, the model, the reasoning effort, and whether new sessions start in plan mode.
 
+### Models that only some accounts have
+
+Anthropic gives the Claude Mythos models only to some organisations. Talyn reads the model list of each connected Claude account. If one of your accounts lists Mythos 5.2, Mythos 5.1 or Mythos 5, the Claude model menus show that model. If no account lists it, Talyn does not show it.
+
+A session on a Mythos model uses only an account that has the model. When that account reaches its limit, Talyn does not move the session to a Claude account without Mythos. It uses the next agent instead, as for any other limit.
+
+Talyn reads the list again every six hours. After you connect a new account, the menus show its models the next time the app gets focus.
+
 For work that Talyn starts on a pull request, such as the **Fix** button, **Default for new tasks** sets which agent runs it. It is in **Settings > Pull requests** in the desktop app, and **Settings > Integrations** in the web app. Choose **Ask every time** to pick from a menu each time. You can also right-click **Fix** to pick a different agent for one run.
 
 ## Disconnect

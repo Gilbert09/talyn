@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
-  FLEET_MODELS,
+  findFleetModel,
   fleetAgentForModel,
   isTaskSource,
   type CloudProviderType,
@@ -421,7 +421,7 @@ class TaskQueueService extends EventEmitter {
       const loop = (task.metadata as { loop?: { loopId?: string } } | null)?.loop;
       const taskSource = (task.metadata as { source?: unknown } | null)?.source;
       const fleetModelAgent =
-        dispatched.model !== null && FLEET_MODELS.some((m) => m.id === dispatched.model)
+        dispatched.model !== null && findFleetModel(dispatched.model) !== undefined
           ? fleetAgentForModel(dispatched.model)
           : null;
       // The MODEL, and for the fleet the vendor it carries. `provider` alone

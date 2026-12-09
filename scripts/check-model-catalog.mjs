@@ -3,7 +3,7 @@
  * Tell us when Anthropic's catalogue and ours have diverged.
  *
  * We hard-code the models Talyn offers because the list is CURATED — ordering,
- * blurbs, and deliberate exclusions (Haiku, Mythos, anything text-only) are
+ * blurbs, and deliberate exclusions (Haiku, anything text-only) are
  * judgement a live fetch would throw away. The cost of curating is that the
  * list silently rots: Claude Fable 5.1 shipped 2026-09-01 and we were still
  * offering Fable 5 as "newest" a week later, because nothing broke — a legacy
@@ -20,6 +20,7 @@
  * is handled at run time instead — see services/selfHosted/withdrawnModels.ts.
  */
 import {
+  ACCOUNT_GATED_FLEET_MODELS,
   BUNDLED_FLEET_MODELS,
   BUNDLED_RETIRED_FLEET_MODELS,
   LEGACY_POSTHOG_CODE_MODEL_IDS,
@@ -34,9 +35,6 @@ const NOT_OFFERED = {
   'claude-haiku-4-5': 'cheapest tier — not worth pointing at a PR',
   'claude-haiku-5-5': 'cheapest tier — not worth pointing at a PR, as for Haiku 4.5',
   'claude-sonnet-4-5': 'superseded — Sonnet 4.6 and Sonnet 5 are both offered',
-  'claude-mythos-5': 'Project Glasswing only',
-  'claude-mythos-5-1': 'Project Glasswing only',
-  'claude-mythos-5-2': 'Project Glasswing only',
   'claude-mythos-preview': 'invitation-only preview',
 };
 
@@ -56,6 +54,9 @@ const alias = (id) => id.replace(/-\d{8}$/, '');
  */
 const acceptedNotOffered = new Set([
   ...LEGACY_POSTHOG_CODE_MODEL_IDS,
+  // Offered only to accounts that list them (see ACCOUNT_GATED_FLEET_MODELS).
+  // The key this check uses may belong to an organisation that has none.
+  ...ACCOUNT_GATED_FLEET_MODELS.map((m) => m.id),
   ...Object.keys(BUNDLED_RETIRED_FLEET_MODELS),
 ]);
 

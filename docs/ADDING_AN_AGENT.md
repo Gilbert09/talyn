@@ -96,8 +96,13 @@ So a new model needs only a backend deploy. No desktop or mobile release is nece
    The composer then offers only those efforts, and a turn runs at the nearest one (`effortForFleetModel`).
    The CLI of Antigravity takes the effort as part of the model id (`gemini-4-hydrogen-medium`) and refuses `--effort`.
    `antigravityCliModel` (`packages/shared/src/agentStream.ts`) adds the effort to the id for `agy`.
-7. `scripts/check-model-catalog.mjs` runs each day (`.github/workflows/model-catalog.yml`) and compares the Claude models with Anthropic's list. It does not check OpenAI or Google models.
-8. Run the catalog tests: in `packages/backend`, `npx vitest run src/__tests__/fleetModelCatalog.test.ts src/__tests__/fleetModelChoice.test.ts src/__tests__/fleetProvider.test.ts src/__tests__/routes/models.test.ts`.
+7. A model that only some accounts can run (Mythos) goes in `ACCOUNT_GATED_FLEET_MODELS`, not in `BUNDLED_FLEET_MODELS`.
+   The backend reads each Claude account's model list (`GET /v1/models` with the account's own credential, `services/selfHosted/accountModels.ts`) and keeps it in `fleet_accounts.models`.
+   `GET /models` adds a gated model only for a user whose account lists it, after the first model of the vendor, so `topFleetModelForModel` does not change.
+   `accountOverVerdict` gives reason `model` to an account that cannot run the run's model, and no fallback picks that account.
+   Talyn cannot read an account's Cyber Verification Program tier (Defense Access). That tier changes the safeguards on a normal model id, so it is not a separate model.
+8. `scripts/check-model-catalog.mjs` runs each day (`.github/workflows/model-catalog.yml`) and compares the Claude models with Anthropic's list. It does not check OpenAI or Google models.
+9. Run the catalog tests: in `packages/backend`, `npx vitest run src/__tests__/fleetModelCatalog.test.ts src/__tests__/fleetModelChoice.test.ts src/__tests__/fleetProvider.test.ts src/__tests__/routes/models.test.ts src/__tests__/fleetAccountGatedModels.test.ts`.
    The web, desktop and mobile apps each have a `fleetModelCatalog` test too. Then start one session with the new model on a real box before you merge.
 
 ## Open gaps for Antigravity

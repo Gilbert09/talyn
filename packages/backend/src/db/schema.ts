@@ -41,6 +41,7 @@ import type {
 import type { EncryptedEnvelope } from '../services/tokenCrypto.js';
 import type {
   FleetAccountCredential,
+  FleetAccountModels,
   FleetAccountUsage,
 } from '../services/selfHosted/accounts.js';
 import type { ExhaustedQuotaRecord } from '../services/selfHosted/credentials.js';
@@ -647,6 +648,8 @@ export const fleetAccounts = pgTable(
     reauthRequiredAt: timestamp('reauth_required_at', { withTimezone: true }),
     quotaExhausted: jsonb('quota_exhausted').$type<ExhaustedQuotaRecord | null>(),
     usage: jsonb('usage').$type<FleetAccountUsage | null>(),
+    /** The models the credential can run, as the vendor listed them. Claude only. */
+    models: jsonb('models').$type<FleetAccountModels | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

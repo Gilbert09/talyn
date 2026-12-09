@@ -3,7 +3,7 @@ import { v4 as uuid } from 'uuid';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { FleetAgent } from '@talyn/shared';
 import { getDbClient } from '../../db/client.js';
-import { fleetAccounts, integrations as integrationsTable } from '../../db/schema.js';
+import { fleetAccounts, integrations as integrationsTable, workspaces as workspacesTable } from '../../db/schema.js';
 import { wakeCredentialResumes } from '../workbenches/limitResumeState.js';
 import type { EncryptedEnvelope } from '../tokenCrypto.js';
 import type { ClaudeOAuthCredential } from './claudeOauth.js';
@@ -84,6 +84,16 @@ export type FleetAccountUsage =
   | { fetchedAt: string; windows: FleetUsageWindow[] }
   | { fetchedAt: string; error: string };
 
+/**
+ * The models an account's credential can run, from the vendor's model list.
+ * A failed read keeps the ids of the last good read and sets `error`.
+ */
+export interface FleetAccountModels {
+  fetchedAt: string;
+  ids: string[];
+  error?: string;
+}
+
 /** A pasted key (`sk-ant-api…`, `sk-ant-oat…`, or an OpenAI `sk-…`). */
 export interface FleetApiKeyCredential {
   keyEnc: EncryptedEnvelope;
@@ -114,6 +124,8 @@ export interface FleetAccount {
   /** The last confirmed exhaustion. Whether it still holds is `exhaustedQuota.isHeldBack`'s call. */
   quotaExhausted: ExhaustedQuotaRecord | null;
   usage: FleetAccountUsage | null;
+  /** Claude only. Null until the first read. */
+  models: FleetAccountModels | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -139,6 +151,7 @@ export const FLEET_ACCOUNT_STATUS_COLUMNS = {
   reauthRequiredAt: fleetAccounts.reauthRequiredAt,
   quotaExhausted: fleetAccounts.quotaExhausted,
   usage: fleetAccounts.usage,
+  models: fleetAccounts.models,
   createdAt: fleetAccounts.createdAt,
   updatedAt: fleetAccounts.updatedAt,
 } as const;
@@ -156,6 +169,7 @@ function toAccount(row: StatusRow): FleetAccount {
     reauthRequiredAt: row.reauthRequiredAt ? row.reauthRequiredAt.toISOString() : null,
     quotaExhausted: row.quotaExhausted ?? null,
     usage: row.usage ?? null,
+    models: row.models ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -400,6 +414,25 @@ export async function listFleetAccounts(
       ),
     )
     .orderBy(asc(fleetAccounts.agent), asc(fleetAccounts.priority), asc(fleetAccounts.createdAt));
+  return rows.map(toAccount);
+}
+
+/**
+ * Every Claude account that needs no reconnect, in every workspace this user
+ * owns. For `GET /models`, which offers a gated model when one of them lists it.
+ */
+export async function listOwnerClaudeAccounts(ownerId: string): Promise<FleetAccount[]> {
+  const rows = await getDbClient()
+    .select(FLEET_ACCOUNT_STATUS_COLUMNS)
+    .from(fleetAccounts)
+    .innerJoin(workspacesTable, eq(workspacesTable.id, fleetAccounts.workspaceId))
+    .where(
+      and(
+        eq(workspacesTable.ownerId, ownerId),
+        eq(fleetAccounts.agent, 'claude'),
+        isNull(fleetAccounts.reauthRequiredAt),
+      ),
+    );
   return rows.map(toAccount);
 }
 
@@ -732,6 +765,17 @@ export async function setFleetAccountUsage(
   await getDbClient()
     .update(fleetAccounts)
     .set({ usage, updatedAt: new Date() })
+    .where(eq(fleetAccounts.id, accountId));
+}
+
+/** Store the latest model list. Never touches the credential. */
+export async function setFleetAccountModels(
+  accountId: string,
+  models: FleetAccountModels,
+): Promise<void> {
+  await getDbClient()
+    .update(fleetAccounts)
+    .set({ models })
     .where(eq(fleetAccounts.id, accountId));
 }
 
