@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WebhookEventFacts } from '@talyn/shared';
 import { createTestDb } from './helpers/testDb.js';
-import { listDeliveriesQuery, posthogInboxPushConnectionQuery, webhookConnectionQuery } from '../services/inbound/store.js';
+import { failedDeliveriesQuery, listDeliveriesQuery, posthogInboxPushConnectionQuery, webhookConnectionQuery } from '../services/inbound/store.js';
 import { storedFacts } from '../services/workflows/runs.js';
 
 /**
@@ -26,6 +26,13 @@ describe('inbound egress', () => {
   ])('the deliveries list never selects payload or headers (%s)', (_name, opts) => {
     const sql = listDeliveriesQuery('c1', opts).toSQL().sql;
     expect(sql).toContain('"delivery_id"');
+    expect(sql).not.toContain('"payload"');
+    expect(sql).not.toContain('"headers"');
+  });
+
+  it('the failed-request read for Replay failed never selects payload or headers', () => {
+    const sql = failedDeliveriesQuery('c1', 101).toSQL().sql;
+    expect(sql).toContain('"outcome"');
     expect(sql).not.toContain('"payload"');
     expect(sql).not.toContain('"headers"');
   });

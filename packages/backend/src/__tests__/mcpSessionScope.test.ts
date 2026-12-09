@@ -111,7 +111,7 @@ const WORKSPACE_TOOLS = [
   'talyn_add_repository', 'talyn_remove_repository', 'talyn_revert_setup_step',
   'talyn_create_skill', 'talyn_update_skill', 'talyn_delete_skill',
   'talyn_create_workflow', 'talyn_update_workflow', 'talyn_set_workflow_enabled', 'talyn_delete_workflow',
-  'talyn_run_posthog_inbox_reports',
+  'talyn_run_posthog_inbox_reports', 'talyn_replay_failed_deliveries',
   'talyn_create_loop', 'talyn_update_loop', 'talyn_set_loop_enabled', 'talyn_delete_loop', 'talyn_run_loop_now',
 ];
 

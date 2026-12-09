@@ -592,6 +592,53 @@ export async function replayDelivery(connectionId: string, id: string): Promise<
   throw new Error('Could not store the replay. Try again.');
 }
 
+/** How many failed requests one "Replay failed" press sends again. */
+export const REPLAY_FAILED_LIMIT = 100;
+
+/**
+ * The failed requests that "Replay failed" sends again: per request and its
+ * replays, the newest try, when that try failed. A request whose replay was
+ * handled, or whose replay still waits, does not count. Newest first.
+ * Exported so the egress test can read its SQL.
+ */
+export function failedDeliveriesQuery(connectionId: string, limit: number) {
+  const root = sql`coalesce(${inboundDeliveries.replayOf}, ${inboundDeliveries.id})`;
+  const latest = db()
+    .selectDistinctOn([root], {
+      id: inboundDeliveries.id,
+      outcome: inboundDeliveries.outcome,
+      receivedAt: inboundDeliveries.receivedAt,
+    })
+    .from(inboundDeliveries)
+    .where(eq(inboundDeliveries.connectionId, connectionId))
+    .orderBy(root, desc(inboundDeliveries.receivedAt), desc(inboundDeliveries.id))
+    .as('latest');
+  return db()
+    .select({ id: latest.id })
+    .from(latest)
+    .where(eq(latest.outcome, 'failed'))
+    .orderBy(desc(latest.receivedAt))
+    .limit(limit);
+}
+
+/**
+ * Replay each failed request of a connection once, oldest first, at most
+ * {@link REPLAY_FAILED_LIMIT}. The caller schedules the processing.
+ */
+export async function replayFailedDeliveries(
+  connectionId: string
+): Promise<{ replayed: { id: string }[]; more: boolean }> {
+  const failed = await failedDeliveriesQuery(connectionId, REPLAY_FAILED_LIMIT + 1);
+  const more = failed.length > REPLAY_FAILED_LIMIT;
+  const batch = failed.slice(0, REPLAY_FAILED_LIMIT).reverse();
+  const replayed: { id: string }[] = [];
+  for (const row of batch) {
+    const stored = await replayDelivery(connectionId, row.id);
+    if (stored) replayed.push(stored);
+  }
+  return { replayed, more };
+}
+
 /**
  * A delivery's body and kept headers, by row id, for a parked run's retry:
  * the run row does not store the body. Null when the row is gone (7 days).

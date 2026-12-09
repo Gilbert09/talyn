@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import type { InboundDelivery, InboundDeliveryOutcome, InboundDeliverySummary } from '@talyn/shared';
+import type {
+  InboundDelivery,
+  InboundDeliveryOutcome,
+  InboundDeliverySummary,
+  InboundReplayFailedResult,
+} from '@talyn/shared';
 import { api } from '../../../lib/api';
 import { captureAnalyticsException } from '../../../lib/analytics';
 import { toast } from '../../../stores/toast';
@@ -49,6 +54,8 @@ export interface DeliverySource {
   list(opts: { limit: number; cursor: string | null }): Promise<InboundDeliverySummary[]>;
   get(deliveryId: string): Promise<InboundDelivery>;
   replay(deliveryId: string): Promise<unknown>;
+  /** Replay each failed request whose newest try failed, at most 100. */
+  replayFailed(): Promise<InboundReplayFailedResult>;
   /** What the list says before the first request. */
   empty?: string;
 }
@@ -60,6 +67,7 @@ export function ruleDeliverySource(ruleId: string): DeliverySource {
     list: (opts) => api.workflows.deliveries(ruleId, opts),
     get: (deliveryId) => api.workflows.delivery(ruleId, deliveryId),
     replay: (deliveryId) => api.workflows.replayDelivery(ruleId, deliveryId),
+    replayFailed: () => api.workflows.replayFailedDeliveries(ruleId),
   };
 }
 
@@ -70,8 +78,52 @@ export function posthogInboxDeliverySource(workspaceId: string): DeliverySource 
     list: (opts) => api.workflows.posthogInboxDeliveries(workspaceId, opts),
     get: (deliveryId) => api.workflows.posthogInboxDelivery(workspaceId, deliveryId),
     replay: (deliveryId) => api.workflows.replayPostHogInboxDelivery(workspaceId, deliveryId),
+    replayFailed: () => api.workflows.replayFailedPostHogInboxDeliveries(workspaceId),
     empty: 'No requests yet. PostHog sends one when an Inbox report becomes ready.',
   };
+}
+
+/**
+ * Whether a loaded request still failed on its newest try: a request and its
+ * replays form one chain, and a chain counts when its newest row failed.
+ */
+export function hasUnreplayedFailure(rows: InboundDeliverySummary[]): boolean {
+  const newest = new Map<string, InboundDeliverySummary>();
+  for (const row of rows) {
+    const root = row.replayOf ?? row.id;
+    const seen = newest.get(root);
+    if (!seen || row.receivedAt > seen.receivedAt) newest.set(root, row);
+  }
+  return [...newest.values()].some((row) => row.outcome === 'failed');
+}
+
+function ReplayFailedBar({ source, onReplayed }: { source: DeliverySource; onReplayed: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const replayFailed = async () => {
+    setBusy(true);
+    try {
+      const { replayed, more } = await source.replayFailed();
+      if (replayed.length === 0) {
+        toast.info('No failed requests to replay');
+      } else {
+        const count = `${replayed.length} failed ${replayed.length === 1 ? 'request' : 'requests'}`;
+        toast.success(`Replaying ${count}`, more ? 'More failed requests wait. Press Replay failed again.' : undefined);
+      }
+      onReplayed();
+    } catch (err) {
+      captureAnalyticsException(err, { flow: 'webhook_replay_failed' });
+      toast.error('Could not replay the failed requests', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center justify-end px-4 py-2">
+      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void replayFailed()}>
+        {busy ? 'Replaying...' : 'Replay failed'}
+      </Button>
+    </div>
+  );
 }
 
 /** One source's stored requests, paged by `receivedAt`, newest first. */
@@ -201,6 +253,7 @@ export function WebhookDeliveriesList(props: { ruleId: string } | { source: Deli
 
   return (
     <div className="divide-y" data-attr="webhook-deliveries">
+      {hasUnreplayedFailure(deliveries) && <ReplayFailedBar source={source} onReplayed={reload} />}
       {deliveries.map((delivery) => {
         const open = openId === delivery.id;
         const outcomeKey = delivery.outcome ?? 'waiting';

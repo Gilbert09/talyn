@@ -115,6 +115,7 @@ import type {
   LinearStatus,
   InboundDelivery,
   InboundDeliverySummary,
+  InboundReplayFailedResult,
   Workspace,
   Environment,
   Task,
@@ -2573,6 +2574,10 @@ export const workflows = {
       `/workflows/${id}/deliveries/${encodeURIComponent(deliveryId)}/replay`
     ),
 
+  /** Run each failed request through the rule again, at most 100 per call. */
+  replayFailedDeliveries: (id: string) =>
+    request<InboundReplayFailedResult>('POST', `/workflows/${id}/deliveries/replay-failed`),
+
   /**
    * Whether Talyn can read the workspace's PostHog Inbox, for the PostHog
    * Inbox editor. `access: 'reconnect'` means the PostHog connection must be
@@ -2665,6 +2670,10 @@ export const workflows = {
       'GET',
       `/workflows/posthog-inbox/deliveries/${encodeURIComponent(deliveryId)}?workspaceId=${encodeURIComponent(workspaceId)}`
     ),
+
+  /** Read each failed pushed report again, at most 100 per call. A report version already acted on does not run again. */
+  replayFailedPostHogInboxDeliveries: (workspaceId: string) =>
+    request<InboundReplayFailedResult>('POST', '/workflows/posthog-inbox/deliveries/replay-failed', { workspaceId }),
 
   /** Read a pushed report again, as a new delivery. A report version already acted on does not run again. */
   replayPostHogInboxDelivery: (workspaceId: string, deliveryId: string) =>

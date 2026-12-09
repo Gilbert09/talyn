@@ -10,6 +10,7 @@ import {
   PostHogInboxConnectionSection,
 } from '../renderer/components/panels/workflows/posthogInboxFields';
 import { destinationOutcomeText, postHogInboxPushLine } from '../renderer/components/panels/workflows/posthogInboxPush';
+import { hasUnreplayedFailure } from '../renderer/components/panels/workflows/WebhookDeliveriesList';
 import { toast } from '../renderer/stores/toast';
 
 /**
@@ -165,6 +166,73 @@ describe('the Connection tab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
     await waitFor(() => expect(api.workflows.replayPostHogInboxDelivery).toHaveBeenCalledWith('ws1', 'd1'));
+  });
+
+  it('replays every failed request with one press', async () => {
+    jest.mocked(api.workflows.posthogInboxWebhook).mockResolvedValue(SUMMARY);
+    jest.mocked(api.workflows.posthogInboxDeliveries).mockResolvedValue([
+      { ...DELIVERY, outcome: 'failed', error: 'Talyn cannot read this workspace\'s PostHog Inbox.' },
+    ]);
+    const replayFailed = jest
+      .spyOn(api.workflows, 'replayFailedPostHogInboxDeliveries')
+      .mockResolvedValue({ replayed: [{ ...DELIVERY, id: 'd2', replayOf: 'd1', outcome: null }], more: false });
+    const success = jest.spyOn(toast, 'success');
+    render(<PostHogInboxConnectionSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay failed' }));
+    await waitFor(() => expect(replayFailed).toHaveBeenCalledWith('ws1'));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Replaying 1 failed request', undefined));
+  });
+
+  it('hides Replay failed when no request failed', async () => {
+    jest.mocked(api.workflows.posthogInboxWebhook).mockResolvedValue(SUMMARY);
+    render(<PostHogInboxConnectionSection />);
+    expect(await screen.findByText(/has no report r9/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Replay failed' })).toBeNull();
+  });
+
+  describe('hasUnreplayedFailure', () => {
+    const row = (over: Partial<InboundDeliverySummary>): InboundDeliverySummary => ({ ...DELIVERY, ...over });
+    it.each([
+      ['no rows', [], false],
+      ['one failed request', [row({ id: 'a', outcome: 'failed' })], true],
+      ['one handled request', [row({ id: 'a', outcome: 'handled' })], false],
+      ['a request that still waits', [row({ id: 'a', outcome: null })], false],
+      [
+        'a failed request with a handled replay',
+        [
+          row({ id: 'r', replayOf: 'a', outcome: 'handled', receivedAt: '2026-12-09T10:00:00Z' }),
+          row({ id: 'a', outcome: 'failed', receivedAt: '2026-12-09T09:00:00Z' }),
+        ],
+        false,
+      ],
+      [
+        'a failed request with a waiting replay',
+        [
+          row({ id: 'r', replayOf: 'a', outcome: null, receivedAt: '2026-12-09T10:00:00Z' }),
+          row({ id: 'a', outcome: 'failed', receivedAt: '2026-12-09T09:00:00Z' }),
+        ],
+        false,
+      ],
+      [
+        'a replay that failed again',
+        [
+          row({ id: 'r', replayOf: 'a', outcome: 'failed', receivedAt: '2026-12-09T10:00:00Z' }),
+          row({ id: 'a', outcome: 'failed', receivedAt: '2026-12-09T09:00:00Z' }),
+        ],
+        true,
+      ],
+      [
+        'one chain handled, another failed',
+        [
+          row({ id: 'r', replayOf: 'a', outcome: 'handled', receivedAt: '2026-12-09T10:00:00Z' }),
+          row({ id: 'b', outcome: 'failed', receivedAt: '2026-12-09T09:30:00Z' }),
+          row({ id: 'a', outcome: 'failed', receivedAt: '2026-12-09T09:00:00Z' }),
+        ],
+        true,
+      ],
+    ] as const)('%s', (_name, rows, expected) => {
+      expect(hasUnreplayedFailure([...rows])).toBe(expected);
+    });
   });
 
   it('rotates after a confirm, keeping the secret choice', async () => {

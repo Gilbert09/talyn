@@ -371,6 +371,68 @@ describe('talyn_run_posthog_inbox_reports', () => {
   });
 });
 
+describe('talyn_replay_failed_deliveries', () => {
+  const webhookRule = { ...inboxRule, id: 'w4', integration: 'webhook', name: 'Hook', events: ['webhook_received'] };
+  const replay = (id: string, replayOf: string) => ({
+    id,
+    connectionId: 'c1',
+    deliveryId: `${replayOf}:replay:1`,
+    eventType: '$signals_report_ready',
+    receivedAt: '2026-12-09T10:00:00Z',
+    processedAt: null,
+    attempts: 0,
+    outcome: null,
+    error: null,
+    replayOf,
+    payloadBytes: 40,
+  });
+
+  it('replays the PostHog Inbox requests of the rule\'s workspace', async () => {
+    const { calls } = mockApi({
+      'GET /api/v1/workflows': () => [...rules(), webhookRule],
+      'POST /api/v1/workflows/posthog-inbox/deliveries/replay-failed': () => ({
+        replayed: [replay('n1', 'd1'), replay('n2', 'd2')],
+        more: true,
+      }),
+    });
+    const text = await tool('talyn_replay_failed_deliveries').handler(OWNER, { workspace_id: 'ws1', workflow_id: 'w1' });
+    expect(calls[1].body).toEqual({ workspaceId: 'ws1' });
+    expect(text.split('\n')).toEqual([
+      'Replayed 2 failed request(s). Talyn processes them now.',
+      'n1  $signals_report_ready  replay of d1',
+      'n2  $signals_report_ready  replay of d2',
+      'More failed requests wait: call again to replay the next 100.',
+    ]);
+  });
+
+  it("replays a webhook rule's own requests", async () => {
+    const { calls } = mockApi({
+      'GET /api/v1/workflows': () => [...rules(), webhookRule],
+      'POST /api/v1/workflows/w4/deliveries/replay-failed': () => ({ replayed: [], more: false }),
+    });
+    const text = await tool('talyn_replay_failed_deliveries').handler(OWNER, { workspace_id: 'ws1', workflow_id: 'w4' });
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      'GET /api/v1/workflows',
+      'POST /api/v1/workflows/w4/deliveries/replay-failed',
+    ]);
+    expect(text).toBe('No failed requests to replay.');
+  });
+
+  it.each(['w2', 'w3'])('refuses rule %s, which has no stored requests', async (id) => {
+    const { calls } = mockApi({ 'GET /api/v1/workflows': rules });
+    await expect(
+      tool('talyn_replay_failed_deliveries').handler(OWNER, { workspace_id: 'ws1', workflow_id: id })
+    ).rejects.toThrow(`Workflow ${id} is not a webhook or PostHog Inbox automation.`);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('is not read-only and needs only the workflow id', () => {
+    const t = tool('talyn_replay_failed_deliveries');
+    expect(t.annotations.readOnlyHint).not.toBe(true);
+    expect((t.inputSchema as { required: string[] }).required).toEqual(['workflow_id']);
+  });
+});
+
 describe('the run history line', () => {
   it.each<[Record<string, unknown>, string | null]>([
     [{ trigger: 'manual', triggeredBy: 'tom' }, '  manual by tom'],

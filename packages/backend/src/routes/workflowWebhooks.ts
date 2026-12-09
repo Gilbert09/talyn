@@ -3,6 +3,7 @@ import type {
   ApiResponse,
   InboundDelivery,
   InboundDeliverySummary,
+  InboundReplayFailedResult,
   WebhookConnectionSummary,
   WebhookSecretReveal,
   WorkflowDefinition,
@@ -16,6 +17,7 @@ import {
   getDelivery,
   listDeliveries,
   replayDelivery,
+  replayFailedDeliveries,
   rotateWebhookConnection,
   webhookConnectionForRule,
 } from '../services/inbound/store.js';
@@ -118,6 +120,26 @@ export function workflowWebhookRoutes(): Router {
     const data = connection ? await getDelivery(connection.id, String(req.params.deliveryId)) : null;
     if (!data) return res.status(404).json({ success: false, error: 'Delivery not found' });
     res.json({ success: true, data } as ApiResponse<InboundDelivery>);
+  });
+
+  router.post('/:id/deliveries/replay-failed', async (req, res) => {
+    const rule = await webhookRule(req, res);
+    if (!rule) return;
+    const connection = await webhookConnectionForRule(rule.id);
+    if (!connection) {
+      return res.json({ success: true, data: { replayed: [], more: false } } as ApiResponse<InboundReplayFailedResult>);
+    }
+    const { replayed, more } = await replayFailedDeliveries(connection.id);
+    for (const row of replayed) scheduleProcessing(row.id);
+    if (replayed.length > 0) {
+      captureWorkspaceEvent(rule.workspaceId, 'webhook_failed_deliveries_replayed', {
+        workflow_id: rule.id,
+        count: replayed.length,
+      });
+    }
+    const summaries = await Promise.all(replayed.map((row) => deliverySummary(connection.id, row.id)));
+    const data: InboundReplayFailedResult = { replayed: summaries.filter((d) => d !== null), more };
+    res.json({ success: true, data } as ApiResponse<InboundReplayFailedResult>);
   });
 
   router.post('/:id/deliveries/:deliveryId/replay', async (req, res) => {

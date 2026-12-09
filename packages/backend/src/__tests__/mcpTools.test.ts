@@ -213,6 +213,7 @@ describe('mcp tool registry', () => {
       'talyn_list_workflow_runs',
       'talyn_list_posthog_inbox_backlog',
       'talyn_run_posthog_inbox_reports',
+      'talyn_replay_failed_deliveries',
       'talyn_list_loops',
       'talyn_get_loop',
       'talyn_create_loop',
