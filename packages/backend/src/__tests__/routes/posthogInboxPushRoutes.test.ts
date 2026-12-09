@@ -211,6 +211,39 @@ describe('PostHog Inbox push routes', () => {
     expect((await call('POST', `/posthog-inbox/deliveries/nope/replay`, { workspaceId: 'ws-mine' })).status).toBe(404);
   });
 
+  it('replays every failed request of the workspace with one call', async () => {
+    await connect();
+    expect(data(await call('POST', '/posthog-inbox/deliveries/replay-failed', { workspaceId: 'ws-mine' }))).toEqual({
+      replayed: [],
+      more: false,
+    });
+    const made = data(await call('POST', '/posthog-inbox/webhook/rotate', { workspaceId: 'ws-mine' }));
+    const connectionId = String(made.connectionId);
+    const store = async (deliveryId: string, outcome: string) => {
+      const stored = await insertDelivery({
+        connectionId,
+        deliveryId,
+        eventType: '$signals_report_ready',
+        payload: { event: { properties: { report_id: deliveryId } } },
+        headers: {},
+        payloadBytes: 40,
+      });
+      await db.update(inboundDeliveries).set({ outcome }).where(eq(inboundDeliveries.id, stored.id));
+      return stored.id;
+    };
+    const failed = await store('evt-failed', 'failed');
+    await store('evt-handled', 'handled');
+
+    const res = await call('POST', '/posthog-inbox/deliveries/replay-failed', { workspaceId: 'ws-mine' });
+    expect(res.status).toBe(200);
+    const result = data(res) as { replayed: Array<Record<string, unknown>>; more: boolean };
+    expect(result.more).toBe(false);
+    expect(result.replayed).toEqual([expect.objectContaining({ deliveryId: 'evt-failed:replay:1', replayOf: failed })]);
+    expect(result.replayed[0]).not.toHaveProperty('payload');
+    await new Promise((r) => setImmediate(r));
+    expect(processModule.processInboundDelivery).toHaveBeenCalledWith(result.replayed[0].id);
+  });
+
   it("never shows another workspace's requests", async () => {
     await connect();
     await seedUser(db, { id: 'user-other', email: 'other@example.test' });
@@ -232,6 +265,7 @@ describe('PostHog Inbox push routes', () => {
     ['GET', '/posthog-inbox/deliveries?workspaceId=ws-theirs', undefined],
     ['GET', '/posthog-inbox/deliveries/d1?workspaceId=ws-theirs', undefined],
     ['POST', '/posthog-inbox/deliveries/d1/replay', { workspaceId: 'ws-theirs' }],
+    ['POST', '/posthog-inbox/deliveries/replay-failed', { workspaceId: 'ws-theirs' }],
     ['POST', '/posthog-inbox/webhook/setup', { workspaceId: 'ws-theirs' }],
   ])("refuses %s %s for another workspace", async (method, path, body) => {
     await seedUser(db, { id: 'user-other', email: 'other@example.test' });
@@ -249,6 +283,7 @@ describe('PostHog Inbox push routes', () => {
     ['GET', '/posthog-inbox/deliveries?workspaceId=ws-mine', undefined],
     ['GET', '/posthog-inbox/deliveries/d1?workspaceId=ws-mine', undefined],
     ['POST', '/posthog-inbox/deliveries/d1/replay', { workspaceId: 'ws-mine' }],
+    ['POST', '/posthog-inbox/deliveries/replay-failed', { workspaceId: 'ws-mine' }],
     ['POST', '/posthog-inbox/webhook/setup', { workspaceId: 'ws-mine' }],
   ])('hides %s %s behind the flag', async (method, path, body) => {
     await connect();

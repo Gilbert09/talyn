@@ -3,6 +3,7 @@ import type {
   ApiResponse,
   InboundDelivery,
   InboundDeliverySummary,
+  InboundReplayFailedResult,
   PostHogInboxPushRemoval,
   PostHogInboxPushReveal,
   PostHogInboxPushSetupResult,
@@ -23,6 +24,7 @@ import {
   listDeliveries,
   posthogInboxPushConnection,
   replayDelivery,
+  replayFailedDeliveries,
   type PostHogInboxPushConnectionRow,
 } from '../services/inbound/store.js';
 import { webhookUrl, webhookUrlPrefix } from '../services/inbound/url.js';
@@ -234,6 +236,24 @@ export function registerPostHogInboxPushRoutes(router: Router, gates: { gate: Ga
     const data = found.row ? await getDelivery(found.row.id, String(req.params.deliveryId)) : null;
     if (!data) return res.status(404).json({ success: false, error: 'Delivery not found' });
     res.json({ success: true, data } as ApiResponse<InboundDelivery>);
+  });
+
+  router.post('/posthog-inbox/deliveries/replay-failed', async (req, res) => {
+    const workspaceId = workspaceOf(req);
+    const found = await pushConnection(req, res, workspaceId);
+    if (!found) return;
+    if (!found.row) {
+      return res.json({ success: true, data: { replayed: [], more: false } } as ApiResponse<InboundReplayFailedResult>);
+    }
+    const connectionId = found.row.id;
+    const { replayed, more } = await replayFailedDeliveries(connectionId);
+    for (const row of replayed) scheduleProcessing(row.id);
+    if (replayed.length > 0) {
+      captureWorkspaceEvent(workspaceId, 'posthog_inbox_failed_deliveries_replayed', { count: replayed.length });
+    }
+    const summaries = await Promise.all(replayed.map((row) => deliverySummary(connectionId, row.id)));
+    const data: InboundReplayFailedResult = { replayed: summaries.filter((d) => d !== null), more };
+    res.json({ success: true, data } as ApiResponse<InboundReplayFailedResult>);
   });
 
   router.post('/posthog-inbox/deliveries/:deliveryId/replay', async (req, res) => {

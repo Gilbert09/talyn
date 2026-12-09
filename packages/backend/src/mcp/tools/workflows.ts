@@ -23,6 +23,7 @@ import {
   type PostHogInboxBacklogCount,
   type PostHogInboxBacklogPage,
   type PostHogInboxRunResponse,
+  type InboundReplayFailedResult,
 } from '@talyn/shared';
 import { callApi } from '../api.js';
 import {
@@ -382,6 +383,32 @@ export const WORKFLOWS = [
         reportIds: args.report_ids.map(String),
       });
       return [data.summary, linesOrNone(data.results, (r) => `${r.reportId}  [${r.outcome}]  ${r.message}${r.workbenchId ? `  session: ${r.workbenchId}` : ''}`)].join('\n');
+    },
+    'workflows'
+  ),
+  defineTool(
+    'replay_failed_deliveries',
+    'Send every failed request of a webhook or PostHog Inbox automation through it again, at most 100 per call. For a PostHog Inbox automation this replays the requests that PostHog sent to the workspace\'s Inbox webhook URL. Talyn skips a request whose later replay was handled, and never runs the same PostHog report version twice. Use it after the person fixes the cause of the failures, for example a reconnected PostHog. Confirm with the user first.',
+    idSchema,
+    ['workflow_id'],
+    { openWorldHint: true },
+    async (ownerId, args) => {
+      const workflow = await current(ownerId, args);
+      const integration = workflow.integration ?? 'github';
+      let data: InboundReplayFailedResult;
+      if (integration === 'posthog_inbox') {
+        data = await callApi<InboundReplayFailedResult>(ownerId, 'POST', '/workflows/posthog-inbox/deliveries/replay-failed', {
+          workspaceId: workflow.workspaceId,
+        });
+      } else if (integration === 'webhook') {
+        data = await callApi<InboundReplayFailedResult>(ownerId, 'POST', `/workflows/${workflow.id}/deliveries/replay-failed`);
+      } else {
+        throw new Error(`Workflow ${workflow.id} is not a webhook or PostHog Inbox automation.`);
+      }
+      if (data.replayed.length === 0) return 'No failed requests to replay.';
+      const head = `Replayed ${data.replayed.length} failed request(s). Talyn processes them now.`;
+      const more = data.more ? '\nMore failed requests wait: call again to replay the next 100.' : '';
+      return `${head}\n${linesOrNone(data.replayed, (d) => `${d.id}  ${d.eventType}  replay of ${d.replayOf ?? 'unknown'}`)}${more}`;
     },
     'workflows'
   ),

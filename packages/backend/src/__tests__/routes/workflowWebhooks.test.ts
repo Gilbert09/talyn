@@ -3,10 +3,12 @@ import express from 'express';
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
 import { randomBytes } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import type {
   CreatedWorkflow,
   InboundDelivery,
   InboundDeliverySummary,
+  InboundReplayFailedResult,
   WebhookConnectionSummary,
   WebhookSecretReveal,
 } from '@talyn/shared';
@@ -173,6 +175,77 @@ describe('webhook rule routes', () => {
     expect((await call('POST', `/${rule.id}/deliveries/nope/replay`)).status).toBe(404);
   });
 
+  it('replays each failed request once, skipping requests whose newest try did not fail', async () => {
+    const rule = await create();
+    const connectionId = rule.webhook!.connectionId;
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 9, 10, minute));
+    const store = async (deliveryId: string, minute: number, outcome: string | null, replayOf: string | null = null) => {
+      const stored = await insertDelivery({
+        connectionId,
+        deliveryId,
+        eventType: 'issue.created',
+        payload: { n: deliveryId },
+        headers: {},
+        payloadBytes: 8,
+        replayOf,
+      });
+      await testDb.db
+        .update(inboundDeliveries)
+        .set({ outcome, receivedAt: at(minute) })
+        .where(eq(inboundDeliveries.id, stored.id));
+      return stored.id;
+    };
+    const failedOnce = await store('failed-once', 1, 'failed');
+    const fixed = await store('fixed', 2, 'failed');
+    await store('fixed:replay:1', 3, 'handled', fixed);
+    const twice = await store('twice', 4, 'failed');
+    const twiceReplay = await store('twice:replay:1', 5, 'failed', twice);
+    const waiting = await store('waiting', 6, 'failed');
+    await store('waiting:replay:1', 7, null, waiting);
+    await store('handled', 8, 'handled');
+    await store('ignored', 9, 'ignored');
+
+    const res = await call<InboundReplayFailedResult>('POST', `/${rule.id}/deliveries/replay-failed`);
+    expect(res.status).toBe(200);
+    expect(res.json.data.more).toBe(false);
+    // Oldest first; a replay of a replay counts from the first request.
+    expect(res.json.data.replayed.map((d) => [d.deliveryId, d.replayOf])).toEqual([
+      ['failed-once:replay:1', failedOnce],
+      ['twice:replay:2', twice],
+    ]);
+    expect(twiceReplay).toBeTruthy();
+    expect(receiver.scheduleProcessing).toHaveBeenCalledTimes(2);
+    for (const d of res.json.data.replayed) expect(receiver.scheduleProcessing).toHaveBeenCalledWith(d.id);
+
+    // The new replays wait, so a second press finds nothing.
+    const again = await call<InboundReplayFailedResult>('POST', `/${rule.id}/deliveries/replay-failed`);
+    expect(again.json.data).toEqual({ replayed: [], more: false });
+  });
+
+  it('replays at most 100 failed requests per press and says more wait', async () => {
+    const rule = await create();
+    const connectionId = rule.webhook!.connectionId;
+    await testDb.db.insert(inboundDeliveries).values(
+      Array.from({ length: 101 }, (_, i) => ({
+        id: `row-${i}`,
+        connectionId,
+        deliveryId: `bulk-${i}`,
+        eventType: 'issue.created',
+        payload: {},
+        outcome: 'failed',
+        receivedAt: new Date(Date.UTC(2026, 11, 9, 9, 0, i)),
+      }))
+    );
+    const res = await call<InboundReplayFailedResult>('POST', `/${rule.id}/deliveries/replay-failed`);
+    expect(res.json.data.replayed).toHaveLength(100);
+    expect(res.json.data.more).toBe(true);
+    // The newest 100 go first; the oldest waits for the next press.
+    expect(res.json.data.replayed.map((d) => d.replayOf)).not.toContain('row-0');
+    const next = await call<InboundReplayFailedResult>('POST', `/${rule.id}/deliveries/replay-failed`);
+    expect(next.json.data.replayed.map((d) => d.replayOf)).toEqual(['row-0']);
+    expect(next.json.data.more).toBe(false);
+  });
+
   it('deletes the URL and the deliveries with the rule', async () => {
     const rule = await create();
     await insertDelivery({
@@ -237,5 +310,6 @@ function routes(id: string): Array<[string, string]> {
     ['GET', `/${id}/deliveries`],
     ['GET', `/${id}/deliveries/x`],
     ['POST', `/${id}/deliveries/x/replay`],
+    ['POST', `/${id}/deliveries/replay-failed`],
   ];
 }

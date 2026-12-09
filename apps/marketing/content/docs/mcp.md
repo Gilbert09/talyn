@@ -148,6 +148,8 @@ A Linear rule needs `conditions.connectionId`. Issue automations (`linear` and `
 Use `talyn_get_workflow_vocabulary` with optional `integration` to read its fields. It defaults to `github`.
 Use `talyn_list_posthog_inbox_backlog` with `workflow_id` to list older reports that match a PostHog Inbox rule. Optional `days` is 7, 30, 90 or `all` (all time). Optional `offset` reads the next page. Set `count` to true to also get the exact number of matching reports in the range, by state. The tool only reads.
 Use `talyn_run_posthog_inbox_reports` with `workflow_id` and `report_ids` to start work on up to 20 reports from that backlog. The rule must be enabled. The daily cap applies.
+
+When PostHog sent reports while Talyn could not read the Inbox, the requests show as failed. Reconnect PostHog, then use `talyn_replay_failed_deliveries` with `workflow_id` to send all the failed requests again. The Requests list in the app has a **Replay failed** button that does the same.
 Use `talyn_list_slack_channels` with `{teamId}` to list channels the bot joined.
 Use `talyn_slack_reply` with `text` to reply as the Talyn bot in the Slack thread that started a session. A user token must also pass `session_id`.
 Use `talyn_slack_dm` with `text` to send yourself a Slack DM as the Talyn bot. The DM links to the session. It goes only to your own linked Slack account.

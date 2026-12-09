@@ -77,6 +77,14 @@ export interface InboundDelivery extends InboundDeliverySummary {
   headers: Record<string, string>;
 }
 
+/** What "Replay failed" answers. */
+export interface InboundReplayFailedResult {
+  /** The new replay rows, newest last. */
+  replayed: InboundDeliverySummary[];
+  /** True when more failed requests wait than one press replays. */
+  more: boolean;
+}
+
 // ---- Linear -----------------------------------------------------------------
 
 /** The answer code when this deployment has no Linear OAuth app. */
